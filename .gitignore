@@ -37,3 +37,8 @@ logs/*.log
 /docs/private/
 .gstack/
 photos/
+
+# Host-local leftovers: pre-change config copies, retired state files, local MCP wiring
+/config.yaml.pre-*
+/state/*.retired
+/.mcp.json
