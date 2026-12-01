@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.2] - 2026-12-01
+
+One fix: a Compose job that runs once and exits 0 no longer fails the boot or shows as down.
+
 ### Fixed
 - **A finished one-shot no longer fails the boot or reads as down.** A Compose job that runs once and exits 0 (a migration,
   a bucket-creation step that another service waits on with `condition: service_completed_successfully`) was counted as a
