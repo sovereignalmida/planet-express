@@ -1182,3 +1182,17 @@ def test_an_ingress_stack_is_marked_so_the_drawer_can_omit_down():
     dashboard_data.attach_launch_links(services, {})
     marked = {stack["name"]: stack["ingress"] for stack in services["stacks"]}
     assert marked == {"network": True, "media": False, "my-traefik-stack": True}
+
+
+def test_a_finished_one_shot_is_paused_not_down_with_or_without_the_enforced_list(tmp_path, monkeypatch):
+    path = tmp_path / "latest_monitor.json"
+    _write(path, {"timestamp": "2026-11-30T12:00:00+00:00", "mode": "status",
+                  "containers": [{"name": "CASA_BONDERY_MIGRATE", "status": "Exited (0) 2 hours ago",
+                                  "finished_one_shot": True},
+                                 {"name": "CASA_WEB", "status": "Exited (0) 2 hours ago",
+                                  "issue": "not running (Exited (0) 2 hours ago)"}]})
+    monkeypatch.setattr(config, "STATE_MONITOR", path)
+    for enforced in (None, {"paused_containers": [], "backup_jobs": [], "links": []}):
+        result = dashboard_data.summarize_containers(enforced)
+        assert result["paused"] == 1 and result["down"] == 1 and result["healthy"] == 1
+        assert [c["name"] for c in result["issues"]] == ["CASA_WEB"]

@@ -36,6 +36,7 @@ from planet_express.core.crash_loop import (  # noqa: F401  (the constants are p
     crash_loop_reason,
 )
 from planet_express.core.images import normalise_image
+from planet_express.core.one_shot import awaited_for_completion, is_finished_one_shot
 
 log = logging.getLogger("planetexpress.leela")
 
@@ -100,7 +101,8 @@ def _parse_go_duration_seconds(value: str) -> float:
 
 
 def _inspect_restart_info(names: list[str]) -> dict[str, dict]:
-    """Batch docker inspect for RestartCount + current uptime, keyed by container name.
+    """Batch docker inspect for RestartCount + current uptime, keyed by container name, with the
+    exit code and restart policy that tell a finished one-shot from a stopped service.
     One inspect call for every container is far cheaper than one call per container."""
     if not names:
         return {}
@@ -114,17 +116,20 @@ def _inspect_restart_info(names: list[str]) -> dict[str, dict]:
     remaining_fields = (
         "{{if .Config.Healthcheck}}{{.Config.Healthcheck.Interval}}{{else}}{{end}}\t"
         "{{if .Config.Healthcheck}}{{.Config.Healthcheck.Timeout}}{{else}}{{end}}\t"
-        "{{if .Config.Healthcheck}}{{.Config.Healthcheck.Retries}}{{else}}0{{end}}"
+        "{{if .Config.Healthcheck}}{{.Config.Healthcheck.Retries}}{{else}}0{{end}}\t"
+        "{{.State.ExitCode}}\t{{with .HostConfig.RestartPolicy.Name}}{{.}}{{else}}no{{end}}\t"
+        "{{index .Config.Labels \"com.docker.compose.project\"}}\t{{index .Config.Labels \"com.docker.compose.service\"}}\t"
+        "{{with index .Config.Labels \"com.docker.compose.depends_on\"}}{{.}}{{else}}-{{end}}"
     )
     fmt = base_fields + start_interval_field + remaining_fields
-    field_count = 10
+    field_count = 15
     rc, out, err = _run(["docker", "inspect", "--format", fmt, *names], timeout=30)
     if rc != 0 and "StartInterval" in err:
         # Pre-25.0 Docker CLI: HealthConfig has no StartInterval field at all, so
         # referencing it fails the whole template (unlike a Go map lookup, which
         # would just return a zero value) — retry without that field.
         fmt = base_fields + remaining_fields
-        field_count = 9
+        field_count = 14
         rc, out, err = _run(["docker", "inspect", "--format", fmt, *names], timeout=30)
     if not out:
         log.warning(f"docker inspect returned nothing: {err}")
@@ -135,18 +140,21 @@ def _inspect_restart_info(names: list[str]) -> dict[str, dict]:
         parts = line.split("\t")
         if len(parts) != field_count:
             continue
-        if field_count == 10:
+        if field_count == 15:
             (
                 name, restart_count_str, state, started_at,
                 has_healthcheck_str, start_period_str, start_interval_str, interval_str, timeout_str, retries_str,
+                exit_code_str, restart_policy, project, service, depends_on,
             ) = parts
         else:
             (
                 name, restart_count_str, state, started_at,
                 has_healthcheck_str, start_period_str, interval_str, timeout_str, retries_str,
+                exit_code_str, restart_policy, project, service, depends_on,
             ) = parts
             start_interval_str = ""
         name = name.lstrip("/")
+        project, service = ("" if v == "<no value>" else v for v in (project, service))
         uptime_seconds = None
         if state == "running" and started_at and not started_at.startswith("0001-01-01"):
             try:
@@ -187,8 +195,23 @@ def _inspect_restart_info(names: list[str]) -> dict[str, dict]:
             "restart_count": int(restart_count_str) if restart_count_str.isdigit() else 0,
             "uptime_seconds": uptime_seconds,
             "starting_grace_seconds": grace,
+            "exit_code": exit_code_str,
+            "restart_policy": restart_policy,
+            "project": project,
+            "service": service,
+            "depends_on": depends_on,
         }
     return info
+
+
+def _awaited_one_shots(infos) -> set[tuple[str, str]]:
+    """(project, service) pairs some container waits on with service_completed_successfully, from inspect info."""
+    by_project: dict[str, list[str]] = {}
+    for info in infos:
+        if info.get("project"):
+            by_project.setdefault(info["project"], []).append(info.get("depends_on", ""))
+    return {(project, service) for project, labels in by_project.items()
+            for service in awaited_for_completion(labels)}
 
 
 def check_containers() -> list[dict]:
@@ -229,6 +252,7 @@ def check_containers() -> list[dict]:
             log.warning(f"Skipping unparseable container line: {line!r}")
 
     restart_info = _inspect_restart_info([c["name"] for c in containers])
+    awaited = _awaited_one_shots(restart_info.values())
     previous = _previous_restart_counts()
     for c in containers:
         info = restart_info.get(c["name"], {})
@@ -253,8 +277,18 @@ def check_containers() -> list[dict]:
         if crash_looping:
             c["crash_looping"] = True
 
+        # A one-shot that ran to a clean finish and that a sibling waits on with service_completed_successfully is done,
+        # not down (planet_express/core/one_shot.py). Unread inspect data leaves restart_policy None, which never excuses it.
+        finished_one_shot = not status.startswith("Up") and is_finished_one_shot(
+            state=info.get("state"), exit_code=info.get("exit_code"), restart_policy=info.get("restart_policy"),
+            awaited=bool(info.get("project")) and (info.get("project"), info.get("service")) in awaited,
+        )
+        if finished_one_shot:
+            c["finished_one_shot"] = True
+
         issue = None
-        if not status.startswith("Up") and c["name"] not in config.PAUSED_CONTAINERS:
+        if (not status.startswith("Up") and c["name"] not in config.PAUSED_CONTAINERS
+                and not finished_one_shot):
             issue = f"not running ({status})"
         elif health == "unhealthy":
             issue = "healthcheck failing"
@@ -321,6 +355,37 @@ def _previous_stack_completeness() -> dict[str, dict]:
         return {}
 
 
+def _one_shot_facts(containers: list[dict]) -> tuple[dict[str, str], set[str]]:
+    """For one stack's `compose ps`: restart policy by container name, and the services some
+    container in the stack waits on with service_completed_successfully.
+
+    `compose ps --format json` carries neither (its Labels field is one comma-joined string, and
+    the depends_on label is itself comma-joined), so the stack's containers are inspected -- only
+    when one of them exited 0, the only kind that can be a finished one-shot. Output is parsed
+    even when inspect fails part-way (a container removed between ps and inspect); a container
+    left out is never a one-shot and contributes no waiter."""
+    if not any(c.get("State") == "exited" and str(c.get("ExitCode")).strip() == "0"
+               for c in containers):
+        return {}, set()
+    names = [c["Name"] for c in containers if isinstance(c.get("Name"), str) and c["Name"]]
+    if not names:
+        return {}, set()
+    fmt = (
+        "{{.Name}}\t{{with .HostConfig.RestartPolicy.Name}}{{.}}{{else}}no{{end}}\t"
+        "{{with index .Config.Labels \"com.docker.compose.depends_on\"}}{{.}}{{else}}-{{end}}"
+    )
+    rc, out, err = _run(["docker", "inspect", "--format", fmt, *names])
+    if rc:
+        log.warning(f"Could not read restart policies for all of {', '.join(names)}: {err}")
+    policies, labels = {}, []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0].lstrip("/") in names:
+            policies[parts[0].lstrip("/")] = parts[1]
+            labels.append(parts[2])
+    return policies, awaited_for_completion(labels)
+
+
 def check_stack_completeness() -> list[dict]:
     """For every active (non-forbidden) stack, observe each compose-defined service as
     healthy, failing or unknown, and report the stack as complete, incomplete or unknown.
@@ -333,9 +398,13 @@ def check_stack_completeness() -> list[dict]:
 
     Only a running container counts (T19). The previous `ps -a --format {{.Service}}` counted
     stopped containers as present, so an all-exited stack reported complete and silent. A
-    stopped container is excused only when its name is in PAUSED_CONTAINERS, the same
-    intentional-stop list check_containers honours. A healthcheck still `starting` is
-    unknown, which does not by itself make a stack incomplete.
+    stopped container is excused when its name is in PAUSED_CONTAINERS, the same
+    intentional-stop list check_containers honours, or when it is a finished one-shot:
+    exited 0 under a restart policy that leaves a clean exit stopped, with another service in
+    the stack waiting on it with service_completed_successfully (planet_express/core/
+    one_shot.py; bondery's migrate job, which bondery-api waits on). Those facts come from one
+    `docker inspect` per stack, only when a container exited 0; anything unread stays failing. A
+    healthcheck still `starting` is unknown, which does not by itself make a stack incomplete.
 
     Severity depends on history: a stack whose failing services are all ALREADY failing in
     the previous snapshot (e.g. pinepods, defined but deliberately never started) is LOW —
@@ -388,6 +457,7 @@ def check_stack_completeness() -> list[dict]:
             unreadable(str(exc))
             continue
 
+        restart_policies, awaited = _one_shot_facts(containers)
         services = {}
         priority = {"healthy": 0, "unknown": 1, "failing": 2}
         for service in expected_services:
@@ -405,13 +475,20 @@ def check_stack_completeness() -> list[dict]:
                     )
                     description = f"{state}({health})" if health else state
                 else:
+                    one_shot = is_finished_one_shot(
+                        state=state, exit_code=container.get("ExitCode"),
+                        restart_policy=restart_policies.get(container.get("Name")),
+                        awaited=service in awaited,
+                    )
                     status = (
-                        "healthy" if container.get("Name") in config.PAUSED_CONTAINERS
+                        "healthy" if container.get("Name") in config.PAUSED_CONTAINERS or one_shot
                         else "failing"
                     )
                     description = (
                         f"{state}({container.get('ExitCode', 0)})" if state == "exited" else state
                     )
+                    if one_shot:
+                        description += ", finished one-shot"
                 observations.append((status, description))
             services[service] = {
                 "status": max((o[0] for o in observations), key=priority.get)

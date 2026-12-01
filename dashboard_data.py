@@ -308,12 +308,15 @@ def _effective_issue(c: dict, paused_containers) -> str | None:
     completeness -- and so a header status it drives -- still reflects the scan-time list
     until the next scan; it is per stack, and Leela's to recompute.
 
+    A finished one-shot (Leela's `finished_one_shot`: exited 0, a restart policy that leaves it
+    stopped) is done, not down, whatever the pause list says.
+
     `paused_containers` None means core's list is not to hand: the scan's own decision stands.
     """
     status = str(c.get("status", ""))
     if paused_containers is None or c.get("crash_looping") or status.startswith("Up"):
         return c.get("issue")
-    if c.get("name") in paused_containers:
+    if c.get("name") in paused_containers or c.get("finished_one_shot"):
         return None
     return c.get("issue") or f"not running ({status})"
 
@@ -324,10 +327,12 @@ def _container_state(c: dict, paused_containers) -> str:
     "online" -- an independent Codex review caught the earlier version falling
     through to online since it also has no "issue"), a running container with a
     failing/starting healthcheck is degraded-but-alive, anything else is fully
-    healthy."""
+    healthy. A finished one-shot is "paused" too, as the other hosts' are (multi_host)."""
     if c.get("crash_looping"):
         return "down"
     stopped = not str(c.get("status", "")).startswith("Up")
+    if stopped and c.get("finished_one_shot"):
+        return "paused"
     if paused_containers is None:
         # The scan's own decision: Leela excuses a stopped container only for being paused.
         if stopped and not c.get("issue"):
