@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-01
+
+The first slice of the 4.x refactor: the boot gate and Leela read container state through one typed reader. No change
+an operator can see.
+
 ### Changed
 - **One typed reader for container state (internal; no operator action).** The boot gate and Leela's five container readers
   used to write their own `docker inspect`/`docker ps` format strings and split the output by position. They now share
