@@ -23,9 +23,13 @@ def _row(
     one_off="",
     state="running",
     exit_code="0",
+    restart_policy="unless-stopped",
+    project="media",
+    depends_on="-",
 ):
     return "\t".join((
         container_id, f"/{name}", network_mode, config_files, service, one_off, state, exit_code,
+        restart_policy, project, depends_on,
     ))
 
 
@@ -51,7 +55,7 @@ class FakeDocker:
         for block in self._all_inspect:
             for line in block.splitlines():
                 fields = line.split("\t")
-                if len(fields) == 8 and fields[4]:
+                if len(fields) == 11 and fields[4]:
                     seen.add(fields[4])
         return seen
 
@@ -304,12 +308,12 @@ def test_a_service_deleted_from_an_ACTIVE_compose_file_does_not_fail_the_boot():
     )
     assert "lidarr" not in fake._declared()
     assert casa_boot._is_orphan_of_removed_service(
-        casa_boot.Container("i", "CASA_LIDARR", "", "", "lidarr", "", "exited", "0"),
+        casa_boot.Container("i", "CASA_LIDARR", "", "", "lidarr", "", "exited", "0", "unless-stopped", "media", "-"),
         {"test"},
     )
     # and a service that IS still declared is never treated as an orphan
     assert not casa_boot._is_orphan_of_removed_service(
-        casa_boot.Container("i", "CASA_TEST", "", "", "test", "", "exited", "1"),
+        casa_boot.Container("i", "CASA_TEST", "", "", "test", "", "exited", "1", "unless-stopped", "media", "-"),
         {"test"},
     )
 
@@ -318,7 +322,7 @@ def test_unreadable_service_list_does_not_silently_ignore_containers():
     """Unreadable is not empty. If the declared set cannot be read, nothing is an orphan."""
     import casa_boot
     assert not casa_boot._is_orphan_of_removed_service(
-        casa_boot.Container("i", "CASA_LIDARR", "", "", "lidarr", "", "exited", "0"), None,
+        casa_boot.Container("i", "CASA_LIDARR", "", "", "lidarr", "", "exited", "0", "unless-stopped", "media", "-"), None,
     )
 
 
@@ -369,3 +373,52 @@ def test_bring_up_all_stacks_actually_reorders_a_wrong_baseline(tmp_path, monkey
     up_calls = [argv for argv, _ in fake.calls if argv[:2] == ["docker", "compose"] and "up" in argv]
     compose_files_in_order = [argv[argv.index("-f") + 1] for argv in up_calls]
     assert compose_files_in_order == [str(provider_compose), str(consumer_compose)]
+
+
+def test_a_finished_one_shot_does_not_fail_the_boot(tmp_path, monkeypatch, capsys):
+    """bondery (2026-11-30): migrate and buckets exit 0 with restart "no", and bondery-api waits on
+    them with service_completed_successfully. Done is not down."""
+    _, compose_file = _stack(tmp_path, monkeypatch)
+    ID_C = "d" * 64
+    rows = "".join(f"{row}\n" for row in (
+        _row(container_id=ID_A, name="CASA_BONDERY_MIGRATE", config_files=compose_file,
+             service="bondery-migrate", state="exited", exit_code="0", restart_policy="no",
+             project="bondery", depends_on="bondery-db:service_healthy:false"),
+        _row(container_id=ID_B, name="CASA_BONDERY_BUCKETS", config_files=compose_file,
+             service="bondery-buckets", state="exited", exit_code="0", restart_policy="on-failure",
+             project="bondery"),
+        _row(container_id=ID_C, name="CASA_BONDERY_API", config_files=compose_file,
+             service="bondery-api", project="bondery",
+             depends_on="bondery-buckets:service_completed_successfully:false,"
+                        "bondery-migrate:service_completed_successfully:false"),
+    ))
+    _install(monkeypatch, FakeDocker({compose_file: [0]}, f"{ID_A}\n{ID_B}\n{ID_C}\n", [rows, rows]))
+
+    assert casa_boot.bring_up_all_stacks() == 0
+    assert "All stacks started." in capsys.readouterr().out
+
+
+def test_clean_exits_that_are_not_awaited_one_shots_are_down(tmp_path, monkeypatch, capsys):
+    """Restart "no" alone excuses nothing (most casa_boot-started services have it); nor does a
+    restarting policy, a failed exit, or a waiter in a different project."""
+    _, compose_file = _stack(tmp_path, monkeypatch)
+    ids = [ch * 64 for ch in "defg"]
+    rows = "".join(f"{row}\n" for row in (
+        _row(container_id=ids[0], name="CASA_TRAEFIK", config_files=compose_file, service="traefik",
+             state="exited", exit_code="0", restart_policy="no"),
+        _row(container_id=ids[1], name="CASA_STOPPED", config_files=compose_file, service="web",
+             state="exited", exit_code="0", restart_policy="unless-stopped"),
+        _row(container_id=ids[2], name="CASA_MIGRATE", config_files=compose_file, service="migrate",
+             state="exited", exit_code="1", restart_policy="no"),
+        _row(container_id=ids[3], name="CASA_OTHER_API", config_files=compose_file, service="api",
+             project="other", depends_on="traefik:service_completed_successfully:false,"
+                                         "web:service_completed_successfully:false,"
+                                         "migrate:service_completed_successfully:false"),
+    ))
+    _install(monkeypatch, FakeDocker({compose_file: [0]}, "".join(f"{i}\n" for i in ids), [rows, rows]))
+
+    assert casa_boot.bring_up_all_stacks() == 1
+    output = capsys.readouterr().out
+    assert "CASA_TRAEFIK (state exited, exit 0)" in output
+    assert "CASA_STOPPED (state exited, exit 0)" in output
+    assert "CASA_MIGRATE (state exited, exit 1)" in output

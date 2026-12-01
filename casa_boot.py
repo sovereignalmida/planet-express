@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import config
+from planet_express.core.one_shot import awaited_for_completion, is_finished_one_shot
 from planet_express.execution import boot_order, dependency_dryrun
 
 log_prefix = "[casa_boot]"
@@ -49,8 +50,11 @@ INSPECT_FORMAT = (
     "{{index .Config.Labels \"com.docker.compose.project.config_files\"}}\t"
     "{{index .Config.Labels \"com.docker.compose.service\"}}\t"
     "{{index .Config.Labels \"com.docker.compose.oneoff\"}}\t"
-    "{{.State.Status}}\t{{.State.ExitCode}}"
+    "{{.State.Status}}\t{{.State.ExitCode}}\t{{with .HostConfig.RestartPolicy.Name}}{{.}}{{else}}no{{end}}\t"
+    "{{index .Config.Labels \"com.docker.compose.project\"}}\t"
+    "{{with index .Config.Labels \"com.docker.compose.depends_on\"}}{{.}}{{else}}-{{end}}"
 )
+INSPECT_FIELDS = 11
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,30 @@ class Container:
     one_off: str
     state: str
     exit_code: str
+    restart_policy: str
+    project: str
+    depends_on: str
+
+
+def _awaited_one_shots(containers: list[Container]) -> set[tuple[str, str]]:
+    """(project, service) pairs some container waits on with service_completed_successfully."""
+    by_project: dict[str, list[str]] = {}
+    for container in containers:
+        if container.project not in MISSING_LABEL_VALUES:
+            by_project.setdefault(container.project, []).append(container.depends_on)
+    return {
+        (project, service)
+        for project, labels in by_project.items()
+        for service in awaited_for_completion(labels)
+    }
+
+
+def _finished_one_shot(container: Container, awaited: set[tuple[str, str]]) -> bool:
+    return is_finished_one_shot(
+        state=container.state, exit_code=container.exit_code,
+        restart_policy=container.restart_policy,
+        awaited=(container.project, container.service) in awaited,
+    )
 
 
 def _timeout(limit: int, deadline: float | None) -> float | None:
@@ -137,10 +165,13 @@ def _containers(deadline: float | None = None) -> list[Container] | None:
     containers = []
     for line in inspected.splitlines():
         fields = line.split("\t")
-        if len(fields) != 8:
+        if len(fields) != INSPECT_FIELDS:
             print(f"{log_prefix} ERROR: malformed docker inspect output")
             return None
-        container_id, name, network_mode, config_files, service, one_off, state, exit_code = fields
+        (
+            container_id, name, network_mode, config_files, service, one_off, state, exit_code,
+            restart_policy, project, depends_on,
+        ) = fields
         containers.append(Container(
             container_id=container_id,
             name=name.removeprefix("/"),
@@ -150,6 +181,9 @@ def _containers(deadline: float | None = None) -> list[Container] | None:
             one_off=one_off,
             state=state,
             exit_code=exit_code,
+            restart_policy=restart_policy,
+            project=project,
+            depends_on=depends_on,
         ))
     return containers
 
@@ -323,6 +357,7 @@ def bring_up_all_stacks() -> int:
     if declared_services is None:
         print(f"{log_prefix} WARNING: could not read declared services; "
               "not treating any container as a retired orphan")
+    awaited = _awaited_one_shots(containers)
     down = [
         container for container in containers
         if (
@@ -331,6 +366,10 @@ def bring_up_all_stacks() -> int:
             and container.name not in config.PAUSED_CONTAINERS
             and container.one_off.lower() != "true"
             and container.state != "running"
+            # A one-shot that ran to a clean finish and that a sibling waits on with
+            # service_completed_successfully (bondery's migrate job) is done, not down:
+            # planet_express/core/one_shot.py.
+            and not _finished_one_shot(container, awaited)
         )
     ]
     if down:

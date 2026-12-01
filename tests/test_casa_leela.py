@@ -613,10 +613,20 @@ def _setup_stack_completeness(tmp_path, monkeypatch, stacks, previous=None):
     monkeypatch.setattr(casa_leela.config, "FORBIDDEN_STACKS", [])
     monkeypatch.setattr(casa_leela.config, "STATE_MONITOR", snapshot)
     calls = []
+    # Restart policy by container name for the one-shot inspect; anything unnamed is a service.
+    policies = {n: p for stack in stacks.values() for n, p in stack.get("policies", {}).items()}
+    # A container's com.docker.compose.depends_on label, by name.
+    waits = {n: w for stack in stacks.values() for n, w in stack.get("waits", {}).items()}
 
     def fake_run(cmd: str | list, timeout: int = 30, env: dict | None = None):
         assert isinstance(cmd, list)
         calls.append(cmd)
+        if cmd[:2] == ["docker", "inspect"]:
+            if policies.get("__fail__"):
+                return 1, "", "inspect failed"
+            names = cmd[4:]
+            return 0, "\n".join(f"/{n}\t{policies.get(n, 'unless-stopped')}\t{waits.get(n, '-')}"
+                                for n in names), ""
         name = Path(cmd[3]).parent.name
         prefix = ["docker", "compose", "-f", str(root / name / "docker-compose.yml")]
         stack = stacks[name]
@@ -757,7 +767,8 @@ def test_stack_completeness_discovery_failure_reports_unknown(tmp_path, monkeypa
 
 
 def test_stack_completeness_all_exited_is_critical(tmp_path, monkeypatch):
-    """Exited containers fail every service even when the exit code is zero."""
+    """Exited containers fail every service even when the exit code is zero, when their restart
+    policy would have restarted a clean exit (here the fixture's default, unless-stopped)."""
     calls = _setup_stack_completeness(tmp_path, monkeypatch, {
         "app": {"discovery": (0, "web\ndb", ""),
                 "containers": [("web", "exited"), ("db", "exited")]},
@@ -769,8 +780,69 @@ def test_stack_completeness_all_exited_is_critical(tmp_path, monkeypatch):
         "services": {name: {"status": "failing", "state": "exited(0)", "container": name}
                      for name in ("web", "db")},
     }]
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert calls[1][4:] == ["ps", "-a", "--format", "json"]
+    assert calls[2][:2] == ["docker", "inspect"] and calls[2][4:] == ["web", "db"]
+
+
+def test_stack_completeness_restart_no_without_a_waiter_is_still_failing(tmp_path, monkeypatch):
+    """Most services on a casa_boot host run with restart "no"; a clean stop of one is down."""
+    _setup_stack_completeness(tmp_path, monkeypatch, {
+        "network": {"discovery": (0, "traefik\nadguard", ""), "policies": {"traefik": "no"},
+                    "containers": [("traefik", "exited"), ("adguard", "running")]},
+    })
+    entry, = casa_leela.check_stack_completeness()
+    assert entry["missing_services"] == ["traefik"]
+
+
+def test_stack_completeness_finished_one_shot_is_healthy(tmp_path, monkeypatch):
+    """bondery (2026-11-30): a migrate job that exited 0 with restart "no" is done, not missing."""
+    calls = _setup_stack_completeness(tmp_path, monkeypatch, {
+        "app": {"discovery": (0, "api\nmigrate\nbuckets", ""),
+                "policies": {"migrate": "no", "buckets": "on-failure"},
+                "waits": {"api": "migrate:service_completed_successfully:false,"
+                                 "buckets:service_completed_successfully:false,db:service_healthy:false"},
+                "containers": [("api", "running"), ("migrate", "exited"), ("buckets", "exited")]},
+    })
+    entry, = casa_leela.check_stack_completeness()
+    assert entry["status"] == "complete" and "alert" not in entry
+    assert entry["services"]["migrate"] == {
+        "status": "healthy", "state": "exited(0), finished one-shot", "container": "migrate"}
+    assert entry["services"]["buckets"]["status"] == "healthy"
+    assert next(c for c in calls if c[:2] == ["docker", "inspect"])[4:] == ["api", "migrate", "buckets"]
+
+
+def test_stack_completeness_one_shot_that_failed_or_stopped_service_still_fails(tmp_path, monkeypatch):
+    _setup_stack_completeness(tmp_path, monkeypatch, {
+        "app": {"discovery": (0, "migrate\nweb", ""), "policies": {"migrate": "no"},
+                "waits": {"web": "migrate:service_completed_successfully:false"},
+                "containers": [{"Service": "migrate", "Name": "migrate", "State": "exited", "ExitCode": 1},
+                               ("web", "exited")]},
+    })
+    entry, = casa_leela.check_stack_completeness()
+    assert entry["missing_services"] == ["migrate", "web"]
+
+
+def test_stack_completeness_unreadable_restart_policy_is_not_a_one_shot(tmp_path, monkeypatch, caplog):
+    _setup_stack_completeness(tmp_path, monkeypatch, {
+        "app": {"discovery": (0, "migrate\napi", ""), "policies": {"migrate": "no", "__fail__": "1"},
+                "waits": {"api": "migrate:service_completed_successfully:false"},
+                "containers": [("migrate", "exited"), ("api", "running")]},
+    })
+    with caplog.at_level("WARNING", logger="planetexpress.leela"):
+        entry, = casa_leela.check_stack_completeness()
+    assert entry["missing_services"] == ["migrate"]
+    assert any("Could not read restart policies" in rec.message for rec in caplog.records)
+
+
+def test_stack_completeness_running_only_stack_does_not_inspect(tmp_path, monkeypatch):
+    calls = _setup_stack_completeness(tmp_path, monkeypatch, {
+        "app": {"discovery": (0, "web", ""),
+                "containers": [("web", "running"),
+                               {"Service": "web", "Name": "web2", "State": "exited", "ExitCode": 137}]},
+    })
+    casa_leela.check_stack_completeness()
+    assert not [c for c in calls if c[:2] == ["docker", "inspect"]]
 
 
 def test_stack_completeness_malformed_history_stays_urgent(tmp_path, monkeypatch, caplog):
@@ -925,8 +997,8 @@ def test_the_last_container_in_the_restart_inspect_keeps_its_restart_count(monke
         for name, status in (("CASA_OK", "Up 2 days"), ("CASA_CRASHY", "Restarting (1) 3s ago"))
     )
     restart = [
-        "/CASA_OK\t0\trunning\t2026-09-25T10:00:00Z\t0\t\t\t\t\t0",
-        "/CASA_CRASHY\t7\trestarting\t2026-09-25T10:00:00Z\t0\t\t\t\t\t0",
+        "/CASA_OK\t0\trunning\t2026-09-25T10:00:00Z\t0\t\t\t\t\t0\t0\tunless-stopped\t\t\t-",
+        "/CASA_CRASHY\t7\trestarting\t2026-09-25T10:00:00Z\t0\t\t\t\t\t0\t0\tunless-stopped\t\t\t-",
     ]
 
     def fake_run(cmd, timeout=None):
@@ -958,7 +1030,7 @@ def _scan_one(tmp_path, monkeypatch, *, restarts, uptime_s=None, state="running"
     if status is None:
         status = f"Up 5 minutes ({health})" if state == "running" else "Restarting (1) 3 seconds ago"
     ps = json.dumps({"name": "CASA_APP", "id": cid, "status": status, "image": "img"})
-    inspect = f"/CASA_APP\t{restarts}\t{state}\t{started}\t0\t\t\t\t\t0"
+    inspect = f"/CASA_APP\t{restarts}\t{state}\t{started}\t0\t\t\t\t\t0\t0\tunless-stopped\t\t\t-"
 
     def fake_run(cmd, timeout=None):
         if isinstance(cmd, list) and cmd[:2] == ["docker", "inspect"]:
@@ -1089,3 +1161,91 @@ def test_check_system_does_not_count_pes_own_sudo_refusal_probe(monkeypatch):
     out = casa_leela.check_system()
     assert out["recent_error_count"] == 3                           # anyone else asking for it still counts
     assert sum("pe-launch" in e for e in out["recent_errors"]) == 1 and "pe-s200001" in "".join(out["recent_errors"])
+
+
+# ── a finished one-shot is done, not down (2026-11-30) ──────────────────────────────────────────
+
+def _scan_stopped(monkeypatch, *, exit_code, policy, status="Exited (0) 12 minutes ago", paused=(),
+                  waiter_project="app", waits="job:service_completed_successfully:false"):
+    """CASA_JOB (service `job`, project `app`) stopped, and CASA_API running in `waiter_project` with `waits` as its
+    com.docker.compose.depends_on label."""
+    ps = "\n".join(json.dumps({"name": n, "id": n, "status": st, "image": "img"})
+                   for n, st in (("CASA_JOB", status), ("CASA_API", "Up 2 hours")))
+    inspect = "\n".join((
+        f"/CASA_JOB\t0\texited\t2026-11-30T10:00:00Z\t0\t\t\t\t\t0\t{exit_code}\t{policy}\tapp\tjob\t-",
+        f"/CASA_API\t0\trunning\t2026-11-30T10:00:00Z\t0\t\t\t\t\t0\t0\tno\t{waiter_project}\tapi\t{waits}",
+    ))
+    monkeypatch.setattr(casa_leela.config, "PAUSED_CONTAINERS", list(paused))
+
+    def fake_run(cmd, timeout=None):
+        if isinstance(cmd, list) and cmd[:2] == ["docker", "inspect"]:
+            return 0, inspect + "\n", ""
+        return 0, ps + "\n", ""
+    monkeypatch.setattr(casa_leela, "_run", fake_run)
+    by_name = {c["name"]: c for c in casa_leela.check_containers()}
+    assert "issue" not in by_name["CASA_API"]
+    return by_name["CASA_JOB"]
+
+
+def test_check_containers_finished_one_shot_has_no_issue(monkeypatch):
+    for policy in ("no", "on-failure"):
+        c = _scan_stopped(monkeypatch, exit_code=0, policy=policy)
+        assert "issue" not in c and c["finished_one_shot"] is True
+
+
+def test_check_containers_clean_exit_under_a_restarting_policy_is_still_down(monkeypatch):
+    for policy in ("unless-stopped", "always"):
+        c = _scan_stopped(monkeypatch, exit_code=0, policy=policy)
+        assert c["issue"].startswith("not running") and "finished_one_shot" not in c
+    c = _scan_stopped(monkeypatch, exit_code=1, policy="no", status="Exited (1) 1 minute ago")
+    assert c["issue"].startswith("not running") and "finished_one_shot" not in c
+
+
+def test_check_containers_restart_no_with_nothing_waiting_is_still_down(monkeypatch):
+    """Restart "no" is how casa_boot-started services run (Traefik, AdGuard ...): a clean stop is still down."""
+    for project, waits in (("app", "-"), ("app", "job:service_started:false"),
+                           ("other", "job:service_completed_successfully:false")):
+        c = _scan_stopped(monkeypatch, exit_code=0, policy="no", waiter_project=project, waits=waits)
+        assert c["issue"].startswith("not running") and "finished_one_shot" not in c
+
+
+def test_check_containers_unread_inspect_never_excuses_a_stopped_container(monkeypatch):
+    ps = json.dumps({"name": "CASA_JOB", "id": "abc123", "status": "Exited (0) 1 minute ago", "image": "img"})
+
+    def fake_run(cmd, timeout=None):
+        if isinstance(cmd, list) and cmd[:2] == ["docker", "inspect"]:
+            return 1, "", "daemon unavailable"
+        return 0, ps + "\n", ""
+    monkeypatch.setattr(casa_leela, "_run", fake_run)
+    (c,) = casa_leela.check_containers()
+    assert c["issue"].startswith("not running")
+
+
+def test_stack_completeness_partial_inspect_still_reads_what_came_back(tmp_path, monkeypatch, caplog):
+    """docker inspect exits 1 when one name vanished between ps and inspect, but prints the rest (code review)."""
+    import json as _json
+    root = tmp_path / "stacks"
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "docker-compose.yml").touch()
+    monkeypatch.setattr(casa_leela.config, "STACKS_ROOT", root)
+    monkeypatch.setattr(casa_leela.config, "FORBIDDEN_STACKS", [])
+    monkeypatch.setattr(casa_leela.config, "STATE_MONITOR", tmp_path / "none.json")
+    ps = "\n".join(_json.dumps(c) for c in (
+        {"Service": "api", "Name": "api", "State": "running"},
+        {"Service": "migrate", "Name": "migrate", "State": "exited", "ExitCode": 0},
+        {"Service": "gone", "Name": "gone", "State": "exited", "ExitCode": 0},
+    ))
+
+    def fake_run(cmd, timeout=30, env=None):
+        if cmd[:2] == ["docker", "inspect"]:
+            return 1, ("/api\tunless-stopped\tmigrate:service_completed_successfully:false,"
+                       "gone:service_completed_successfully:false\n/migrate\tno\t-"), "No such object: gone"
+        if cmd[4:] == ["config", "--services"]:
+            return 0, "api\nmigrate\ngone", ""
+        return 0, ps, ""
+    monkeypatch.setattr(casa_leela, "_run", fake_run)
+    with caplog.at_level("WARNING", logger="planetexpress.leela"):
+        entry, = casa_leela.check_stack_completeness()
+    assert entry["services"]["migrate"]["status"] == "healthy"
+    assert entry["missing_services"] == ["gone"]
+    assert any("Could not read restart policies" in rec.message for rec in caplog.records)

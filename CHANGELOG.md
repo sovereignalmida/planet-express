@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A finished one-shot no longer fails the boot or reads as down.** A Compose job that runs once and exits 0 (a migration,
+  a bucket-creation step that another service waits on with `condition: service_completed_successfully`) was counted as a
+  container still down. `casa-stacks.service` failed every boot of a stack with one, and Leela, stack completeness and the
+  dashboard reported it as an outage, until it was added to `paused_containers`. One rule now
+  (`planet_express/core/one_shot.py`), used by the boot gate, `check_containers`, `check_stack_completeness` and the
+  dashboard: a stopped container is a finished one-shot when it exited 0, its restart policy is `no`, unset or `on-failure`,
+  **and** another service in the same Compose project waits on it to complete (read from the
+  `com.docker.compose.depends_on` label Compose writes on the waiting container). Restart `no` alone excuses nothing: hosts
+  whose stacks `casa_boot` starts run most long-lived services with no restart policy, and a clean stop of one is still
+  down. Anything that cannot be read stays down. The dashboard counts a finished one-shot as paused, as it already did for
+  the other hosts. A standalone job nothing waits on still belongs in `paused_containers`. Existing installs: after
+  upgrading, such jobs can come out of `paused_containers`.
+
 ## [4.2.1] - 2026-11-18
 
 Two fixes from the 2026-11-18 incident: mission sessions are no longer disabled by a reboot, and a healthy container is no
