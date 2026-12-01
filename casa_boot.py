@@ -25,11 +25,12 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import config
-from planet_express.core.one_shot import awaited_for_completion, is_finished_one_shot
+from planet_express.core import docker_state
+from planet_express.core.docker_state import Container
+from planet_express.core.one_shot import is_finished_one_shot
 from planet_express.execution import boot_order, dependency_dryrun
 
 log_prefix = "[casa_boot]"
@@ -44,52 +45,13 @@ DOCKER_QUERY_TIMEOUT_SECONDS = 20
 # valid, but Docker only bakes a stale reference into the configuration when it
 # is an ID.  Docker IDs are at least 12 hexadecimal characters.
 CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,64}")
-MISSING_LABEL_VALUES = {"", "<no value>"}
-INSPECT_FORMAT = (
-    "{{.Id}}\t{{.Name}}\t{{.HostConfig.NetworkMode}}\t"
-    "{{index .Config.Labels \"com.docker.compose.project.config_files\"}}\t"
-    "{{index .Config.Labels \"com.docker.compose.service\"}}\t"
-    "{{index .Config.Labels \"com.docker.compose.oneoff\"}}\t"
-    "{{.State.Status}}\t{{.State.ExitCode}}\t{{with .HostConfig.RestartPolicy.Name}}{{.}}{{else}}no{{end}}\t"
-    "{{index .Config.Labels \"com.docker.compose.project\"}}\t"
-    "{{with index .Config.Labels \"com.docker.compose.depends_on\"}}{{.}}{{else}}-{{end}}"
-)
-INSPECT_FIELDS = 11
-
-
-@dataclass(frozen=True)
-class Container:
-    container_id: str
-    name: str
-    network_mode: str
-    config_files: str
-    service: str
-    one_off: str
-    state: str
-    exit_code: str
-    restart_policy: str
-    project: str
-    depends_on: str
-
-
-def _awaited_one_shots(containers: list[Container]) -> set[tuple[str, str]]:
-    """(project, service) pairs some container waits on with service_completed_successfully."""
-    by_project: dict[str, list[str]] = {}
-    for container in containers:
-        if container.project not in MISSING_LABEL_VALUES:
-            by_project.setdefault(container.project, []).append(container.depends_on)
-    return {
-        (project, service)
-        for project, labels in by_project.items()
-        for service in awaited_for_completion(labels)
-    }
 
 
 def _finished_one_shot(container: Container, awaited: set[tuple[str, str]]) -> bool:
     return is_finished_one_shot(
-        state=container.state, exit_code=container.exit_code,
+        state=container.status, exit_code=container.exit_code,
         restart_policy=container.restart_policy,
-        awaited=(container.project, container.service) in awaited,
+        awaited=(container.compose_project, container.compose_service) in awaited,
     )
 
 
@@ -122,12 +84,12 @@ def _run_compose(compose_files: list[str], args: list[str], deadline: float | No
         return 127
 
 
-def _docker_query(argv: list[str], deadline: float | None = None) -> str | None:
-    """Return structured Docker output, or None when it cannot be read."""
+def _docker_call(argv: list[str], deadline: float | None = None) -> tuple[int, str, str]:
+    """Run one bounded Docker query: (returncode, stdout, stderr). Every failure is printed here."""
     timeout = _timeout(DOCKER_QUERY_TIMEOUT_SECONDS, deadline)
     if timeout is None:
         print(f"{log_prefix} ERROR: boot time budget exhausted before docker query")
-        return None
+        return 124, "", "boot time budget exhausted"
     try:
         result = subprocess.run(
             argv, check=False, capture_output=True, text=True,
@@ -135,68 +97,52 @@ def _docker_query(argv: list[str], deadline: float | None = None) -> str | None:
         )
     except subprocess.TimeoutExpired:
         print(f"{log_prefix} ERROR: docker query timed out after {timeout:g}s")
-        return None
+        return 124, "", f"timed out after {timeout:g}s"
     except OSError as error:
         print(f"{log_prefix} ERROR: cannot run docker query: {error}")
-        return None
+        return 127, "", str(error)
     if result.returncode != 0:
         print(f"{log_prefix} ERROR: docker query failed (exit {result.returncode})")
-        return None
-    return result.stdout
+    return result.returncode, result.stdout, result.stderr or ""
+
+
+def _docker_query(argv: list[str], deadline: float | None = None) -> str | None:
+    """Return structured Docker output, or None when it cannot be read."""
+    returncode, stdout, _stderr = _docker_call(argv, deadline)
+    return stdout if returncode == 0 else None
 
 
 def _containers(deadline: float | None = None) -> list[Container] | None:
-    """Read all containers, including stopped ones, without parsing ps columns."""
-    ids = _docker_query([
-        "docker", "ps", "-a", "--no-trunc", "--format", "{{.ID}}",
-    ], deadline)
+    """Read all containers, including stopped ones, or None unless the reading is whole.
+
+    planet_express/core/docker_state.py does the reading; the boot gate accepts nothing partial,
+    because a container it cannot see is one it cannot call down."""
+    failed = False
+
+    def run(argv: list[str], _timeout_s: float) -> tuple[int, str, str]:
+        # One failed batch already makes the reading incomplete; later batches would only spend boot budget.
+        nonlocal failed
+        if failed:
+            return 1, "", "skipped after an earlier docker failure"
+        returncode, stdout, stderr = _docker_call(argv, deadline)
+        failed = returncode != 0
+        return returncode, stdout, stderr
+
+    ids = docker_state.list_ids(run, DOCKER_QUERY_TIMEOUT_SECONDS, include_stopped=True)
     if ids is None:
         return None
-    container_ids = [container_id for container_id in ids.splitlines() if container_id]
-    if not container_ids:
+    if not ids:
         return []
-
-    inspected = _docker_query([
-        "docker", "inspect", "--format", INSPECT_FORMAT, *container_ids,
-    ], deadline)
-    if inspected is None:
+    result = docker_state.inspect(ids, run, DOCKER_QUERY_TIMEOUT_SECONDS)
+    if result.malformed:
+        print(f"{log_prefix} ERROR: malformed docker inspect output")
+    if not result.complete:
         return None
-
-    containers = []
-    for line in inspected.splitlines():
-        fields = line.split("\t")
-        if len(fields) != INSPECT_FIELDS:
-            print(f"{log_prefix} ERROR: malformed docker inspect output")
-            return None
-        (
-            container_id, name, network_mode, config_files, service, one_off, state, exit_code,
-            restart_policy, project, depends_on,
-        ) = fields
-        containers.append(Container(
-            container_id=container_id,
-            name=name.removeprefix("/"),
-            network_mode=network_mode,
-            config_files=config_files,
-            service=service,
-            one_off=one_off,
-            state=state,
-            exit_code=exit_code,
-            restart_policy=restart_policy,
-            project=project,
-            depends_on=depends_on,
-        ))
-    return containers
-
-
-def _compose_files(label: str) -> list[str]:
-    """Compose stores multiple -f inputs as a comma-separated label."""
-    if label in MISSING_LABEL_VALUES:
-        return []
-    return [path for path in label.split(",") if path]
+    return list(result.containers)
 
 
 def _belongs_to_active_stack(container: Container, active_compose_files: set[str]) -> bool:
-    return bool({str(Path(path).resolve()) for path in _compose_files(container.config_files)} & active_compose_files)
+    return bool({str(Path(path).resolve()) for path in container.compose_config_files} & active_compose_files)
 
 
 def _declared_services(compose_files: set[str], deadline: float | None = None) -> set[str] | None:
@@ -227,15 +173,15 @@ def _is_orphan_of_removed_service(
     container: Container, declared_services: set[str] | None
 ) -> bool:
     """True only when we positively know the service is gone from the active config."""
-    if declared_services is None or not container.service:
+    if declared_services is None or not container.compose_service:
         return False
-    return container.service not in declared_services
+    return container.compose_service not in declared_services
 
 
 def _namespace_target_is_live(namespace_id: str, containers: list[Container]) -> bool:
     if any(container.name == namespace_id for container in containers):
         return True
-    return sum(container.container_id.startswith(namespace_id) for container in containers) == 1
+    return sum(container.id.startswith(namespace_id) for container in containers) == 1
 
 
 def repair_dead_namespace_references(
@@ -254,7 +200,7 @@ def repair_dead_namespace_references(
 
     repairs = []
     for container in containers:
-        if container.name in config.PAUSED_CONTAINERS or container.one_off.lower() == "true":
+        if container.name in config.PAUSED_CONTAINERS or container.compose_one_off:
             continue
         if not container.network_mode.startswith("container:"):
             continue
@@ -263,8 +209,8 @@ def repair_dead_namespace_references(
             namespace_id, containers,
         ):
             continue
-        compose_files = _compose_files(container.config_files)
-        if not compose_files or container.service in MISSING_LABEL_VALUES:
+        compose_files = list(container.compose_config_files)
+        if not compose_files or not container.compose_service:
             print(
                 f"{log_prefix} Skipping {container.name}: dead namespace reference "
                 "but no Compose labels"
@@ -280,7 +226,7 @@ def repair_dead_namespace_references(
     for container, compose_files in repairs:
         print(f"{log_prefix} Recreating {container.name}: dead namespace reference")
         if _run_compose(
-            compose_files, ["up", "-d", "--force-recreate", container.service], deadline,
+            compose_files, ["up", "-d", "--force-recreate", container.compose_service], deadline,
         ) != 0:
             failed += 1
             print(f"{log_prefix} ERROR: recreate failed for {container.name}")
@@ -357,15 +303,15 @@ def bring_up_all_stacks() -> int:
     if declared_services is None:
         print(f"{log_prefix} WARNING: could not read declared services; "
               "not treating any container as a retired orphan")
-    awaited = _awaited_one_shots(containers)
+    awaited = docker_state.awaited_one_shots(containers)
     down = [
         container for container in containers
         if (
             _belongs_to_active_stack(container, active_compose_files)
             and not _is_orphan_of_removed_service(container, declared_services)
             and container.name not in config.PAUSED_CONTAINERS
-            and container.one_off.lower() != "true"
-            and container.state != "running"
+            and not container.compose_one_off
+            and container.status != "running"
             # A one-shot that ran to a clean finish and that a sibling waits on with
             # service_completed_successfully (bondery's migrate job) is done, not down:
             # planet_express/core/one_shot.py.
@@ -374,7 +320,7 @@ def bring_up_all_stacks() -> int:
     ]
     if down:
         summary = ", ".join(
-            f"{container.name} (state {container.state}, exit {container.exit_code})"
+            f"{container.name} (state {container.status}, exit {container.exit_code})"
             for container in down
         )
         print(f"{log_prefix} Containers still down: {summary}")

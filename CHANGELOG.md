@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **One typed reader for container state (internal; no operator action).** The boot gate and Leela's five container readers
+  used to write their own `docker inspect`/`docker ps` format strings and split the output by position. They now share
+  `planet_express/core/docker_state.py`: one template that prints a JSON object of named fields only, and a typed
+  `Container`. The template never reads `Config.Env`, `Cmd`, `Entrypoint` or the healthcheck command, and it keeps only
+  `com.docker.compose.*` and `traefik.*` labels. Every optional key is read with `index`, so a container with no
+  healthcheck, or one with no `StartInterval`, no longer fails the whole call. That removes the pre-Docker-25 fallback and
+  the Health guard. Each reader keeps its own rule for a partial reading. A quote in a container's name or status no longer
+  breaks Leela's container list. Checked read-only on the reference host: the boot gate, the container and stack checks,
+  NFS discovery and the gluetun lookup gave identical output to 4.2.2 (102 containers). Spec:
+  `docs/designs/v4.3-docker-state.md`.
+
 ## [4.2.2] - 2026-12-01
 
 One fix: a Compose job that runs once and exits 0 no longer fails the boot or shows as down.

@@ -18,8 +18,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
+from docker_fakes import inspect_line
+
 import casa_leela
 import config
+from planet_express.core import docker_state
 
 
 def _make_cert(dir_: Path, name: str, cn: str, sans: list[str], days: int = 1) -> Path:
@@ -393,7 +396,8 @@ def test_last_journal_completion_skips_a_line_with_no_timestamp(monkeypatch):
 # ── check_nfs_mount_health() ────────────────────────────────────────────────────────
 
 NFS_FIND = ["findmnt", "-n", "-l", "-t", "nfs,nfs4", "-o", "TARGET"]
-NFS_INSPECT = ["docker", "inspect", "--format", "{{.Name}}\t{{json .Mounts}}"]
+NFS_INSPECT = ["docker", "inspect", "--type", "container", "--format", docker_state.INSPECT_TEMPLATE]
+NFS_PS = ["docker", "ps", "-q", "--no-trunc"]
 
 
 def test_check_nfs_mount_health_reports_stale_file_handle_as_high(monkeypatch):
@@ -442,14 +446,14 @@ def _nfs_fake(monkeypatch, rows, probe, targets="/casamedia_nfs\n/photos"):
         calls.append(cmd)
         if cmd == NFS_FIND:
             return 0, targets, ""
-        if cmd == ["docker", "ps", "-q"]:
+        if cmd == NFS_PS:
             return 0, "\n".join(ids), ""
-        if cmd[:4] == NFS_INSPECT:
-            batch = cmd[4:]
+        if cmd[:6] == NFS_INSPECT:
+            batch = cmd[6:]
             start = int(batch[0])
             assert batch == ids[start:start + 50]
             return 0, "\n".join(
-                "/" + rows[int(i)][0] + "\t" + json.dumps(rows[int(i)][1]) for i in batch
+                inspect_line(name=rows[int(i)][0], id=i, mounts=rows[int(i)][1]) for i in batch
             ), ""
         assert cmd[:2] == ["docker", "exec"]
         assert cmd[3:6] == ["timeout", "8", "stat"]
@@ -487,7 +491,7 @@ def test_nfs_inspect_chunking(monkeypatch):
     calls = _nfs_fake(monkeypatch, [(f"app{i}", []) for i in range(101)],
                       lambda *args: pytest.fail("unexpected probe"))
     assert casa_leela.check_nfs_mount_health() == []
-    assert [len(cmd[4:]) for cmd in calls if cmd[:4] == NFS_INSPECT] == [50, 50, 1]
+    assert [len(cmd[6:]) for cmd in calls if cmd[:6] == NFS_INSPECT] == [50, 50, 1]
 
 
 @pytest.mark.parametrize("rc,message,status,alert", [
@@ -521,7 +525,7 @@ def test_nfs_discovery_failure(monkeypatch, failure):
             if failure == "exception":
                 raise OSError("discovery unavailable")
             return (1, "", "findmnt failed") if failure == "findmnt" else (0, "/photos", "")
-        if cmd == ["docker", "ps", "-q"]:
+        if cmd == NFS_PS:
             return (1, "", "ps failed") if failure == "ps" else (0, "abc", "")
         assert cmd == NFS_INSPECT + ["abc"]
         return 1, "", "inspect failed"
@@ -624,8 +628,9 @@ def _setup_stack_completeness(tmp_path, monkeypatch, stacks, previous=None):
         if cmd[:2] == ["docker", "inspect"]:
             if policies.get("__fail__"):
                 return 1, "", "inspect failed"
-            names = cmd[4:]
-            return 0, "\n".join(f"/{n}\t{policies.get(n, 'unless-stopped')}\t{waits.get(n, '-')}"
+            names = cmd[6:]
+            return 0, "\n".join(inspect_line(name=n, id=n, restart_policy=policies.get(n, "unless-stopped"),
+                                             depends_on=waits.get(n))
                                 for n in names), ""
         name = Path(cmd[3]).parent.name
         prefix = ["docker", "compose", "-f", str(root / name / "docker-compose.yml")]
@@ -782,7 +787,7 @@ def test_stack_completeness_all_exited_is_critical(tmp_path, monkeypatch):
     }]
     assert len(calls) == 3
     assert calls[1][4:] == ["ps", "-a", "--format", "json"]
-    assert calls[2][:2] == ["docker", "inspect"] and calls[2][4:] == ["web", "db"]
+    assert calls[2][:2] == ["docker", "inspect"] and calls[2][6:] == ["web", "db"]
 
 
 def test_stack_completeness_restart_no_without_a_waiter_is_still_failing(tmp_path, monkeypatch):
@@ -809,7 +814,7 @@ def test_stack_completeness_finished_one_shot_is_healthy(tmp_path, monkeypatch):
     assert entry["services"]["migrate"] == {
         "status": "healthy", "state": "exited(0), finished one-shot", "container": "migrate"}
     assert entry["services"]["buckets"]["status"] == "healthy"
-    assert next(c for c in calls if c[:2] == ["docker", "inspect"])[4:] == ["api", "migrate", "buckets"]
+    assert next(c for c in calls if c[:2] == ["docker", "inspect"])[6:] == ["api", "migrate", "buckets"]
 
 
 def test_stack_completeness_one_shot_that_failed_or_stopped_service_still_fails(tmp_path, monkeypatch):
@@ -993,12 +998,12 @@ def test_the_last_container_in_the_restart_inspect_keeps_its_restart_count(monke
     container lost its RestartCount and with it crash-loop detection. The address field that
     caused it is gone, but the parser still has to hold for the last line."""
     ps_lines = "\n".join(
-        f'{{"name":"{name}","status":"{status}","image":"img"}}' 
+        f'{{"id":"{name.lower()}","name":"{name}","status":"{status}","image":"img"}}' 
         for name, status in (("CASA_OK", "Up 2 days"), ("CASA_CRASHY", "Restarting (1) 3s ago"))
     )
     restart = [
-        "/CASA_OK\t0\trunning\t2026-09-25T10:00:00Z\t0\t\t\t\t\t0\t0\tunless-stopped\t\t\t-",
-        "/CASA_CRASHY\t7\trestarting\t2026-09-25T10:00:00Z\t0\t\t\t\t\t0\t0\tunless-stopped\t\t\t-",
+        inspect_line(name="CASA_OK", restart_count=0, status="running", started_at="2026-09-25T10:00:00Z"),
+        inspect_line(name="CASA_CRASHY", restart_count=7, status="restarting", started_at="2026-09-25T10:00:00Z"),
     ]
 
     def fake_run(cmd, timeout=None):
@@ -1030,7 +1035,7 @@ def _scan_one(tmp_path, monkeypatch, *, restarts, uptime_s=None, state="running"
     if status is None:
         status = f"Up 5 minutes ({health})" if state == "running" else "Restarting (1) 3 seconds ago"
     ps = json.dumps({"name": "CASA_APP", "id": cid, "status": status, "image": "img"})
-    inspect = f"/CASA_APP\t{restarts}\t{state}\t{started}\t0\t\t\t\t\t0\t0\tunless-stopped\t\t\t-"
+    inspect = inspect_line(name="CASA_APP", restart_count=restarts, status=state, started_at=started)
 
     def fake_run(cmd, timeout=None):
         if isinstance(cmd, list) and cmd[:2] == ["docker", "inspect"]:
@@ -1114,7 +1119,7 @@ def test_a_failed_inspect_is_never_a_baseline(tmp_path, monkeypatch):
     monkeypatch.setattr(casa_leela.config, "STATE_MONITOR", snapshot)
     ps = json.dumps({"name": "CASA_APP", "id": "abc123", "status": "Up 2 days (healthy)", "image": "img"})
     monkeypatch.setattr(casa_leela, "_run", lambda cmd, timeout=None: (1, "", "inspect timeout")
-                        if isinstance(cmd, list) else (0, ps + "\n", ""))
+                        if cmd[:2] == ["docker", "inspect"] else (0, ps + "\n", ""))
     first = casa_leela.check_containers()
     assert first[0]["restart_count_read"] is False and first[0]["restarts_since_last_scan"] is None
     c = _scan_one(tmp_path, monkeypatch, restarts=60, uptime_s=2 * 86400, previous=first)
@@ -1172,8 +1177,10 @@ def _scan_stopped(monkeypatch, *, exit_code, policy, status="Exited (0) 12 minut
     ps = "\n".join(json.dumps({"name": n, "id": n, "status": st, "image": "img"})
                    for n, st in (("CASA_JOB", status), ("CASA_API", "Up 2 hours")))
     inspect = "\n".join((
-        f"/CASA_JOB\t0\texited\t2026-11-30T10:00:00Z\t0\t\t\t\t\t0\t{exit_code}\t{policy}\tapp\tjob\t-",
-        f"/CASA_API\t0\trunning\t2026-11-30T10:00:00Z\t0\t\t\t\t\t0\t0\tno\t{waiter_project}\tapi\t{waits}",
+        inspect_line(name="CASA_JOB", status="exited", exit_code=exit_code, restart_policy=policy,
+                     project="app", service="job"),
+        inspect_line(name="CASA_API", id="b" * 64, restart_policy="no", project=waiter_project, service="api",
+                     depends_on=None if waits == "-" else waits),
     ))
     monkeypatch.setattr(casa_leela.config, "PAUSED_CONTAINERS", list(paused))
 
@@ -1238,8 +1245,11 @@ def test_stack_completeness_partial_inspect_still_reads_what_came_back(tmp_path,
 
     def fake_run(cmd, timeout=30, env=None):
         if cmd[:2] == ["docker", "inspect"]:
-            return 1, ("/api\tunless-stopped\tmigrate:service_completed_successfully:false,"
-                       "gone:service_completed_successfully:false\n/migrate\tno\t-"), "No such object: gone"
+            return 1, "\n".join((
+                inspect_line(name="api", id="api", restart_policy="unless-stopped",
+                             depends_on="migrate:service_completed_successfully:false,"
+                                        "gone:service_completed_successfully:false"),
+                inspect_line(name="migrate", id="migrate", restart_policy="no"))), "No such object: gone"
         if cmd[4:] == ["config", "--services"]:
             return 0, "api\nmigrate\ngone", ""
         return 0, ps, ""
@@ -1249,3 +1259,16 @@ def test_stack_completeness_partial_inspect_still_reads_what_came_back(tmp_path,
     assert entry["services"]["migrate"]["status"] == "healthy"
     assert entry["missing_services"] == ["gone"]
     assert any("Could not read restart policies" in rec.message for rec in caplog.records)
+
+
+def test_an_unreadable_restart_count_is_never_a_baseline(tmp_path, monkeypatch):
+    """code review, 4.3: a restart count that does not parse used to be saved as a real 0, so the next good scan saw every
+    historical restart as "since the last scan"."""
+    monkeypatch.setattr(casa_leela.config, "STATE_MONITOR", tmp_path / "monitor.json")
+    ps = json.dumps({"name": "CASA_APP", "id": "abc123", "status": "Up 2 days (healthy)", "image": "img"})
+    line = json.loads(inspect_line(name="CASA_APP", restart_count=0))
+    line["restart_count"] = None
+    monkeypatch.setattr(casa_leela, "_run", lambda cmd, timeout=None: (0, json.dumps(line) + "\n", "")
+                        if cmd[:2] == ["docker", "inspect"] else (0, ps + "\n", ""))
+    (c,) = casa_leela.check_containers()
+    assert c["restart_count"] == 0 and c["restart_count_read"] is False and c["restarts_since_last_scan"] is None

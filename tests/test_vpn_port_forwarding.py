@@ -20,6 +20,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
+from docker_fakes import ps_line
+
 import casa_leela as leela
 from planet_express.core.incidents import observations_from_snapshot
 
@@ -55,7 +57,9 @@ def host(monkeypatch):
 
     def fake_run(argv, **kwargs):
         if argv[:3] == ["docker", "ps", "--format"]:
-            return 0, state["containers"], ""
+            # state["containers"] is "NAME|IMAGE" per line; Docker prints docker_state's PS_TEMPLATE rows
+            rows = (line.split("|", 1) for line in state["containers"].splitlines() if line)
+            return 0, "\n".join(ps_line(name=name, image=image) for name, image in rows), ""
         if argv[:2] == ["docker", "logs"]:
             if state["log_rc"] != 0:
                 return state["log_rc"], "", "Error: No such container"

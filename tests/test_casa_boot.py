@@ -6,8 +6,11 @@ from types import SimpleNamespace
 
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
+from docker_fakes import container as make_container, inspect_line
+
 import casa_boot
 import config
+from planet_express.core.docker_state import parse_container as make_container_from_line
 
 ID_A = "a" * 64
 ID_B = "b" * 64
@@ -27,10 +30,14 @@ def _row(
     project="media",
     depends_on="-",
 ):
-    return "\t".join((
-        container_id, f"/{name}", network_mode, config_files, service, one_off, state, exit_code,
-        restart_policy, project, depends_on,
-    ))
+    """One container as docker_state's inspect template prints it. Empty strings and "-" mean the
+    label is absent, as on a container Compose did not create."""
+    return inspect_line(
+        id=container_id, name=name, network_mode=network_mode, status=state, exit_code=int(exit_code),
+        restart_policy=restart_policy, project=project or None, service=service or None,
+        config_files=config_files or None, one_off=one_off or None,
+        depends_on=None if depends_on in ("", "-") else depends_on,
+    )
 
 
 class FakeDocker:
@@ -54,9 +61,9 @@ class FakeDocker:
         seen = set()
         for block in self._all_inspect:
             for line in block.splitlines():
-                fields = line.split("\t")
-                if len(fields) == 11 and fields[4]:
-                    seen.add(fields[4])
+                parsed = make_container_from_line(line)
+                if parsed is not None and parsed.compose_service:
+                    seen.add(parsed.compose_service)
         return seen
 
     def __call__(self, argv, **kwargs):
@@ -308,12 +315,12 @@ def test_a_service_deleted_from_an_ACTIVE_compose_file_does_not_fail_the_boot():
     )
     assert "lidarr" not in fake._declared()
     assert casa_boot._is_orphan_of_removed_service(
-        casa_boot.Container("i", "CASA_LIDARR", "", "", "lidarr", "", "exited", "0", "unless-stopped", "media", "-"),
+        make_container(name="CASA_LIDARR", service="lidarr", status="exited", exit_code=0, project="media"),
         {"test"},
     )
     # and a service that IS still declared is never treated as an orphan
     assert not casa_boot._is_orphan_of_removed_service(
-        casa_boot.Container("i", "CASA_TEST", "", "", "test", "", "exited", "1", "unless-stopped", "media", "-"),
+        make_container(name="CASA_TEST", service="test", status="exited", exit_code=1, project="media"),
         {"test"},
     )
 
@@ -322,7 +329,7 @@ def test_unreadable_service_list_does_not_silently_ignore_containers():
     """Unreadable is not empty. If the declared set cannot be read, nothing is an orphan."""
     import casa_boot
     assert not casa_boot._is_orphan_of_removed_service(
-        casa_boot.Container("i", "CASA_LIDARR", "", "", "lidarr", "", "exited", "0", "unless-stopped", "media", "-"), None,
+        make_container(name="CASA_LIDARR", service="lidarr", status="exited", exit_code=0, project="media"), None,
     )
 
 
@@ -422,3 +429,20 @@ def test_clean_exits_that_are_not_awaited_one_shots_are_down(tmp_path, monkeypat
     assert "CASA_TRAEFIK (state exited, exit 0)" in output
     assert "CASA_STOPPED (state exited, exit 0)" in output
     assert "CASA_MIGRATE (state exited, exit 1)" in output
+
+
+def test_boot_stops_reading_after_the_first_failed_inspect_batch(monkeypatch):
+    """code review, 4.3: one failed batch already makes the reading incomplete; the later batches would only spend
+    boot budget (up to 20s each)."""
+    calls = []
+    ids = "\n".join(f"{i:064x}" for i in range(120))
+
+    def fake_call(argv, deadline=None):
+        calls.append(argv[:2])
+        if argv[:2] == ["docker", "ps"]:
+            return 0, ids, ""
+        return 1, "", "daemon hiccup"
+
+    monkeypatch.setattr(casa_boot, "_docker_call", fake_call)
+    assert casa_boot._containers() is None
+    assert calls == [["docker", "ps"], ["docker", "inspect"]]

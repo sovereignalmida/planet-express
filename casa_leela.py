@@ -29,6 +29,7 @@ import yaml
 
 import casa_stackctl as stackctl
 import config
+from planet_express.core import docker_state
 from planet_express.core.crash_loop import (  # noqa: F401  (the constants are part of Leela's surface)
     CRASH_LOOP_MIN_UPTIME_SECONDS,
     CRASH_LOOP_NO_BASELINE_UPTIME_SECONDS,
@@ -80,179 +81,94 @@ DOCKER_DEFAULT_TIMEOUT_SECONDS = 30
 DOCKER_DEFAULT_RETRIES = 3
 DOCKER_DEFAULT_START_INTERVAL_SECONDS = 5
 
-# Longer/multi-character units must be tried before their single-character prefixes
-# (e.g. "ms" before "m") or the regex greedily matches the wrong unit — "500ms" would
-# otherwise parse as "500m" (30000s) with a dangling unmatched "s".
-_GO_DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|us|µs|ns|h|m|s)")
-_GO_DURATION_UNIT_SECONDS = {
-    "h": 3600, "m": 60, "s": 1, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "ns": 1e-9,
-}
+def _docker_runner(argv: list[str], timeout_s: float) -> tuple[int, str, str]:
+    """docker_state's Runner over Leela's own `_run` (its timeouts and its test seam)."""
+    return _run(argv, timeout=timeout_s)
 
 
-def _parse_go_duration_seconds(value: str) -> float:
-    """Parse Docker's Go-template duration strings (e.g. "30s", "2m0s", "1h30m0s",
-    "0s") into seconds. Returns 0.0 for anything unparseable/empty."""
-    if not value:
-        return 0.0
-    total = 0.0
-    for amount, unit in _GO_DURATION_RE.findall(value):
-        total += float(amount) * _GO_DURATION_UNIT_SECONDS[unit]
-    return total
+def _starting_grace_seconds(healthcheck: docker_state.Healthcheck | None) -> float:
+    """How long a healthcheck may stay `starting` before that is an issue.
+
+    A container is expected to stay "starting" through its start_period, then up to `retries` more
+    failing checks, each cycle taking up to interval + timeout (the next interval does not start
+    until the current probe finishes), before Docker would even mark it "unhealthy". Any field left
+    unset in the container's own healthcheck reads as unset, not as Docker's runtime default, so
+    those are filled in here rather than treated as 0. During start_period Docker probes at
+    start_interval cadence (default 5s); if start_interval is larger than start_period the first
+    probe may not fire until it elapses, so the effective start_period floor accounts for that too.
+    """
+    if healthcheck is None:
+        return DEFAULT_STARTING_GRACE_SECONDS
+    start_period = healthcheck.start_period_s or 0.0
+    start_interval = healthcheck.start_interval_s or DOCKER_DEFAULT_START_INTERVAL_SECONDS
+    interval = healthcheck.interval_s or DOCKER_DEFAULT_INTERVAL_SECONDS
+    timeout = healthcheck.timeout_s or DOCKER_DEFAULT_TIMEOUT_SECONDS
+    retries = healthcheck.retries or DOCKER_DEFAULT_RETRIES
+    return max(start_period, start_interval) + (interval + timeout) * retries + STARTING_GRACE_BUFFER_SECONDS
 
 
 def _inspect_restart_info(names: list[str]) -> dict[str, dict]:
-    """Batch docker inspect for RestartCount + current uptime, keyed by container name, with the
-    exit code and restart policy that tell a finished one-shot from a stopped service.
-    One inspect call for every container is far cheaper than one call per container."""
+    """RestartCount, current uptime and starting grace, keyed by container name, with the exit code,
+    restart policy and Compose identity that tell a finished one-shot from a stopped service.
+    One batched reading through planet_express/core/docker_state.py; a container missing from a
+    partial reading simply has no entry."""
     if not names:
         return {}
-    base_fields = (
-        "{{.Name}}\t{{.RestartCount}}\t{{.State.Status}}\t"
-        "{{.State.StartedAt}}\t"
-        "{{if .Config.Healthcheck}}1{{else}}0{{end}}\t"
-        "{{if .Config.Healthcheck}}{{.Config.Healthcheck.StartPeriod}}{{else}}{{end}}\t"
-    )
-    start_interval_field = "{{if .Config.Healthcheck}}{{.Config.Healthcheck.StartInterval}}{{else}}{{end}}\t"
-    remaining_fields = (
-        "{{if .Config.Healthcheck}}{{.Config.Healthcheck.Interval}}{{else}}{{end}}\t"
-        "{{if .Config.Healthcheck}}{{.Config.Healthcheck.Timeout}}{{else}}{{end}}\t"
-        "{{if .Config.Healthcheck}}{{.Config.Healthcheck.Retries}}{{else}}0{{end}}\t"
-        "{{.State.ExitCode}}\t{{with .HostConfig.RestartPolicy.Name}}{{.}}{{else}}no{{end}}\t"
-        "{{index .Config.Labels \"com.docker.compose.project\"}}\t{{index .Config.Labels \"com.docker.compose.service\"}}\t"
-        "{{with index .Config.Labels \"com.docker.compose.depends_on\"}}{{.}}{{else}}-{{end}}"
-    )
-    fmt = base_fields + start_interval_field + remaining_fields
-    field_count = 15
-    rc, out, err = _run(["docker", "inspect", "--format", fmt, *names], timeout=30)
-    if rc != 0 and "StartInterval" in err:
-        # Pre-25.0 Docker CLI: HealthConfig has no StartInterval field at all, so
-        # referencing it fails the whole template (unlike a Go map lookup, which
-        # would just return a zero value) — retry without that field.
-        fmt = base_fields + remaining_fields
-        field_count = 14
-        rc, out, err = _run(["docker", "inspect", "--format", fmt, *names], timeout=30)
-    if not out:
-        log.warning(f"docker inspect returned nothing: {err}")
+    result = docker_state.inspect(names, _docker_runner, 30)
+    if not result.containers:
+        log.warning(f"docker inspect returned nothing: {result.error or ''}")
         return {}
 
     info = {}
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) != field_count:
-            continue
-        if field_count == 15:
-            (
-                name, restart_count_str, state, started_at,
-                has_healthcheck_str, start_period_str, start_interval_str, interval_str, timeout_str, retries_str,
-                exit_code_str, restart_policy, project, service, depends_on,
-            ) = parts
-        else:
-            (
-                name, restart_count_str, state, started_at,
-                has_healthcheck_str, start_period_str, interval_str, timeout_str, retries_str,
-                exit_code_str, restart_policy, project, service, depends_on,
-            ) = parts
-            start_interval_str = ""
-        name = name.lstrip("/")
-        project, service = ("" if v == "<no value>" else v for v in (project, service))
+    for c in result.containers:
         uptime_seconds = None
-        if state == "running" and started_at and not started_at.startswith("0001-01-01"):
+        if c.status == "running" and c.started_at:
             try:
-                started = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+                started = datetime.fromisoformat(c.started_at.replace("Z", "+00:00"))
                 uptime_seconds = (datetime.now(timezone.utc) - started).total_seconds()
             except ValueError:
                 pass
-        # StartPeriod/StartInterval/Interval/Timeout render as Go duration strings
-        # ("30s", "2m0s"), not raw nanoseconds. A container is expected to stay
-        # "starting" through its start_period, then up to `retries` more failing
-        # checks — each cycle taking up to interval + timeout, since the next interval
-        # doesn't start until the current probe finishes — before Docker would even
-        # mark it "unhealthy". Any field left unset in the container's own healthcheck
-        # config inspects as its Go zero-value, not Docker's actual runtime default,
-        # so those get filled in below rather than treated as 0. During start_period,
-        # Docker probes at start_interval cadence (default 5s) rather than the regular
-        # interval — if start_interval is configured larger than start_period, the
-        # first probe may not even fire until start_interval elapses, so the effective
-        # start_period floor has to account for that too.
-        if has_healthcheck_str == "1":
-            start_period_seconds = _parse_go_duration_seconds(start_period_str)
-            start_interval_seconds = (
-                _parse_go_duration_seconds(start_interval_str) or DOCKER_DEFAULT_START_INTERVAL_SECONDS
-            )
-            effective_start_period_seconds = max(start_period_seconds, start_interval_seconds)
-            interval_seconds = _parse_go_duration_seconds(interval_str) or DOCKER_DEFAULT_INTERVAL_SECONDS
-            timeout_seconds = _parse_go_duration_seconds(timeout_str) or DOCKER_DEFAULT_TIMEOUT_SECONDS
-            retries = int(retries_str) if retries_str.isdigit() and int(retries_str) > 0 else DOCKER_DEFAULT_RETRIES
-            grace = (
-                effective_start_period_seconds
-                + (interval_seconds + timeout_seconds) * retries
-                + STARTING_GRACE_BUFFER_SECONDS
-            )
-        else:
-            grace = DEFAULT_STARTING_GRACE_SECONDS
-        info[name] = {
-            "state": state,
-            "restart_count": int(restart_count_str) if restart_count_str.isdigit() else 0,
+        info[c.name] = {
+            "state": c.status,
             "uptime_seconds": uptime_seconds,
-            "starting_grace_seconds": grace,
-            "exit_code": exit_code_str,
-            "restart_policy": restart_policy,
-            "project": project,
-            "service": service,
-            "depends_on": depends_on,
+            "starting_grace_seconds": _starting_grace_seconds(c.healthcheck),
+            "exit_code": c.exit_code,
+            "restart_policy": c.restart_policy,
+            "container": c,
         }
+        # An unreadable count is no reading: left out, it is shown as 0 but never saved as a baseline (check_containers).
+        if c.restart_count is not None:
+            info[c.name]["restart_count"] = c.restart_count
     return info
-
-
-def _awaited_one_shots(infos) -> set[tuple[str, str]]:
-    """(project, service) pairs some container waits on with service_completed_successfully, from inspect info."""
-    by_project: dict[str, list[str]] = {}
-    for info in infos:
-        if info.get("project"):
-            by_project.setdefault(info["project"], []).append(info.get("depends_on", ""))
-    return {(project, service) for project, labels in by_project.items()
-            for service in awaited_for_completion(labels)}
 
 
 def check_containers() -> list[dict]:
     """All containers — status, health, image. Flag anything not running or crash-looping."""
-    fmt = (
-        '{"name":"{{.Names}}",'
-        '"id":"{{.ID}}",'
-        '"status":"{{.Status}}",'
-        '"image":"{{.Image}}"}'
-    )
-    _, out, err = _run(f"docker ps -a --format {shlex.quote(fmt)}")
-    if not out:
-        log.warning(f"docker ps returned nothing: {err}")
+    rows = docker_state.list_ps(_docker_runner, 30, include_stopped=True)
+    if rows is None:
+        log.warning("docker ps failed: no containers read (Docker's error is logged by planetexpress.docker_state)")
+        return []
+    if not rows:
+        log.warning("docker ps returned nothing")
         return []
 
     containers = []
-    for line in out.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            c = json.loads(line)
-            # Parse health from status string — .Health is not a valid --format
-            # field in all Docker versions. Status already contains it, e.g.:
-            # "Up 2 weeks (healthy)", "Up 3 days (unhealthy)", "Exited (1) ..."
-            status = c["status"]
-            if "(unhealthy)" in status:
-                health = "unhealthy"
-            elif "(health: starting)" in status or "(starting)" in status:
-                health = "starting"
-            elif "(healthy)" in status:
-                health = "healthy"
-            else:
-                health = ""
-            c["health"] = health
-            containers.append(c)
-        except json.JSONDecodeError:
-            log.warning(f"Skipping unparseable container line: {line!r}")
+    for row in rows:
+        # Health from the status string, e.g. "Up 2 weeks (healthy)", "Up 3 days (unhealthy)",
+        # "Exited (1) ...": the dashboard and Hermes read the same string.
+        status = row.status
+        if "(unhealthy)" in status:
+            health = "unhealthy"
+        elif "(health: starting)" in status or "(starting)" in status:
+            health = "starting"
+        elif "(healthy)" in status:
+            health = "healthy"
+        else:
+            health = ""
+        containers.append({"name": row.name, "id": row.id, "status": status, "image": row.image, "health": health})
 
     restart_info = _inspect_restart_info([c["name"] for c in containers])
-    awaited = _awaited_one_shots(restart_info.values())
+    awaited = docker_state.awaited_one_shots(i["container"] for i in restart_info.values())
     previous = _previous_restart_counts()
     for c in containers:
         info = restart_info.get(c["name"], {})
@@ -279,9 +195,11 @@ def check_containers() -> list[dict]:
 
         # A one-shot that ran to a clean finish and that a sibling waits on with service_completed_successfully is done,
         # not down (planet_express/core/one_shot.py). Unread inspect data leaves restart_policy None, which never excuses it.
+        inspected = info.get("container")
         finished_one_shot = not status.startswith("Up") and is_finished_one_shot(
             state=info.get("state"), exit_code=info.get("exit_code"), restart_policy=info.get("restart_policy"),
-            awaited=bool(info.get("project")) and (info.get("project"), info.get("service")) in awaited,
+            awaited=inspected is not None and bool(inspected.compose_project)
+            and (inspected.compose_project, inspected.compose_service) in awaited,
         )
         if finished_one_shot:
             c["finished_one_shot"] = True
@@ -370,20 +288,12 @@ def _one_shot_facts(containers: list[dict]) -> tuple[dict[str, str], set[str]]:
     names = [c["Name"] for c in containers if isinstance(c.get("Name"), str) and c["Name"]]
     if not names:
         return {}, set()
-    fmt = (
-        "{{.Name}}\t{{with .HostConfig.RestartPolicy.Name}}{{.}}{{else}}no{{end}}\t"
-        "{{with index .Config.Labels \"com.docker.compose.depends_on\"}}{{.}}{{else}}-{{end}}"
-    )
-    rc, out, err = _run(["docker", "inspect", "--format", fmt, *names])
-    if rc:
-        log.warning(f"Could not read restart policies for all of {', '.join(names)}: {err}")
-    policies, labels = {}, []
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3 and parts[0].lstrip("/") in names:
-            policies[parts[0].lstrip("/")] = parts[1]
-            labels.append(parts[2])
-    return policies, awaited_for_completion(labels)
+    result = docker_state.inspect(names, _docker_runner, 30)
+    if result.error:
+        log.warning(f"Could not read restart policies for all of {', '.join(names)}: {result.error}")
+    read = [c for c in result.containers if c.name in names]
+    return ({c.name: c.restart_policy for c in read},
+            awaited_for_completion(c.compose_depends_on for c in read))
 
 
 def check_stack_completeness() -> list[dict]:
@@ -663,26 +573,33 @@ def _discover_nfs_probes() -> dict[tuple[str, str], dict]:
         return probes
     # Prefer the most specific target when NFS mounts are nested.
     targets.sort(key=lambda target: (-len(target), target))
-    ids = run(["docker", "ps", "-q"]).split()
-    for start in range(0, len(ids), 50):
-        out = run(["docker", "inspect", "--format", "{{.Name}}\t{{json .Mounts}}",
-                   *ids[start:start + 50]])
-        lines = out.splitlines()
-        if len(lines) != len(ids[start:start + 50]):
-            raise ValueError("docker inspect discovery returned incomplete results")
-        for line in lines:
-            name, mounts = line.split("\t", 1)
-            name = name.lstrip("/")
-            for mount in json.loads(mounts):
-                if mount["Type"] != "bind":
-                    continue
-                source, path = mount["Source"], mount["Destination"]
-                for target in targets:
-                    if source == target or source.startswith(target.rstrip("/") + "/"):
-                        probes.setdefault((name, path), {
-                            "container": name, "path": path, "mount": source, "nfs": target,
-                        })
-                        break
+    errors: list[str] = []
+
+    def docker_run(argv: list[str], timeout_s: float) -> tuple[int, str, str]:
+        rc, out, err = _run(argv, timeout=timeout_s)
+        if rc:
+            errors.append(err or out or f"exit {rc}")
+        return rc, out, err
+
+    ids = docker_state.list_ids(docker_run, 30, include_stopped=False)
+    if ids is None:
+        raise ValueError(f"docker discovery failed: {errors[-1] if errors else 'unknown error'}")
+    result = docker_state.inspect(ids, docker_run, 30)
+    if result.error:
+        raise ValueError(f"docker discovery failed: {result.error}")
+    if not result.complete:
+        raise ValueError("docker inspect discovery returned incomplete results")
+    for container in result.containers:
+        for mount in container.mounts:
+            if mount.type != "bind":
+                continue
+            source, path = mount.source, mount.destination
+            for target in targets:
+                if source == target or source.startswith(target.rstrip("/") + "/"):
+                    probes.setdefault((container.name, path), {
+                        "container": container.name, "path": path, "mount": source, "nfs": target,
+                    })
+                    break
     return probes
 
 
@@ -804,13 +721,12 @@ def _gluetun_container() -> str | None:
     normalise_image handles the forms the same image is written in: a bare repo, a tag,
     docker.io/ in front, a digest, and a registry with a port (which is not a tag).
     """
-    rc, out, _err = _run(["docker", "ps", "--format", "{{.Names}}|{{.Image}}"], timeout=10)
-    if rc != 0:
+    rows = docker_state.list_ps(_docker_runner, 10, include_stopped=False)
+    if rows is None:
         return None
-    for line in out.splitlines():
-        name, _, image = line.partition("|")
-        if normalise_image(image) == GLUETUN_IMAGE_REPO:
-            return name.strip()
+    for row in rows:
+        if normalise_image(row.image) == GLUETUN_IMAGE_REPO:
+            return row.name.strip()
     return None
 
 
