@@ -381,6 +381,31 @@ def test_a_client_that_never_finishes_its_request_is_cut_off(rig):
     stalled.close()
 
 
+def test_the_slot_is_free_before_the_client_sees_the_close(rig, monkeypatch):
+    """A client that reconnects the moment its connection closes must get the slot. The slot used to be freed only after
+    the socket was closed, so a quick reconnect could be turned away (a flaky test under load). The window is widened here so
+    the old order fails every time."""
+    import socket
+    from planet_express.missions import model_broker as mb
+    closing = mb._BoundedServer.shutdown_request
+
+    def slow_after_close(self, request):
+        handler_close = request in self._active        # not the accept loop turning a connection away
+        closing(self, request)
+        if handler_close:
+            time.sleep(0.5)
+
+    monkeypatch.setattr(mb._BoundedServer, "shutdown_request", slow_after_close)
+    _upstream, _store, build = rig
+    broker = started(build, limits=BrokerLimits(max_connections=1, client_timeout_s=0.3))
+    port = int(broker.env(CS())["ANTHROPIC_BASE_URL"].rsplit(":", 1)[1])
+    stalled = socket.create_connection(("127.0.0.1", port), timeout=5)
+    stalled.sendall(b"POST /v1/messages HTTP/1.1\r\n")
+    assert stalled.recv(100) == b""
+    stalled.close()
+    assert ask(broker)[0].status == 200
+
+
 def test_refusals_are_audited_without_bodies_and_only_up_to_a_cap(rig):
     _upstream, store, build = rig
     broker = started(build, limits=BrokerLimits(max_refusals_logged=3))

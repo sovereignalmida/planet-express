@@ -108,10 +108,23 @@ class _BoundedServer(ThreadingHTTPServer):
             raise
 
     def process_request_thread(self, request, client_address):
+        # ThreadingMixIn.process_request_thread (CPython 3.12), with the slot freed *before* the socket is closed: a client
+        # that reconnects the moment it sees the close must find the slot free, not be turned away by a handler that has
+        # finished but not yet released. The socket stays in _active until it is closed, so wait_idle still means "all closed";
+        # the cap is on running handlers (a finished one may overlap a new one for the moment it takes to close).
         try:
-            super().process_request_thread(request, client_address)
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
         finally:
-            self._release(request)
+            try:
+                self._slots.release()
+            finally:
+                try:
+                    self.shutdown_request(request)
+                finally:
+                    with self._active_lock:
+                        self._active.discard(request)
 
     def _release(self, request) -> None:
         with self._active_lock:

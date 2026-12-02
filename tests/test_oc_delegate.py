@@ -1047,22 +1047,44 @@ def test_the_worker_environment_writes_no_bytecode():
 
 
 @needs_sandbox
-def test_concurrent_admission_cannot_overspend_the_daily_budget(repo, env, tmp_path):
+def test_concurrent_admission_cannot_overspend_the_daily_budget(repo, env, tmp_path, monkeypatch):
     """Two disjoint tasks start together with headroom for only one cost cap: exactly one may be admitted."""
     env.usage_daily = 1.70                               # headroom 0.30; each task reserves 0.25
     env.script = [{"sleep": 4, "text": "one"}]
+    # Both tasks must make their first (unlocked) budget decision before either takes the lock, so the lock's re-check is
+    # what refuses the second. Without this, under load one task could finish (or fail) before the other got that far,
+    # freeing its reservation, and admitting the second was then right.
+    together, first_looks, looks_lock = threading.Barrier(2, timeout=30), [0], threading.Lock()
+    real_decision = oc.budget_decision
+
+    def decide_together(*args, **kwargs):
+        decision = real_decision(*args, **kwargs)
+        with looks_lock:
+            first_looks[0] += 1
+            wait = first_looks[0] <= 2                   # the re-checks under the lock must not wait
+        if wait:
+            together.wait()
+        return decision
+
+    monkeypatch.setattr(oc, "budget_decision", decide_together)
     results = {}
-    docs = [("t-race-a", ["docs/guide.md"]), ("t-race-b", ["docs/other.md"])]
-    threads = [threading.Thread(target=lambda s=slug, a=allowed: results.update({s: oc.cmd_run(
-        repo, write_brief(tmp_path, slug=s, allowed=a), False)})) for slug, allowed in docs]
+
+    def run(slug, allowed):
+        try:
+            results[slug] = oc.cmd_run(repo, write_brief(tmp_path, slug=slug, allowed=allowed), False)
+        finally:
+            together.abort()                             # a task that ends early must not leave the other waiting
+
+    threads = [threading.Thread(target=run, args=(slug, allowed))
+               for slug, allowed in (("t-race-a", ["docs/guide.md"]), ("t-race-b", ["docs/other.md"]))]
     for t in threads:
         t.start()
     for t in threads:
         t.join(timeout=120)
-    statuses = sorted(r["status"] for r in results.values())
     admitted = [r for r in results.values() if r["status"] != "refused"]
     refused_for_budget = [r for r in results.values() if r["status"] == "refused" and "budget" in r["reason"]]
-    assert len(admitted) == 1 and len(refused_for_budget) == 1, statuses
+    assert len(admitted) == 1 and len(refused_for_budget) == 1, [(r["status"], r.get("reason")) for r in results.values()]
+    assert "another task was admitted first" in refused_for_budget[0]["reason"]   # refused by the re-check under the lock
 
 
 @needs_sandbox

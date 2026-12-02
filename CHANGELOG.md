@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The model broker frees a connection's slot before it closes the socket.** It used to close first, so a session client that
+  reconnected the moment its connection ended could be turned away while the finished handler still held the slot. Seen as
+  a flaky test under load; a new test widens the window so the old order fails every time.
+- **A flaky test, not a bug: the daily-budget concurrency test now forces both tasks past their first budget check before
+  either takes the lock.** Under load one task could finish before the other reached admission, so admitting the second was
+  correct. The test now always exercises the re-check under the lock, and fails if that re-check is removed.
+
 ## [4.3.1] - 2026-12-02
 
 The second refactor slice: the container page's facts and the Compose-identity lookups move onto the typed reader.
