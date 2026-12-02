@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-02
+
+The second refactor slice: the container page's facts and the Compose-identity lookups move onto the typed reader.
+
 ### Changed
 - **The container page's facts and the Compose-identity lookups use the typed reader too (internal).** `read_facts`,
   `container_compose_labels` and `container_compose_identities` (in `planet_express/execution/actions.py`) now read
