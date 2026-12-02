@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The container page's facts and the Compose-identity lookups use the typed reader too (internal).** `read_facts`,
+  `container_compose_labels` and `container_compose_identities` (in `planet_express/execution/actions.py`) now read
+  through `planet_express/core/docker_state.py`, which gains published ports and the restart policy's retry limit. That
+  removes the last nine-field tab parser and its Health guard. A lookup that inspects two batches keeps one timeout budget
+  across both, and stops once a batch times out. Two small visible differences: a container that has never started
+  reports `started_at` as null rather than Docker's year-1 placeholder (nothing displays that field), and a container
+  created with an empty restart policy name (possible through the Docker API) shows its policy as "no" rather than
+  blank. `read_health` keeps its own pinned template on purpose: it is
+  the canary's verification, and its regression test pins that exact guard. Checked read-only on the reference host: all
+  three gave identical output to 4.3.0 for all 102 containers (every one has a named policy).
+
 ## [4.3.0] - 2026-12-01
 
 The first slice of the 4.x refactor: the boot gate and Leela read container state through one typed reader. No change

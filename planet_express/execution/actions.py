@@ -24,6 +24,7 @@ from pathlib import Path
 
 import casa_bender as bender
 import config
+from planet_express.core import docker_state
 from planet_express.core.redact import redact
 from planet_express.execution.runbook import (
     IMAGE_REFERENCE_MAX,
@@ -50,14 +51,27 @@ _HEALTH_FORMAT = (
     "{{.State.Status}}\t{{.RestartCount}}\t"
     "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}"
 )
-_COMPOSE_LABELS_FORMAT = (
-    '{{index .Config.Labels "com.docker.compose.project"}}\t'
-    '{{index .Config.Labels "com.docker.compose.service"}}'
-)
-_COMPOSE_IDENTITIES_FORMAT = (
-    '{{.Name}}\t{{index .Config.Labels "com.docker.compose.project"}}\t'
-    '{{index .Config.Labels "com.docker.compose.service"}}'
-)
+
+
+def _inspect_containers(refs: list[str], *, timeout) -> tuple[docker_state.InspectResult, bool]:
+    """planet_express/core/docker_state.py over bender.run_argv, inside one `timeout` budget: the first call gets the
+    whole budget, any later batch what is left. Returns the reading and whether any call timed out."""
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    first = True
+
+    def run(argv: list[str], _timeout_s: float) -> tuple[int, str, str]:
+        nonlocal timed_out, first
+        left = timeout if first else deadline - time.monotonic()
+        first = False
+        if timed_out or left <= 0:   # a timed-out reading is already lost; don't spend more of a slow host on it
+            timed_out = True
+            return bender.RUN_ARGV_TIMEOUT_EXIT, "", "timed out"
+        rc, out, err = bender.run_argv(argv, timeout=left)
+        timed_out = timed_out or rc == bender.RUN_ARGV_TIMEOUT_EXIT
+        return rc, out, err
+
+    return docker_state.inspect(refs, run, timeout), timed_out
 
 
 def service_container(stack_dir: Path, service: str) -> str | None:
@@ -146,11 +160,10 @@ def container_compose_labels(container: str) -> tuple[str, str]:
     """(stack, service) from a container's compose project/service labels. Falls back to
     ("unknown", container) when the container isn't compose-managed or inspect fails,
     matching the lookup Amy's investigation used before."""
-    rc, out, _err = bender.run_argv(
-        ["docker", "inspect", "--format", _COMPOSE_LABELS_FORMAT, container],
-        timeout=DOCKER_TIMEOUT_SECONDS,
-    )
-    stack, _, service = (out if rc == 0 else "").strip().partition("\t")
+    result, _timed_out = _inspect_containers([container], timeout=DOCKER_TIMEOUT_SECONDS)
+    read = result.containers[0] if len(result.containers) == 1 and result.error is None else None
+    stack = read.compose_project if read else ""
+    service = read.compose_service if read else ""
     return stack.strip() or "unknown", service.strip() or container
 
 
@@ -182,27 +195,24 @@ _CONTAINER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 def container_compose_identities(
     containers: list[str], *, timeout=DOCKER_TIMEOUT_SECONDS
 ) -> dict[str, tuple[str, str]]:
-    """Strict Compose identities from one bounded inspect; incomplete labels are omitted."""
+    """Strict Compose identities from one bounded reading (up to two inspect batches sharing one timeout budget);
+    incomplete labels are omitted."""
     if not containers:
         return {}
     if len(containers) > 100 or any(
         not isinstance(name, str) or not _CONTAINER_NAME_RE.fullmatch(name) for name in containers
     ):
         raise TargetError("invalid container name")
-    rc, out, _err = bender.run_argv(
-        ["docker", "inspect", "--format", _COMPOSE_IDENTITIES_FORMAT, *containers], timeout=timeout,
-    )
-    if rc == bender.RUN_ARGV_TIMEOUT_EXIT:
+    reading, timed_out = _inspect_containers(containers, timeout=timeout)
+    if timed_out:
         raise TargetTimeout("host slow, retry")
-    if rc != 0:
+    if reading.error is not None:
         raise TargetError("could not inspect container Compose labels")
     result = {}
-    for line in out.splitlines():
-        name, separator, labels = line.strip().partition("\t")
-        stack, second, service = labels.partition("\t")
-        name = name.lstrip("/")
+    for container in reading.containers:
+        name, stack, service = container.name, container.compose_project, container.compose_service
         if (
-            separator and second and _CONTAINER_NAME_RE.fullmatch(name)
+            _CONTAINER_NAME_RE.fullmatch(name)
             and _NAME_RE.fullmatch(stack) and _NAME_RE.fullmatch(service)
             and ".." not in stack and ".." not in service
         ):
@@ -769,43 +779,28 @@ LOG_MAX_LINE_BYTES = 4096
 # continuation lines are unbounded, and every one costs a redact() pass.
 LOG_MAX_RECORDS = 2000
 LOG_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z")
-FACTS_FORMAT = (
-    "{{.State.Status}}\t{{.State.StartedAt}}\t"
-    "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}\t"
-    "{{if .State.Health}}{{.State.Health.FailingStreak}}{{else}}0{{end}}\t"
-    "{{.RestartCount}}\t{{.HostConfig.RestartPolicy.Name}}\t"
-    "{{.HostConfig.RestartPolicy.MaximumRetryCount}}\t"
-    "{{json .NetworkSettings.Ports}}\t{{.Image}}"
-)
-
-
 def read_facts(container: str, *, timeout) -> dict:
+    """The container page's facts, from one docker_state reading. `started_at` is None for a container that never
+    started (Docker's zero time)."""
     if timeout <= 0:
         return {"ok": False, "error": "timeout"}
-    rc, out, _err = bender.run_argv(
-        ["docker", "inspect", "--format", FACTS_FORMAT, container], timeout=timeout,
-    )
-    if rc == bender.RUN_ARGV_TIMEOUT_EXIT:
+    reading, timed_out = _inspect_containers([container], timeout=timeout)
+    if timed_out:
         return {"ok": False, "error": "timeout"}
-    if rc != 0:
+    if reading.error is not None or len(reading.containers) != 1:
         return {"ok": False, "error": "unavailable"}
-    try:
-        state, started, health, streak, restarts, policy, retries, ports_json, image = out.strip().split("\t")
-        if health not in {"healthy", "unhealthy", "starting", "none"}:
-            raise ValueError("invalid health")
-        ports = []
-        for port, bindings in (json.loads(ports_json) or {}).items():
-            number, protocol = port.split("/")
-            for binding in bindings or []:
-                ports.append({"container_port": number, "protocol": protocol,
-                              "host_ip": binding["HostIp"], "host_port": binding["HostPort"]})
-        facts = {"state": state, "started_at": started, "health": health,
-                 "failing_streak": int(streak), "restart_count": int(restarts),
-                 "restart_policy": {"name": policy, "max_retries": int(retries)},
-                 "ports": ports, "image_id": image}
-    except (ValueError, TypeError, AttributeError, KeyError):
+    c = reading.containers[0]
+    health = c.health or "none"
+    if (health not in {"healthy", "unhealthy", "starting", "none"} or not c.status or c.restart_count is None
+            or c.restart_policy is None or c.restart_max_retries is None):
         return {"ok": False, "error": "unavailable"}
-    return {"ok": True, "facts": facts}
+    return {"ok": True, "facts": {
+        "state": c.status, "started_at": c.started_at, "health": health,
+        "failing_streak": c.failing_streak or 0, "restart_count": c.restart_count,
+        "restart_policy": {"name": c.restart_policy, "max_retries": c.restart_max_retries},
+        "ports": [{"container_port": p.container_port, "protocol": p.protocol,
+                   "host_ip": p.host_ip, "host_port": p.host_port} for p in c.ports],
+        "image_id": c.image_id}}
 
 
 # ── Which container declares which Traefik router, for launch links (T46.1) ─────

@@ -15,6 +15,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
+from docker_fakes import inspect_line
+
+from planet_express.core import docker_state
 from planet_express.execution import actions
 
 
@@ -57,12 +60,12 @@ def test_watch_until_stable_passes_the_baseline_to_every_poll(monkeypatch):
 
 # ── container_compose_labels (Amy's investigation) ──────────────────────────────
 def test_compose_labels_parsed(monkeypatch):
-    _install(monkeypatch, FakeRunArgv((0, "media\tsonarr\n", "")))
+    _install(monkeypatch, FakeRunArgv((0, inspect_line(name="CASA_SONARR", project="media", service="sonarr") + "\n", "")))
     assert actions.container_compose_labels("CASA_SONARR") == ("media", "sonarr")
 
 
 def test_compose_labels_fall_back_for_non_compose_container(monkeypatch):
-    _install(monkeypatch, FakeRunArgv((0, "\t", "")))
+    _install(monkeypatch, FakeRunArgv((0, inspect_line(name="CASA_STANDALONE") + "\n", "")))
     assert actions.container_compose_labels("CASA_STANDALONE") == ("unknown", "CASA_STANDALONE")
 
 
@@ -76,12 +79,13 @@ def test_hostile_container_name_stays_one_argv_element(monkeypatch):
     fake = _install(monkeypatch, FakeRunArgv((1, "", "no such object")))
     actions.container_compose_labels(hostile)
     assert fake.calls[0][-1] == hostile
-    assert fake.calls[0][:3] == ["docker", "inspect", "--format"]
+    assert fake.calls[0][:5] == ["docker", "inspect", "--type", "container", "--format"]
 
 
 def test_strict_compose_identities_batch_and_omit_incomplete_labels(monkeypatch):
     fake = _install(monkeypatch, FakeRunArgv((
-        0, "/CASA_WEB\tmedia\tweb\n/CASA_BARE\tmedia\t\n", "",
+        0, inspect_line(name="CASA_WEB", project="media", service="web") + "\n"
+        + inspect_line(name="CASA_BARE", id="b" * 64, project="media") + "\n", "",
     )))
     assert actions.container_compose_identities(["CASA_WEB", "CASA_BARE"]) == {
         "CASA_WEB": ("media", "web")
@@ -91,7 +95,7 @@ def test_strict_compose_identities_batch_and_omit_incomplete_labels(monkeypatch)
 
 def test_strict_compose_identities_accept_long_valid_container_name(monkeypatch):
     name = "project_" + "service" * 20
-    _install(monkeypatch, FakeRunArgv((0, f"/{name}\tmedia\tweb\n", "")))
+    _install(monkeypatch, FakeRunArgv((0, inspect_line(name=name, project="media", service="web") + "\n", "")))
     assert actions.container_compose_identities([name]) == {name: ("media", "web")}
 
 
@@ -297,15 +301,20 @@ def test_logs_failures_and_exhausted_started_at(monkeypatch):
 
 
 def test_facts_allowlist_and_parsing(monkeypatch):
-    import json
 
     for ports in (None, {}, {'80/tcp': None}, {'80/tcp': [
         {'HostIp': '0.0.0.0', 'HostPort': '8080'}, {'HostIp': '::', 'HostPort': '8080'}]}):
         for health, streak in [('none', 0), ('unhealthy', 7)]:
             def run(argv, timeout, health=health, streak=streak, ports=ports):
-                assert argv == ['docker', 'inspect', '--format', actions.FACTS_FORMAT, 'c']
-                assert '.Config' not in argv[3] and timeout == 4
-                return 0, f'running\t{TS}\t{health}\t{streak}\t3\ton-failure\t5\t{json.dumps(ports)}\tsha256:abc', ''
+                assert argv == ['docker', 'inspect', '--type', 'container', '--format', docker_state.INSPECT_TEMPLATE, 'c']
+                # The facts must never read secrets: the shared template reads named fields only (4.3.1; this used to
+                # assert no '.Config' at all, back when facts had a template of their own).
+                assert not any(f in argv[5] for f in ('Env', 'Cmd', 'Entrypoint', 'Args', '"Test"')) and timeout == 4
+                return 0, inspect_line(name='c', status='running', started_at=TS,
+                                       health=None if health == 'none' else health,
+                                       failing_streak=None if health == 'none' else streak, restart_count=3,
+                                       restart_policy='on-failure', restart_max_retries=5, ports=ports,
+                                       image_id='sha256:abc'), ''
             monkeypatch.setattr(actions.bender, 'run_argv', run)
             facts = actions.read_facts('c', timeout=4)['facts']
             assert facts == {'state': 'running', 'started_at': TS, 'health': health,
@@ -979,3 +988,37 @@ def test_the_icon_map_uses_the_name_the_snapshot_uses():
     row = "\t".join(["/CASA_X", cid, "running", "default",
                      json.dumps({"planetexpress.icon": "plex"})])
     assert actions.parse_router_owners(row, [cid])["icons"] == {"CASA_X": "plex"}
+
+
+def test_shared_inspect_budget_gives_later_batches_only_what_is_left(monkeypatch):
+    """4.3.1: identities may name up to 100 containers, two docker_state batches. The second batch must not get a fresh
+    timeout: the caller's budget covers the whole reading, as the single inspect call it replaced did."""
+    clock = [100.0]
+    monkeypatch.setattr(actions.time, "monotonic", lambda: clock[0])
+    seen = []
+
+    def run(argv, timeout):
+        seen.append(timeout)
+        clock[0] += 3
+        names = argv[6:]
+        return 0, "\n".join(inspect_line(name=n, id=n, project="media", service="web") for n in names), ""
+
+    monkeypatch.setattr(actions.bender, "run_argv", run)
+    names = [f"c{i}" for i in range(60)]
+    assert len(actions.container_compose_identities(names, timeout=10)) == 60
+    assert seen == [10, 7.0]
+
+
+
+def test_a_timed_out_batch_stops_the_reading(monkeypatch):
+    """code review, 4.3.1: once one batch times out the reading is lost; the next batch must not run."""
+    calls = []
+
+    def run(argv, timeout):
+        calls.append(argv)
+        return actions.bender.RUN_ARGV_TIMEOUT_EXIT, "", "timed out"
+
+    monkeypatch.setattr(actions.bender, "run_argv", run)
+    with pytest.raises(actions.TargetTimeout):
+        actions.container_compose_identities([f"c{i}" for i in range(60)], timeout=10)
+    assert len(calls) == 1

@@ -11,7 +11,7 @@ def inspect_line(
     *, name="CASA_TEST", id="a" * 64, status="running", exit_code=0, restart_policy="unless-stopped",
     restart_count=0, started_at="2026-11-30T10:00:00Z", health=None, failing_streak=None, network_mode="default",
     labels=None, healthcheck=None, mounts=None, image="img:latest", image_id="sha256:" + "f" * 64,
-    project=None, service=None, config_files=None, one_off=None, depends_on=None,
+    project=None, service=None, config_files=None, one_off=None, depends_on=None, ports=None, restart_max_retries=0,
 ) -> str:
     """One line of INSPECT_TEMPLATE output. `project`/`service`/`config_files`/`one_off`/`depends_on` are shorthands for the
     com.docker.compose.* labels; `healthcheck` takes seconds (or None for no healthcheck) and is written in nanoseconds,
@@ -30,7 +30,7 @@ def inspect_line(
         "id": id, "name": "/" + name, "image_id": image_id, "image": image, "status": status, "exit_code": exit_code,
         "started_at": started_at, "health": health, "failing_streak": failing_streak, "restart_count": restart_count,
         "restart_policy": restart_policy, "network_mode": network_mode, "labels": labels or None,
-        "healthcheck": hc, "mounts": mounts or [],
+        "healthcheck": hc, "mounts": mounts or [], "ports": ports, "restart_max_retries": restart_max_retries,
     })
 
 

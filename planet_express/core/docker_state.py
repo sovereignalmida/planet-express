@@ -45,7 +45,8 @@ INSPECT_TEMPLATE = (
     '"healthcheck":{{with index .Config "Healthcheck"}}{"interval":{{json (index . "Interval")}},'
     '"timeout":{{json (index . "Timeout")}},"start_period":{{json (index . "StartPeriod")}},'
     '"start_interval":{{json (index . "StartInterval")}},"retries":{{json (index . "Retries")}}}{{else}}null{{end}},'
-    '"mounts":{{json .Mounts}}}'
+    '"mounts":{{json .Mounts}},"ports":{{json (index .NetworkSettings "Ports")}},'
+    '"restart_max_retries":{{json (index .HostConfig.RestartPolicy "MaximumRetryCount")}}}'
 )
 # `docker ps` without --no-trunc: the 12-character ID. Leela's restart baseline compares it with the ID it saved in the last
 # snapshot, so it must stay the short form.
@@ -73,6 +74,14 @@ class Mount:
 
 
 @dataclass(frozen=True)
+class Port:
+    container_port: str
+    protocol: str
+    host_ip: str
+    host_port: str
+
+
+@dataclass(frozen=True)
 class Container:
     id: str
     name: str
@@ -89,6 +98,8 @@ class Container:
     labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     healthcheck: Healthcheck | None = None
     mounts: tuple[Mount, ...] = ()
+    ports: tuple[Port, ...] = ()            # published bindings only; an exposed port with no binding has none
+    restart_max_retries: int | None = None
 
     @property
     def compose_project(self) -> str:
@@ -176,6 +187,22 @@ def _mounts(raw) -> tuple[Mount, ...]:
     )
 
 
+def _ports(raw) -> tuple[Port, ...]:
+    """NetworkSettings.Ports: {"80/tcp": [{"HostIp", "HostPort"}, ...] or null}. A malformed key or binding is skipped."""
+    if not isinstance(raw, dict):
+        return ()
+    ports = []
+    for key, bindings in raw.items():
+        number, slash, protocol = key.partition("/") if isinstance(key, str) else ("", "", "")
+        if not (number and slash and protocol) or not isinstance(bindings, list):
+            continue
+        for binding in bindings:
+            if isinstance(binding, dict) and isinstance(binding.get("HostIp"), str) \
+                    and isinstance(binding.get("HostPort"), str):
+                ports.append(Port(number, protocol, binding["HostIp"], binding["HostPort"]))
+    return tuple(ports)
+
+
 def _labels(raw) -> Mapping[str, str]:
     if not isinstance(raw, dict):
         return MappingProxyType({})
@@ -210,6 +237,8 @@ def parse_container(line: str) -> Container | None:
         labels=_labels(raw.get("labels")),
         healthcheck=_healthcheck(raw.get("healthcheck")),
         mounts=_mounts(raw.get("mounts")),
+        ports=_ports(raw.get("ports")),
+        restart_max_retries=_int(raw.get("restart_max_retries")),
     )
 
 

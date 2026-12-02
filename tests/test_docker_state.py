@@ -146,3 +146,13 @@ def test_awaited_one_shots_is_per_project():
           container(name="other", project="else", service="x", depends_on="db:service_completed_successfully:false"),
           container(name="loose")]
     assert ds.awaited_one_shots(cs) == {("bondery", "migrate"), ("else", "db")}
+
+
+def test_ports_and_restart_max_retries():
+    c = ds.parse_container(inspect_line(restart_max_retries=5, ports={
+        "80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}, {"HostIp": "::", "HostPort": "8080"}],
+        "53/udp": None, "bad": [{"HostIp": "x", "HostPort": "1"}], "9/tcp": [{"HostIp": 1}]}))
+    assert c.ports == (ds.Port("80", "tcp", "0.0.0.0", "8080"), ds.Port("80", "tcp", "::", "8080"))
+    assert c.restart_max_retries == 5
+    assert ds.parse_container(inspect_line(ports=None)).ports == ()
+    assert '(index .NetworkSettings "Ports")' in ds.INSPECT_TEMPLATE
