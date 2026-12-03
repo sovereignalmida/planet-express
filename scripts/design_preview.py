@@ -72,6 +72,10 @@ CONTAINER_STATUS = {
     "degraded": "Up 12 minutes (unhealthy)",
     "down": "Exited (1) 4 minutes ago",
 }
+CONTAINER_ISSUE = {
+    "degraded": "healthcheck failing",
+    "down": "crash-looping (8 restarts since the last scan), not running (Exited (1) 4 minutes ago)",
+}
 SERVICE_STATE = {
     "ok": {"status": "healthy", "state": "running(healthy)"},
     "degraded": {"status": "failing", "state": "running(unhealthy)"},
@@ -108,13 +112,13 @@ def write_fixtures(state: Path) -> None:
                 kind = "degraded"
             else:
                 kind = "ok"
+            # A row exactly as Leela writes it: state_models.ContainerRow is strict (docs/designs/v4.4-scan-records.md).
             containers.append({
                 "name": f"CASA_{stack.upper()}_{service.upper()}",
-                "stack": stack, "service": service,
                 "image": FIXTURE_IMAGES.get(service, f"example/{service}:latest"),
                 "status": CONTAINER_STATUS[kind],
-                "issue": kind != "ok",
-                "crash_looping": kind == "down",
+                **({"crash_looping": True} if kind == "down" else {}),
+                **({"issue": CONTAINER_ISSUE[kind]} if kind in CONTAINER_ISSUE else {}),
             })
             members[service] = {**SERVICE_STATE[kind],
                                 "container": f"CASA_{stack.upper()}_{service.upper()}"}

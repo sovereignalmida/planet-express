@@ -314,10 +314,10 @@ def _render_with_service_snapshot(tmp_path, monkeypatch, mode="full", stacks=Non
 
 def test_services_render_stack_cards_worst_first_with_links_and_attention(tmp_path, monkeypatch):
     html = _render_with_service_snapshot(tmp_path, monkeypatch, stacks=[
-        {"stack": "healthy", "services": {
+        {"stack": "healthy", "status": "complete", "services": {
             "web": {"status": "healthy", "state": "running(healthy)"},
         }},
-        {"stack": "broken", "services": {
+        {"stack": "broken", "status": "incomplete", "services": {
             "api": {"status": "failing", "state": "exited(1)"},
             "worker": {"status": "unknown", "state": "running(starting)"},
         }},
@@ -332,7 +332,7 @@ def test_services_render_stack_cards_worst_first_with_links_and_attention(tmp_pa
 
 def test_services_attention_rail_only_renders_for_non_ok_stack(tmp_path, monkeypatch):
     html = _render_with_service_snapshot(tmp_path, monkeypatch, stacks=[
-        {"stack": "healthy", "services": {
+        {"stack": "healthy", "status": "complete", "services": {
             "web": {"status": "healthy", "state": "running"},
         }},
     ])

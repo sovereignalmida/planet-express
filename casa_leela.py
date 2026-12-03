@@ -38,6 +38,7 @@ from planet_express.core.crash_loop import (  # noqa: F401  (the constants are p
 )
 from planet_express.core.images import normalise_image
 from planet_express.core.one_shot import awaited_for_completion, is_finished_one_shot
+from state_models import ContainerRow, StackRow
 
 log = logging.getLogger("planetexpress.leela")
 
@@ -142,7 +143,7 @@ def _inspect_restart_info(names: list[str]) -> dict[str, dict]:
     return info
 
 
-def check_containers() -> list[dict]:
+def check_containers() -> list[ContainerRow]:
     """All containers — status, health, image. Flag anything not running or crash-looping."""
     rows = docker_state.list_ps(_docker_runner, 30, include_stopped=True)
     if rows is None:
@@ -222,7 +223,7 @@ def check_containers() -> list[dict]:
         if issue:
             c["issue"] = issue
 
-    return containers
+    return [ContainerRow(**c) for c in containers]
 
 
 def _previous_restart_counts() -> dict[str, dict]:
@@ -296,7 +297,7 @@ def _one_shot_facts(containers: list[dict]) -> tuple[dict[str, str], set[str]]:
             awaited_for_completion(c.compose_depends_on for c in read))
 
 
-def check_stack_completeness() -> list[dict]:
+def check_stack_completeness() -> list[StackRow]:
     """For every active (non-forbidden) stack, observe each compose-defined service as
     healthy, failing or unknown, and report the stack as complete, incomplete or unknown.
 
@@ -332,10 +333,9 @@ def check_stack_completeness() -> list[dict]:
         compose_file = stack_dir / "docker-compose.yml"
 
         def unreadable(error, stack_name=stack_name):
-            results.append({
-                "stack": stack_name, "status": "unknown", "error": error[:300],
-                "missing_services": [], "services": {}, "alert": "MEDIUM",
-            })
+            results.append(StackRow(
+                stack=stack_name, status="unknown", error=error[:300], missing_services=[], services={}, alert="MEDIUM",
+            ))
 
         rc, services_out, err = _run(
             [*config.compose_argv(), "-f", str(compose_file), "config", "--services"]
@@ -430,7 +430,7 @@ def check_stack_completeness() -> list[dict]:
                 entry["alert"] = "LOW"
             else:
                 entry["alert"] = "CRITICAL" if len(missing) == len(expected_services) else "HIGH"
-        results.append(entry)
+        results.append(StackRow(**entry))
     return results
 
 
@@ -1302,12 +1302,15 @@ def check_other_hosts() -> list[dict]:
 def run_full() -> dict:
     """Captain's full scan — all checks, returns complete snapshot."""
     log.info("Leela starting full system scan...")
+    timestamp = datetime.now(timezone.utc).isoformat()
+    containers, stacks = check_containers(), check_stack_completeness()
     snapshot = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": timestamp,
         "agent": "casa_leela",
         "mode": "full",
-        "containers": check_containers(),
-        "stack_completeness": check_stack_completeness(),
+        # Typed rows end here: every in-memory consumer gets the same dicts as before (docs/designs/v4.4-scan-records.md).
+        "containers": [c.model_dump(mode="json") for c in containers],
+        "stack_completeness": [s.model_dump(mode="json") for s in stacks],
         "disk": check_disk(),
         "docker_disk": check_docker_disk(),
         "mounts": check_mounts(),
@@ -1321,10 +1324,10 @@ def run_full() -> dict:
         "certs": check_certs(),
         "other_hosts": check_other_hosts(),
     }
-    n_issues = sum(1 for c in snapshot["containers"] if c.get("issue"))
-    n_crash  = sum(1 for c in snapshot["containers"] if c.get("crash_looping"))
+    n_issues = sum(1 for c in containers if c.issue)
+    n_crash  = sum(1 for c in containers if c.crash_looping)
     n_disk   = sum(1 for d in snapshot["disk"] if d.get("alert"))
-    n_missing_stacks = sum(1 for s in snapshot["stack_completeness"] if s.get("alert"))
+    n_missing_stacks = sum(1 for s in stacks if s.alert)
     n_dupe_fsids = len(snapshot["unraid_exports"].get("duplicate_fsids", []))
     n_stale_mounts = sum(1 for m in snapshot["nfs_mount_health"] if m.get("alert"))
     n_nfs_probes = sum(1 for m in snapshot["nfs_mount_health"] if m.get("status") != "unknown")
@@ -1349,7 +1352,7 @@ def run_status() -> dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "agent": "casa_leela",
         "mode": "status",
-        "containers": check_containers(),
+        "containers": [c.model_dump(mode="json") for c in check_containers()],
         "disk": check_disk(),
         "services": check_services(),
     }

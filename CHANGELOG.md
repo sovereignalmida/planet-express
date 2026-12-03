@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Typed scan rows for containers and stacks (internal; no operator action).** Leela builds each container row and stack
+  row as a strict pydantic model (`ContainerRow`, `StackRow`, `ServiceObservation` in `state_models.py`), and the dashboard
+  reads them by attribute. A misspelt key now fails where the row is built, instead of being saved and read as missing. The
+  saved file has the same keys and values as before, with optional flags still written only when set, so scan IDs don't
+  change. Checked on the reference host: the live file validates and dumps back identically, and old and new Leela gave
+  equal rows for all 102 containers and 20 stacks. One visible difference, only for a hand-edited file: a malformed row now
+  makes the dashboard show "no scan" until the next scan, as a malformed top level always did. Before, it skipped the row.
+  Everything else that reads the scan from memory (Farnsworth, Hermes, incidents, missions verification) still gets dicts.
+  Spec: `docs/designs/v4.4-scan-records.md`.
+
 ### Fixed
 - **The model broker frees a connection's slot before it closes the socket.** It used to close first, so a session client that
   reconnected the moment its connection ended could be turned away while the finished handler still held the slot. Seen as

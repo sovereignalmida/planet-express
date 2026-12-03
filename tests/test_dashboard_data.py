@@ -35,7 +35,7 @@ def test_load_monitor_reads_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "STATE_MONITOR", path)
     result = dashboard_data.load_monitor()
     assert result is not None
-    assert result.containers[0]["name"] == "CASA_DOZZLE"
+    assert result.containers[0].name == "CASA_DOZZLE"
 
 
 def test_load_monitor_missing_file_returns_none(tmp_path, monkeypatch):
@@ -924,22 +924,22 @@ def test_services_roll_up_levels_notes_and_sorting(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "STATE_MONITOR", path)
     _write(path, {"timestamp": "2026-09-17T12:00:00Z", "mode": "full",
         "stack_completeness": [
-            {"stack": "large-ok", "services": {
+            {"stack": "large-ok", "status": "complete", "services": {
                 "web": {"status": "healthy", "state": "running(healthy)"},
                 "worker": {"status": "healthy", "state": "running"},
             }},
-            {"stack": "zeta-crit", "services": {
+            {"stack": "zeta-crit", "status": "incomplete", "services": {
                 "replica": {"status": "failing", "state": "running(healthy), exited(2)"},
                 "missing": {"status": "failing", "state": "absent"},
             }},
-            {"stack": "alpha-crit", "services": {
+            {"stack": "alpha-crit", "status": "incomplete", "services": {
                 "restart": {"status": "failing", "state": "restarting"},
             }},
-            {"stack": "warning", "services": {
+            {"stack": "warning", "status": "complete", "services": {
                 "degraded": {"status": "failing", "state": "running(unhealthy)"},
                 "booting": {"status": "unknown", "state": "running(starting)"},
             }},
-            {"stack": "paused", "services": {
+            {"stack": "paused", "status": "complete", "services": {
                 "batch": {"status": "healthy", "state": "exited(0)"},
             }},
         ]})
@@ -984,9 +984,9 @@ def test_services_sort_ties_by_name_after_level_and_size(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "STATE_MONITOR", path)
     _write(path, {"timestamp": "2026-09-17T12:00:00Z", "mode": "full",
         "stack_completeness": [
-            {"stack": "zeta", "services": {"svc": {"status": "healthy", "state": "running"}}},
-            {"stack": "alpha", "services": {"svc": {"status": "healthy", "state": "running"}}},
-            {"stack": "bigger", "services": {
+            {"stack": "zeta", "status": "complete", "services": {"svc": {"status": "healthy", "state": "running"}}},
+            {"stack": "alpha", "status": "complete", "services": {"svc": {"status": "healthy", "state": "running"}}},
+            {"stack": "bigger", "status": "complete", "services": {
                 "one": {"status": "healthy", "state": "running"},
                 "two": {"status": "healthy", "state": "running"},
             }},
@@ -996,14 +996,12 @@ def test_services_sort_ties_by_name_after_level_and_size(tmp_path, monkeypatch):
     ]
 
 
-def test_services_unreadable_and_malformed_entries(tmp_path, monkeypatch):
+def test_services_unreadable_entry(tmp_path, monkeypatch):
     path = tmp_path / "monitor.json"
     monkeypatch.setattr(config, "STATE_MONITOR", path)
     _write(path, {"timestamp": "2026-09-17T12:00:00Z", "mode": "full",
         "stack_completeness": [
             {"stack": "unreadable", "status": "unknown", "error": "no socket", "services": {}},
-            {"stack": "bad-services", "services": []},
-            {"stack": "bad-member", "services": {"broken": "not a mapping"}},
         ]})
     result = dashboard_data.summarize_services()
     unreadable = next(stack for stack in result["stacks"] if stack["name"] == "unreadable")
@@ -1013,6 +1011,22 @@ def test_services_unreadable_and_malformed_entries(tmp_path, monkeypatch):
     }
     assert result["available"] is True
     assert result["attention"] == 1
+
+
+@pytest.mark.parametrize("bad", [
+    {"stack": "bad-services", "services": []},
+    {"stack": "bad-member", "services": {"broken": "not a mapping"}},
+    {"stack": "typo", "servces": {}},
+])
+def test_a_malformed_stack_row_makes_the_whole_scan_unreadable(tmp_path, monkeypatch, bad):
+    """Typed rows (docs/designs/v4.4-scan-records.md): a row that doesn't validate fails the file, as a malformed top level
+    always did, instead of being skipped. Leela builds every row through the model, so only a hand-edited file gets here."""
+    path = tmp_path / "monitor.json"
+    monkeypatch.setattr(config, "STATE_MONITOR", path)
+    _write(path, {"timestamp": "2026-09-17T12:00:00Z", "mode": "full",
+                  "stack_completeness": [{"stack": "fine", "status": "complete", "services": {}}, bad]})
+    assert dashboard_data.load_monitor() is None
+    assert dashboard_data.summarize_services()["available"] is False
 
 
 def test_services_status_snapshot(tmp_path, monkeypatch):
@@ -1143,7 +1157,7 @@ def test_a_member_carries_the_container_the_scan_recorded(tmp_path, monkeypatch)
     path = tmp_path / "monitor.json"
     monkeypatch.setattr(config, "STATE_MONITOR", path)
     _write(path, {"timestamp": "2026-09-17T12:00:00Z", "mode": "full", "stack_completeness": [
-        {"stack": "money", "services": {"actual_server": {"status": "healthy", "state": "running",
+        {"stack": "money", "status": "complete", "services": {"actual_server": {"status": "healthy", "state": "running",
                                                           "container": "CASA_ACTUAL"}}}]})
     member, = dashboard_data.summarize_services()["stacks"][0]["members"]
     assert member["container"] == "CASA_ACTUAL"

@@ -23,6 +23,12 @@ from docker_fakes import inspect_line
 import casa_leela
 import config
 from planet_express.core import docker_state
+from state_models import ContainerRow
+
+
+def saved(rows):
+    """Typed scan rows as the snapshot saves them (docs/designs/v4.4-scan-records.md): the dicts these tests always pinned."""
+    return [row.model_dump(mode="json") for row in rows]
 
 
 def _make_cert(dir_: Path, name: str, cn: str, sans: list[str], days: int = 1) -> Path:
@@ -662,7 +668,7 @@ def test_stack_completeness_complete(tmp_path, monkeypatch):
         "app": {"discovery": (0, "web\ndb", ""),
                 "containers": [("web", "running"), ("db", "running")]},
     })
-    result = casa_leela.check_stack_completeness()
+    result = saved(casa_leela.check_stack_completeness())
     assert result == [{"stack": "app", "expected_count": 2, "present_count": 2,
                        "missing_services": [], "status": "complete",
                        "services": {name: {"status": "healthy", "state": "running",
@@ -681,7 +687,7 @@ def test_stack_completeness_all_missing_without_history(tmp_path, monkeypatch):
     _setup_stack_completeness(tmp_path, monkeypatch, {
         "app": {"discovery": (0, "web\ndb", ""), "containers": []},
     })
-    assert casa_leela.check_stack_completeness() == [
+    assert saved(casa_leela.check_stack_completeness()) == [
         {"stack": "app", "expected_count": 2, "present_count": 0,
          "missing_services": ["web", "db"], "alert": "CRITICAL", "status": "incomplete",
          "services": {name: {"status": "failing", "state": "absent"}
@@ -694,7 +700,7 @@ def test_stack_completeness_some_missing_without_history(tmp_path, monkeypatch):
     _setup_stack_completeness(tmp_path, monkeypatch, {
         "app": {"discovery": (0, "web\ndb", ""), "containers": [("db", "running")]},
     })
-    assert casa_leela.check_stack_completeness() == [
+    assert saved(casa_leela.check_stack_completeness()) == [
         {"stack": "app", "expected_count": 2, "present_count": 1,
          "missing_services": ["web"], "alert": "HIGH", "status": "incomplete",
          "services": {"web": {"status": "failing", "state": "absent"},
@@ -711,7 +717,7 @@ def test_stack_completeness_previously_complete_stays_urgent(tmp_path, monkeypat
         {"stack": name, "expected_count": 2, "present_count": 2, "missing_services": []}
         for name in ("all", "some")
     ])
-    results = {entry["stack"]: entry for entry in casa_leela.check_stack_completeness()}
+    results = {entry["stack"]: entry for entry in saved(casa_leela.check_stack_completeness())}
     assert results["all"]["alert"] == "CRITICAL"
     assert results["some"]["alert"] == "HIGH"
 
@@ -729,7 +735,7 @@ def test_stack_completeness_already_incomplete_keeps_worsening_urgent(tmp_path, 
          "missing_services": ["web"], "alert": "HIGH"}
         for name in ("all", "some", "same")
     ])
-    results = {entry["stack"]: entry for entry in casa_leela.check_stack_completeness()}
+    results = {entry["stack"]: entry for entry in saved(casa_leela.check_stack_completeness())}
     assert results["all"]["missing_services"] == ["web", "db", "worker", "cache"]
     assert results["some"]["missing_services"] == ["web", "worker", "cache"]
     assert results["same"]["missing_services"] == ["web"]
@@ -746,7 +752,7 @@ def test_stack_completeness_discovery_failure_reports_unknown(tmp_path, monkeypa
         "good": {"discovery": (0, "web", ""), "containers": [("web", "running")]},
     })
     with caplog.at_level("WARNING", logger="planetexpress.leela"):
-        results = casa_leela.check_stack_completeness()
+        results = saved(casa_leela.check_stack_completeness())
     by_name = {entry["stack"]: entry for entry in results}
     for name in ("empty", "failed"):
         assert by_name[name] == {
@@ -778,7 +784,7 @@ def test_stack_completeness_all_exited_is_critical(tmp_path, monkeypatch):
         "app": {"discovery": (0, "web\ndb", ""),
                 "containers": [("web", "exited"), ("db", "exited")]},
     })
-    results = casa_leela.check_stack_completeness()
+    results = saved(casa_leela.check_stack_completeness())
     assert results == [{
         "stack": "app", "status": "incomplete", "expected_count": 2, "present_count": 0,
         "missing_services": ["web", "db"], "alert": "CRITICAL",
@@ -796,7 +802,7 @@ def test_stack_completeness_restart_no_without_a_waiter_is_still_failing(tmp_pat
         "network": {"discovery": (0, "traefik\nadguard", ""), "policies": {"traefik": "no"},
                     "containers": [("traefik", "exited"), ("adguard", "running")]},
     })
-    entry, = casa_leela.check_stack_completeness()
+    entry, = saved(casa_leela.check_stack_completeness())
     assert entry["missing_services"] == ["traefik"]
 
 
@@ -809,7 +815,7 @@ def test_stack_completeness_finished_one_shot_is_healthy(tmp_path, monkeypatch):
                                  "buckets:service_completed_successfully:false,db:service_healthy:false"},
                 "containers": [("api", "running"), ("migrate", "exited"), ("buckets", "exited")]},
     })
-    entry, = casa_leela.check_stack_completeness()
+    entry, = saved(casa_leela.check_stack_completeness())
     assert entry["status"] == "complete" and "alert" not in entry
     assert entry["services"]["migrate"] == {
         "status": "healthy", "state": "exited(0), finished one-shot", "container": "migrate"}
@@ -824,7 +830,7 @@ def test_stack_completeness_one_shot_that_failed_or_stopped_service_still_fails(
                 "containers": [{"Service": "migrate", "Name": "migrate", "State": "exited", "ExitCode": 1},
                                ("web", "exited")]},
     })
-    entry, = casa_leela.check_stack_completeness()
+    entry, = saved(casa_leela.check_stack_completeness())
     assert entry["missing_services"] == ["migrate", "web"]
 
 
@@ -835,7 +841,7 @@ def test_stack_completeness_unreadable_restart_policy_is_not_a_one_shot(tmp_path
                 "containers": [("migrate", "exited"), ("api", "running")]},
     })
     with caplog.at_level("WARNING", logger="planetexpress.leela"):
-        entry, = casa_leela.check_stack_completeness()
+        entry, = saved(casa_leela.check_stack_completeness())
     assert entry["missing_services"] == ["migrate"]
     assert any("Could not read restart policies" in rec.message for rec in caplog.records)
 
@@ -846,7 +852,7 @@ def test_stack_completeness_running_only_stack_does_not_inspect(tmp_path, monkey
                 "containers": [("web", "running"),
                                {"Service": "web", "Name": "web2", "State": "exited", "ExitCode": 137}]},
     })
-    casa_leela.check_stack_completeness()
+    saved(casa_leela.check_stack_completeness())
     assert not [c for c in calls if c[:2] == ["docker", "inspect"]]
 
 
@@ -858,7 +864,7 @@ def test_stack_completeness_malformed_history_stays_urgent(tmp_path, monkeypatch
     })
     casa_leela.config.STATE_MONITOR.write_text('{"stack_completeness": [')
     with caplog.at_level("WARNING", logger="planetexpress.leela"):
-        results = {entry["stack"]: entry for entry in casa_leela.check_stack_completeness()}
+        results = {entry["stack"]: entry for entry in saved(casa_leela.check_stack_completeness())}
     assert results["all"]["alert"] == "CRITICAL"
     assert results["some"]["alert"] == "HIGH"
     assert any(rec.levelname == "WARNING" and
@@ -882,7 +888,7 @@ def test_stack_completeness_service_observations(tmp_path, monkeypatch):
                 {"Service": "web", "Name": "web", **container}, ("db", "running"),
             ]},
         })
-        entry, = casa_leela.check_stack_completeness()
+        entry, = saved(casa_leela.check_stack_completeness())
         assert entry["services"]["web"] == {"status": status, "state": state,
                                             "container": container.get("Name", "web")}
         assert entry.get("alert") == alert
@@ -903,7 +909,7 @@ def test_stack_completeness_replicas_order_and_json_formats(tmp_path, monkeypatc
                         {"Service": "worker", "State": "exited", "ExitCode": 1},
                     ]},
         })
-        entry, = casa_leela.check_stack_completeness()
+        entry, = saved(casa_leela.check_stack_completeness())
         assert list(entry["services"]) == ["worker", "web", "cache", "db"]
         assert entry["missing_services"] == ["worker", "cache"]
         assert entry["services"]["worker"] == {
@@ -925,7 +931,7 @@ def test_stack_completeness_ps_errors_are_unknown(tmp_path, monkeypatch, caplog)
         _setup_stack_completeness(tmp_path / str(index), monkeypatch, {
             "app": {"discovery": (0, "web", ""), "ps": ps},
         })
-        entry, = casa_leela.check_stack_completeness()
+        entry, = saved(casa_leela.check_stack_completeness())
         assert entry["status"] == "unknown"
         assert entry["alert"] == "MEDIUM"
         assert entry["services"] == {}
@@ -942,7 +948,7 @@ def test_stack_completeness_failed_discovery_with_stdout(tmp_path, monkeypatch):
     calls = _setup_stack_completeness(tmp_path, monkeypatch, {
         "app": {"discovery": (1, "web", "discovery failed")},
     })
-    entry, = casa_leela.check_stack_completeness()
+    entry, = saved(casa_leela.check_stack_completeness())
     assert entry["status"] == "unknown"
     assert entry["error"] == "discovery failed"
     assert entry["alert"] == "MEDIUM"
@@ -953,7 +959,7 @@ def test_stack_completeness_unknown_history_stays_urgent(tmp_path, monkeypatch):
     _setup_stack_completeness(tmp_path, monkeypatch, {
         "app": {"discovery": (0, "web", ""), "containers": []},
     }, previous=[{"stack": "app", "status": "unknown", "missing_services": ["web"]}])
-    entry, = casa_leela.check_stack_completeness()
+    entry, = saved(casa_leela.check_stack_completeness())
     assert entry["alert"] == "CRITICAL"
 
 
@@ -961,7 +967,7 @@ def test_stack_completeness_improving_history_is_low(tmp_path, monkeypatch):
     _setup_stack_completeness(tmp_path, monkeypatch, {
         "app": {"discovery": (0, "web\ndb", ""), "containers": [("db", "running")]},
     }, previous=[{"stack": "app", "status": "incomplete", "missing_services": ["web", "db"]}])
-    entry, = casa_leela.check_stack_completeness()
+    entry, = saved(casa_leela.check_stack_completeness())
     assert entry["missing_services"] == ["web"]
     assert entry["alert"] == "LOW"
 
@@ -1012,7 +1018,7 @@ def test_the_last_container_in_the_restart_inspect_keeps_its_restart_count(monke
         return 0, ps_lines + "\n", ""
 
     monkeypatch.setattr(casa_leela, "_run", fake_run)
-    by_name = {c["name"]: c for c in casa_leela.check_containers()}
+    by_name = {c["name"]: c for c in saved(casa_leela.check_containers())}
     assert by_name["CASA_CRASHY"]["restart_count"] == 7
     assert by_name["CASA_CRASHY"].get("crash_looping") is True
     assert by_name["CASA_OK"]["restart_count"] == 0
@@ -1042,7 +1048,7 @@ def _scan_one(tmp_path, monkeypatch, *, restarts, uptime_s=None, state="running"
             return 0, inspect + "\n", ""
         return 0, ps + "\n", ""
     monkeypatch.setattr(casa_leela, "_run", fake_run)
-    (c,) = casa_leela.check_containers()
+    (c,) = saved(casa_leela.check_containers())
     return c
 
 
@@ -1120,7 +1126,7 @@ def test_a_failed_inspect_is_never_a_baseline(tmp_path, monkeypatch):
     ps = json.dumps({"name": "CASA_APP", "id": "abc123", "status": "Up 2 days (healthy)", "image": "img"})
     monkeypatch.setattr(casa_leela, "_run", lambda cmd, timeout=None: (1, "", "inspect timeout")
                         if cmd[:2] == ["docker", "inspect"] else (0, ps + "\n", ""))
-    first = casa_leela.check_containers()
+    first = saved(casa_leela.check_containers())
     assert first[0]["restart_count_read"] is False and first[0]["restarts_since_last_scan"] is None
     c = _scan_one(tmp_path, monkeypatch, restarts=60, uptime_s=2 * 86400, previous=first)
     assert c["restarts_since_last_scan"] is None and not c.get("crash_looping")
@@ -1135,7 +1141,7 @@ def test_a_healthy_container_with_a_high_lifetime_count_is_online_and_never_bloc
     import dashboard_data
     c = _scan_one(tmp_path, monkeypatch, restarts=92, uptime_s=1800, status="Up 30 minutes (healthy)",
                   previous=[{"name": "CASA_APP", "id": "abc123", "restart_count": 92}])
-    assert dashboard_data._container_state(c, None) == "online"
+    assert dashboard_data._container_state(ContainerRow(**c), None) == "online"     # the dashboard reads the saved row
     assert not casa_farnsworth._container_blocks_prune(c)
 
 
@@ -1189,7 +1195,7 @@ def _scan_stopped(monkeypatch, *, exit_code, policy, status="Exited (0) 12 minut
             return 0, inspect + "\n", ""
         return 0, ps + "\n", ""
     monkeypatch.setattr(casa_leela, "_run", fake_run)
-    by_name = {c["name"]: c for c in casa_leela.check_containers()}
+    by_name = {c["name"]: c for c in saved(casa_leela.check_containers())}
     assert "issue" not in by_name["CASA_API"]
     return by_name["CASA_JOB"]
 
@@ -1224,7 +1230,7 @@ def test_check_containers_unread_inspect_never_excuses_a_stopped_container(monke
             return 1, "", "daemon unavailable"
         return 0, ps + "\n", ""
     monkeypatch.setattr(casa_leela, "_run", fake_run)
-    (c,) = casa_leela.check_containers()
+    (c,) = saved(casa_leela.check_containers())
     assert c["issue"].startswith("not running")
 
 
@@ -1255,7 +1261,7 @@ def test_stack_completeness_partial_inspect_still_reads_what_came_back(tmp_path,
         return 0, ps, ""
     monkeypatch.setattr(casa_leela, "_run", fake_run)
     with caplog.at_level("WARNING", logger="planetexpress.leela"):
-        entry, = casa_leela.check_stack_completeness()
+        entry, = saved(casa_leela.check_stack_completeness())
     assert entry["services"]["migrate"]["status"] == "healthy"
     assert entry["missing_services"] == ["gone"]
     assert any("Could not read restart policies" in rec.message for rec in caplog.records)
@@ -1270,5 +1276,5 @@ def test_an_unreadable_restart_count_is_never_a_baseline(tmp_path, monkeypatch):
     line["restart_count"] = None
     monkeypatch.setattr(casa_leela, "_run", lambda cmd, timeout=None: (0, json.dumps(line) + "\n", "")
                         if cmd[:2] == ["docker", "inspect"] else (0, ps + "\n", ""))
-    (c,) = casa_leela.check_containers()
+    (c,) = saved(casa_leela.check_containers())
     assert c["restart_count"] == 0 and c["restart_count_read"] is False and c["restarts_since_last_scan"] is None

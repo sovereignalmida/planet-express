@@ -27,9 +27,11 @@ from planet_express.core import boot_settle
 from planet_express.core.icons import monogram as icon_monogram
 from planet_express.execution.actions import is_ingress_stack
 from state_models import (
+    ContainerRow,
     Findings,
     MonitorSnapshot,
     RunStatus,
+    ServiceObservation,
     UpdateHistory,
 )
 
@@ -81,9 +83,7 @@ def local_container_names() -> tuple[str, ...] | None:
     monitor = load_monitor()
     if monitor is None or monitor.mode not in _MODES_WITH_CONTAINERS:
         return None
-    return tuple(container["name"] for container in monitor.containers
-                 if isinstance(container, dict) and isinstance(container.get("name"), str)
-                 and container["name"])
+    return tuple(container.name for container in monitor.containers if container.name)
 
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -116,13 +116,13 @@ def summarize_health(enforced: dict | None = None) -> dict:
     disk = monitor.disk if monitor else []
     stacks = monitor.stack_completeness if monitor else []
 
-    crash_looping_count = sum(1 for c in containers if c.get("crash_looping"))
+    crash_looping_count = sum(1 for c in containers if c.crash_looping)
     paused = enforced_value(enforced, "paused_containers")
     unhealthy_count = sum(1 for c in containers if _effective_issue(c, paused))
     disk_critical = any(d.get("alert") == "CRITICAL" for d in disk)
     disk_high = any(d.get("alert") == "HIGH" for d in disk)
-    stack_critical_or_high = any(s.get("alert") in ("CRITICAL", "HIGH") for s in stacks)
-    stack_warning = any(s.get("alert") in ("LOW", "MEDIUM") for s in stacks)
+    stack_critical_or_high = any(s.alert in ("CRITICAL", "HIGH") for s in stacks)
+    stack_warning = any(s.alert in ("LOW", "MEDIUM") for s in stacks)
 
     if not monitor and not findings:
         status = "unknown"
@@ -300,7 +300,7 @@ def parse_enforced(answer) -> dict:
     return parsed
 
 
-def _effective_issue(c: dict, paused_containers) -> str | None:
+def _effective_issue(c: ContainerRow, paused_containers) -> str | None:
     """The container's issue under the enforced pause list, not the one Leela applied at scan
     time. A stopped container's only scan-time excuse is the pause list, so an edit to it must
     move the healthy count, the unhealthy count and the fleet cell together, or the page
@@ -313,35 +313,34 @@ def _effective_issue(c: dict, paused_containers) -> str | None:
 
     `paused_containers` None means core's list is not to hand: the scan's own decision stands.
     """
-    status = str(c.get("status", ""))
-    if paused_containers is None or c.get("crash_looping") or status.startswith("Up"):
-        return c.get("issue")
-    if c.get("name") in paused_containers or c.get("finished_one_shot"):
+    if paused_containers is None or c.crash_looping or c.up:
+        return c.issue
+    if c.name in paused_containers or c.finished_one_shot:
         return None
-    return c.get("issue") or f"not running ({status})"
+    return c.issue or f"not running ({c.status})"
 
 
-def _container_state(c: dict, paused_containers) -> str:
+def _container_state(c: ContainerRow, paused_containers) -> str:
     """Four-way bucket for the dashboard's fleet matrix -- crash-looping is a real
     outage (down), a deliberately-stopped configured container is "paused" (not
     "online" -- an independent Codex review caught the earlier version falling
     through to online since it also has no "issue"), a running container with a
     failing/starting healthcheck is degraded-but-alive, anything else is fully
     healthy. A finished one-shot is "paused" too, as the other hosts' are (multi_host)."""
-    if c.get("crash_looping"):
+    if c.crash_looping:
         return "down"
-    stopped = not str(c.get("status", "")).startswith("Up")
-    if stopped and c.get("finished_one_shot"):
+    stopped = not c.up
+    if stopped and c.finished_one_shot:
         return "paused"
     if paused_containers is None:
         # The scan's own decision: Leela excuses a stopped container only for being paused.
-        if stopped and not c.get("issue"):
+        if stopped and not c.issue:
             return "paused"
-    elif c.get("name") in paused_containers and stopped:
+    elif c.name in paused_containers and stopped:
         return "paused"
-    if not str(c.get("status", "")).startswith("Up"):
+    if stopped:
         return "down"
-    if c.get("issue"):
+    if c.issue:
         return "degraded"
     return "online"
 
@@ -354,7 +353,7 @@ def summarize_containers(enforced: dict | None = None) -> dict:
             "online": 0, "degraded": 0, "down": 0, "paused": 0, "cells": [],
         }
     paused = enforced_value(enforced, "paused_containers")
-    issues = [{**c, "issue": issue} for c in monitor.containers
+    issues = [{**c.model_dump(mode="json"), "issue": issue} for c in monitor.containers
               if (issue := _effective_issue(c, paused))]
     states = [_container_state(c, paused) for c in monitor.containers]
     return {
@@ -412,7 +411,7 @@ def summarize_stack_completeness() -> dict:
     monitor = load_monitor()
     if not monitor or monitor.mode not in _MODES_WITH_STACK_COMPLETENESS:
         return {"total": 0, "complete": 0, "incomplete": [], "available": False}
-    incomplete = [s for s in monitor.stack_completeness if s.get("alert")]
+    incomplete = [s.model_dump(mode="json") for s in monitor.stack_completeness if s.alert]
     return {
         "total": len(monitor.stack_completeness),
         "complete": len(monitor.stack_completeness) - len(incomplete),
@@ -1269,12 +1268,10 @@ def _service_component_level(status: str, state: str, *, multi: bool) -> str:
     return "crit"
 
 
-def _service_member(service, detail) -> dict | None:
-    if not isinstance(detail, dict):
-        return None
-    service_name = str(service)
-    status = str(detail.get("status", "unknown")).lower()
-    state = str(detail.get("state", ""))
+def _service_member(service: str, detail: ServiceObservation) -> dict:
+    service_name = service
+    status = detail.status
+    state = detail.state
     components = state.split(",") if state else [""]
     levels = [
         _service_component_level(status, component, multi=len(components) > 1)
@@ -1282,7 +1279,6 @@ def _service_member(service, detail) -> dict | None:
     ]
     level = min(levels, key=_SERVICE_LEVEL_RANK.get)
     word = "starting" if level == "warn" and status == "unknown" else _SERVICE_LEVEL_WORD[level]
-    container = detail.get("container")
     return {
         "service": service_name,
         "level": level,
@@ -1290,7 +1286,7 @@ def _service_member(service, detail) -> dict | None:
         "state": state,
         # Recorded by scans since v2.2; older snapshots have none, and their members simply
         # show no launch links until the next full scan.
-        "container": container if isinstance(container, str) and container else None,
+        "container": detail.container or None,
     }
 
 
@@ -1303,22 +1299,14 @@ def summarize_services() -> dict:
         }
 
     stacks = []
-    for raw_stack in monitor.stack_completeness:
-        if not isinstance(raw_stack, dict):
-            continue
-        name = str(raw_stack.get("stack", "?"))
-        raw_services = raw_stack.get("services", {})
-        services = raw_services if isinstance(raw_services, dict) else {}
-        members = [
-            member
-            for service, detail in services.items()
-            if (member := _service_member(service, detail)) is not None
-        ]
+    for row in monitor.stack_completeness:
+        name = row.stack
+        members = [_service_member(service, detail) for service, detail in row.services.items()]
         members.sort(key=lambda member: (
             _SERVICE_LEVEL_RANK[member["level"]], member["service"]
         ))
 
-        if raw_stack.get("status") == "unknown" and not members:
+        if row.status == "unknown" and not members:
             level = "warn"
             note = "state unreadable"
         else:
@@ -1402,11 +1390,10 @@ def container_for(stack: str, service: str) -> str | None:
     monitor = load_monitor()
     if not monitor:
         return None
-    for raw_stack in monitor.stack_completeness:
-        if isinstance(raw_stack, dict) and raw_stack.get("stack") == stack:
-            detail = (raw_stack.get("services") or {}).get(service)
-            container = detail.get("container") if isinstance(detail, dict) else None
-            return container if isinstance(container, str) and container else None
+    for row in monitor.stack_completeness:
+        if row.stack == stack:
+            detail = row.services.get(service)
+            return (detail.container or None) if detail else None
     return None
 
 
@@ -1415,8 +1402,7 @@ def container_images() -> dict:
     monitor = load_monitor()
     if not monitor or monitor.mode not in _MODES_WITH_CONTAINERS:
         return {}
-    return {str(c["name"]): str(c.get("image", "")) for c in monitor.containers
-            if isinstance(c, dict) and c.get("name")}
+    return {c.name: c.image for c in monitor.containers if c.name}
 
 
 def build_dashboard_context(enforced: dict | None = None, core=None) -> dict:
