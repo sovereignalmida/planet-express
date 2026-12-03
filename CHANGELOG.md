@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-03
+
+The third refactor slice: Leela's container and stack rows are typed. Also fixes a small race in the model broker.
+
 ### Changed
 - **Typed scan rows for containers and stacks (internal; no operator action).** Leela builds each container row and stack
   row as a strict pydantic model (`ContainerRow`, `StackRow`, `ServiceObservation` in `state_models.py`), and the dashboard
