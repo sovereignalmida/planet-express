@@ -125,6 +125,21 @@ def test_wrong_peer_closed_without_sending(server, socket_path, caplog):
     assert "Rejected RPC peer uid" in caplog.text
 
 
+def _until_not_busy(socket_path, method, within=1.0):
+    """The reserved slot that just answered "busy" is released after its reply is sent, and call() returns as soon as it has the
+    reply, so a call made at once can still find the slot held for a moment. A client retries "busy"; so does this, for a bounded
+    time, so a slot that never comes back still fails."""
+    deadline = time.monotonic() + within
+    while True:
+        try:
+            response = call(socket_path, method)
+        except RpcError:                    # the accept loop's "busy" can close before the request is sent: a broken pipe
+            response = {"error": {"code": "busy"}}
+        if response.get("error", {}).get("code") != "busy" or time.monotonic() >= deadline:
+            return response
+        time.sleep(0.01)
+
+
 def test_slow_handler_and_reserved_worker(server, socket_path):
     entered = threading.Event()
     release = threading.Event()
@@ -140,7 +155,7 @@ def test_slow_handler_and_reserved_worker(server, socket_path):
         try:
             assert entered.wait(1)
             assert call(socket_path, "echo")["error"]["code"] == "busy"
-            assert call(socket_path, "approval.decide")["result"] == "decided"
+            assert _until_not_busy(socket_path, "approval.decide")["result"] == "decided"
         finally:
             release.set()
         assert future.result()["result"] == "done"

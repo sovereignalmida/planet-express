@@ -803,9 +803,9 @@ def test_timeout_kills_the_worker_and_the_result_is_not_committed(repo, env, tmp
 
 @needs_sandbox
 def test_a_worker_that_fails_or_does_nothing_is_not_accepted(repo, env, tmp_path):
-    env.script = [{"http_status": 500}] * 6
+    env.script = [{"http_status": 400}] * 6              # not retried: OpenCode retries a 500 for ~45s, then exits 0 (a no-op)
     r = oc.cmd_run(repo, write_brief(tmp_path, slug="t-fails"), False)
-    assert r["status"] in ("worker_error", "no_op"), r
+    assert r["status"] == "worker_error", r
     assert sh(repo.root, "git", "rev-list", "--count", "main..oc/t-fails").strip() == "0"
     oc.cmd_release(repo, "t-fails")                       # a failed task holds its paths until someone releases it
     env.script = [{"text": "I decided to change nothing."}]

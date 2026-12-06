@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The rest of the scan is typed (internal; no operator action).** All twelve remaining sections of Leela's scan are now
+  strict pydantic models in `state_models.py`: disk, Docker disk, mounts, Unraid exports, NFS probes, VPN port forwarding,
+  system, backups, services, image candidates, certs and other hosts. Every key in `state/latest_monitor.json` now has a
+  declared type, and a misspelt key fails where Leela builds the row. The saved file has the same keys and values as before,
+  including `{}` for the sections a status or updates scan does not collect, so scan IDs don't change. Checked on the
+  reference host: the live file validates and dumps back identically, and v4.4.0 and the new code gave equal output for all
+  twelve sections. The dashboard reads disk, system and backups by attribute. As in 4.4, a hand-edited file with a malformed
+  section shows "no scan" until the next scan. Everything that reads the scan from memory still gets dicts. Spec:
+  `docs/designs/v4.5-scan-sections.md`.
+
+### Fixed
+- **Two test fixes, no product change.** The RPC reserved-worker test was flaky under load: a call made the instant the
+  reserved slot answered "busy" could find it not yet released. It now retries "busy" briefly, as a client does. And the
+  delegated-worker failure test took 45s, because OpenCode retries HTTP 500s and then exits as a no-op. It now uses an error
+  OpenCode doesn't retry, takes 4s, and checks the failure it was meant to check.
+
 ## [4.4.0] - 2026-12-03
 
 The third refactor slice: Leela's container and stack rows are typed. Also fixes a small race in the model broker.
