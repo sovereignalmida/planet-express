@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-06
+
+The fourth refactor slice: the rest of Leela's scan is typed, so every key in the saved scan has a declared type. Also two test fixes.
+
 ### Changed
 - **The rest of the scan is typed (internal; no operator action).** All twelve remaining sections of Leela's scan are now
   strict pydantic models in `state_models.py`: disk, Docker disk, mounts, Unraid exports, NFS probes, VPN port forwarding,
