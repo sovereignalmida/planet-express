@@ -27,8 +27,9 @@ from state_models import ContainerRow
 
 
 def saved(rows):
-    """Typed scan rows as the snapshot saves them (docs/designs/v4.4-scan-records.md): the dicts these tests always pinned."""
-    return [row.model_dump(mode="json") for row in rows]
+    """Typed scan rows as the snapshot saves them (docs/designs/v4.4-scan-records.md, v4.5-scan-sections.md): the dicts these
+    tests always pinned."""
+    return casa_leela.as_saved(rows)
 
 
 def _make_cert(dir_: Path, name: str, cn: str, sans: list[str], days: int = 1) -> Path:
@@ -192,7 +193,7 @@ def test_check_certs_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(casa_leela, "_TRAEFIK_DYNAMIC_DIR", dynamic_dir)
     monkeypatch.setattr(casa_leela, "_TRAEFIK_CERTS_HOST_DIR", certs_dir)
 
-    result = casa_leela.check_certs()
+    result = saved(casa_leela.check_certs())
     assert len(result) == 1
     assert result[0]["domain"] == "*.casalan.com"
     assert "error" not in result[0] and "note" not in result[0]
@@ -200,7 +201,7 @@ def test_check_certs_end_to_end(tmp_path, monkeypatch):
 
 def test_check_certs_no_declarations_returns_note(tmp_path, monkeypatch):
     monkeypatch.setattr(casa_leela, "_TRAEFIK_DYNAMIC_DIR", tmp_path / "nope")
-    result = casa_leela.check_certs()
+    result = saved(casa_leela.check_certs())
     assert len(result) == 1
     assert "note" in result[0]
 
@@ -214,7 +215,7 @@ def test_check_certs_all_declared_certs_missing_returns_error(tmp_path, monkeypa
     monkeypatch.setattr(casa_leela, "_TRAEFIK_DYNAMIC_DIR", dynamic_dir)
     monkeypatch.setattr(casa_leela, "_TRAEFIK_CERTS_HOST_DIR", certs_dir)
 
-    result = casa_leela.check_certs()
+    result = saved(casa_leela.check_certs())
     assert len(result) == 1
     assert "error" in result[0]
     assert result[0]["kind"] == "error"
@@ -233,7 +234,7 @@ def test_check_certs_partial_failure_keeps_good_certs_and_surfaces_bad_one(tmp_p
     monkeypatch.setattr(casa_leela, "_TRAEFIK_DYNAMIC_DIR", dynamic_dir)
     monkeypatch.setattr(casa_leela, "_TRAEFIK_CERTS_HOST_DIR", certs_dir)
 
-    result = casa_leela.check_certs()
+    result = saved(casa_leela.check_certs())
     assert len(result) == 2
     assert result[0]["domain"] == "*.casalan.com"
     assert "error" not in result[0] and "kind" not in result[0]
@@ -265,7 +266,7 @@ def test_check_backups_merges_service_and_timer_data(monkeypatch):
          "last_run_at": "Sun 2026-07-19 02:30:20 WEST", "next_run_at": "Sun 2026-07-26 02:30:00 WEST"},
     ])
 
-    result = casa_leela.check_backups()
+    result = saved(casa_leela.check_backups())
     # "last_run" is the service's own completion time (InactiveEnterTimestamp), distinct
     # from the timer's last *trigger* (start) time -- they must not be conflated.
     assert result["daily"]["last_run"] == "Sat 2026-07-25 05:54:03 WEST"
@@ -283,7 +284,7 @@ def test_check_backups_missing_timer_data_degrades_to_na(monkeypatch):
     monkeypatch.setattr(casa_leela, "_run", _fake_service_show)
     monkeypatch.setattr(casa_leela.stackctl, "check_backups", list)  # timer query failed/empty
 
-    result = casa_leela.check_backups()
+    result = saved(casa_leela.check_backups())
     assert result["daily"]["next_run"] == "n/a"
     assert result["daily"]["last_trigger"] == "n/a"
 
@@ -306,7 +307,7 @@ def test_check_backups_journal_fallback_carries_failure_not_just_timestamp(monke
         lambda unit: ("Sun 2026-07-19 04:10:00 WEST", "failed"),
     )
 
-    result = casa_leela.check_backups()
+    result = saved(casa_leela.check_backups())
     assert result["daily"]["last_run"] == "Sun 2026-07-19 04:10:00 WEST"
     assert result["daily"]["result"] == "failed"
 
@@ -331,7 +332,7 @@ def test_check_backups_query_failure_does_not_trigger_journal_fallback(monkeypat
     monkeypatch.setattr(casa_leela.stackctl, "check_backups", list)
     monkeypatch.setattr(casa_leela, "_last_journal_completion", fake_journal)
 
-    result = casa_leela.check_backups()
+    result = saved(casa_leela.check_backups())
     assert journal_called == []
     assert result["daily"]["last_run"] == "n/a"
     assert result["daily"]["result"] == "unknown"
@@ -412,7 +413,7 @@ def test_check_nfs_mount_health_reports_stale_file_handle_as_high(monkeypatch):
         casa_leela, "_run",
         lambda cmd, timeout=30: (0, "", "") if cmd == NFS_FIND else (1, "", "stat: cannot statx '/data/files': Stale file handle"),
     )
-    results = casa_leela.check_nfs_mount_health()
+    results = saved(casa_leela.check_nfs_mount_health())
     assert results == [{
         "container": "CASA_TESTAPP",
         "path": "/data/files",
@@ -427,7 +428,7 @@ def test_check_nfs_mount_health_reports_other_errors_as_medium(monkeypatch):
         casa_leela, "_run",
         lambda cmd, timeout=30: (0, "", "") if cmd == NFS_FIND else (1, "", "Error: No such container: CASA_TESTAPP"),
     )
-    results = casa_leela.check_nfs_mount_health()
+    results = saved(casa_leela.check_nfs_mount_health())
     assert results[0]["alert"] == "MEDIUM"
 
 
@@ -437,7 +438,7 @@ def test_check_nfs_mount_health_clean_probe_has_no_alert(monkeypatch):
         casa_leela, "_run",
         lambda cmd, timeout=30: (0, "", "") if cmd == NFS_FIND else (0, "  File: /data/files\n  Size: 4096", ""),
     )
-    results = casa_leela.check_nfs_mount_health()
+    results = saved(casa_leela.check_nfs_mount_health())
     assert results == [{"container": "CASA_TESTAPP", "path": "/data/files",
                         "mount": None, "nfs": None, "status": "ok"}]
     assert "alert" not in results[0]
@@ -484,7 +485,7 @@ def test_nfs_discovery_and_watchlist_merge(monkeypatch):
     monkeypatch.setattr(casa_leela, "NFS_MOUNT_WATCHLIST", [
         ("zeta", "/data"), ("extra", "/other"), ("extra", "/other"),
     ])
-    assert casa_leela.check_nfs_mount_health() == [
+    assert saved(casa_leela.check_nfs_mount_health()) == [
         {"container": "alpha", "path": "/data", "mount": "/photos", "nfs": "/photos", "status": "ok"},
         {"container": "extra", "path": "/other", "mount": None, "nfs": None, "status": "ok"},
         {"container": "zeta", "path": "/data", "mount": "/casamedia_nfs/media",
@@ -496,7 +497,7 @@ def test_nfs_discovery_and_watchlist_merge(monkeypatch):
 def test_nfs_inspect_chunking(monkeypatch):
     calls = _nfs_fake(monkeypatch, [(f"app{i}", []) for i in range(101)],
                       lambda *args: pytest.fail("unexpected probe"))
-    assert casa_leela.check_nfs_mount_health() == []
+    assert saved(casa_leela.check_nfs_mount_health()) == []
     assert [len(cmd[6:]) for cmd in calls if cmd[:6] == NFS_INSPECT] == [50, 50, 1]
 
 
@@ -515,7 +516,7 @@ def test_nfs_inspect_chunking(monkeypatch):
 def test_nfs_probe_classification(monkeypatch, rc, message, status, alert):
     _nfs_fake(monkeypatch, [("app", [_bind("/photos", "/data/timeout")])],
               lambda *args: (rc, "", message))
-    result, = casa_leela.check_nfs_mount_health()
+    result, = saved(casa_leela.check_nfs_mount_health())
     assert result["status"] == status
     assert result.get("alert") == alert
     if status == "timeout":
@@ -538,7 +539,7 @@ def test_nfs_discovery_failure(monkeypatch, failure):
 
     monkeypatch.setattr(casa_leela, "_run", run)
     monkeypatch.setattr(casa_leela, "NFS_MOUNT_WATCHLIST", [("extra", "/data")])
-    result, = casa_leela.check_nfs_mount_health()
+    result, = saved(casa_leela.check_nfs_mount_health())
     assert result["container"] is None and result["path"] is None
     assert result["status"] == "unknown" and result["alert"] == "MEDIUM"
     assert result["error"]
@@ -552,7 +553,7 @@ def test_nfs_no_mounts_no_docker(monkeypatch, rc):
         assert cmd == NFS_FIND
         return rc, "", ""
     monkeypatch.setattr(casa_leela, "_run", run)
-    assert casa_leela.check_nfs_mount_health() == []
+    assert saved(casa_leela.check_nfs_mount_health()) == []
 
 
 def test_nfs_no_mounts_still_probes_the_explicit_watchlist(monkeypatch):
@@ -565,7 +566,7 @@ def test_nfs_no_mounts_still_probes_the_explicit_watchlist(monkeypatch):
         return 0, "", ""
     monkeypatch.setattr(casa_leela, "_run", run)
     monkeypatch.setattr(casa_leela, "NFS_MOUNT_WATCHLIST", [("extra", "/data")])
-    result, = casa_leela.check_nfs_mount_health()
+    result, = saved(casa_leela.check_nfs_mount_health())
     assert result["status"] == "ok" and "alert" not in result
     assert ["docker", "exec", "extra", "timeout", "8", "stat", "/data"] in calls
 
@@ -589,7 +590,7 @@ def test_nfs_concurrency_and_stable_order(monkeypatch):
         return 0, "", ""
 
     _nfs_fake(monkeypatch, [(str(i), [_bind("/photos")]) for i in reversed(range(12))], probe)
-    results = casa_leela.check_nfs_mount_health()
+    results = saved(casa_leela.check_nfs_mount_health())
     assert 1 < maximum <= 6
     assert [r["container"] for r in results] == sorted(str(i) for i in range(12))
     assert finished != [r["container"] for r in results]
@@ -990,7 +991,7 @@ def test_check_backups_only_queries_enabled_jobs(monkeypatch):
 
     monkeypatch.setattr(casa_leela, '_run', fake_run)
     monkeypatch.setattr(casa_leela.stackctl, '_systemctl_show', fake_show)
-    result = casa_leela.check_backups()
+    result = saved(casa_leela.check_backups())
     assert list(result) == ['weekly']
     assert result['weekly']['cadence_hours'] == 168
     assert len(commands) == 1
@@ -1169,7 +1170,7 @@ def test_check_system_does_not_count_pes_own_sudo_refusal_probe(monkeypatch):
     def fake_run(cmd, *a, **kw):
         return (0, journal, "") if cmd.startswith("journalctl") else (0, "", "")
     monkeypatch.setattr(casa_leela, "_run", fake_run)
-    out = casa_leela.check_system()
+    out = saved(casa_leela.check_system())
     assert out["recent_error_count"] == 3                           # anyone else asking for it still counts
     assert sum("pe-launch" in e for e in out["recent_errors"]) == 1 and "pe-s200001" in "".join(out["recent_errors"])
 

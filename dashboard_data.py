@@ -119,8 +119,8 @@ def summarize_health(enforced: dict | None = None) -> dict:
     crash_looping_count = sum(1 for c in containers if c.crash_looping)
     paused = enforced_value(enforced, "paused_containers")
     unhealthy_count = sum(1 for c in containers if _effective_issue(c, paused))
-    disk_critical = any(d.get("alert") == "CRITICAL" for d in disk)
-    disk_high = any(d.get("alert") == "HIGH" for d in disk)
+    disk_critical = any(d.alert == "CRITICAL" for d in disk)
+    disk_high = any(d.alert == "HIGH" for d in disk)
     stack_critical_or_high = any(s.alert in ("CRITICAL", "HIGH") for s in stacks)
     stack_warning = any(s.alert in ("LOW", "MEDIUM") for s in stacks)
 
@@ -138,7 +138,7 @@ def summarize_health(enforced: dict | None = None) -> dict:
         "container_count": len(containers),
         "unhealthy_count": unhealthy_count,
         "crash_looping_count": crash_looping_count,
-        "disk_alerts": sum(1 for d in disk if d.get("alert")),
+        "disk_alerts": sum(1 for d in disk if d.alert),
         "open_findings": open_findings,
         "last_scan": monitor.timestamp if monitor else None,
         "last_scan_mode": monitor.mode if monitor else None,
@@ -441,11 +441,10 @@ def summarize_disk() -> dict:
     if not monitor or monitor.mode not in _MODES_WITH_DISK:
         return {"list": [], "available": False}
     return {
-        "list": sorted(
-            (mount | {"level": _disk_level(mount.get("used_pct"))} for mount in monitor.disk),
-            key=lambda mount: mount.get("used_pct") if isinstance(mount.get("used_pct"), (int, float)) else -1,
-            reverse=True,
-        ),
+        "list": [
+            {**mount.model_dump(mode="json"), "level": _disk_level(mount.used_pct)}
+            for mount in sorted(monitor.disk, key=lambda mount: mount.used_pct, reverse=True)
+        ],
         "available": True,
     }
 
@@ -755,7 +754,7 @@ def summarize_system_and_backups(enforced: dict | None = None) -> dict:
     monitor = load_monitor()
     if not monitor or monitor.mode not in _MODES_WITH_SYSTEM_AND_BACKUPS:
         return {"system": {}, "backups": {}, "available": False, "enabled_jobs": enabled_jobs}
-    system = dict(monitor.system)
+    system = monitor.system.model_dump(mode="json") if monitor.system else {}
     system["hostname"] = socket.gethostname()
     scan_dt = None
     if monitor.timestamp:
@@ -773,8 +772,8 @@ def summarize_system_and_backups(enforced: dict | None = None) -> dict:
 
     now = datetime.now(timezone.utc)
     backups = {}
-    for name, b in monitor.backups.items():
-        b = dict(b)
+    for name, job in monitor.backups.items():
+        b = job.model_dump(mode="json")
         # "last_run" (systemd's InactiveEnterTimestamp, see casa_leela.check_backups()) is
         # when the job last *finished* -- while a run is currently in progress
         # (state == "activating"), this still correctly holds the previous completed run's
@@ -823,7 +822,7 @@ def summarize_system_and_backups(enforced: dict | None = None) -> dict:
         "backups": backups,
         "enabled_jobs": enabled_jobs,
         "available": True,
-        "verdict": _backup_verdict(backups, monitor.certs),
+        "verdict": _backup_verdict(backups, [c.model_dump(mode="json") for c in monitor.certs]),
     }
 
 
@@ -835,7 +834,7 @@ def summarize_certs() -> dict:
     monitor = load_monitor()
     if not monitor or monitor.mode not in _MODES_WITH_SYSTEM_AND_BACKUPS:
         return {"list": [], "available": False}
-    return {"list": monitor.certs, "available": True}
+    return {"list": [c.model_dump(mode="json") for c in monitor.certs], "available": True}
 
 
 _OVERVIEW_LEVEL_RANK = {"none": -1, "ok": 0, "warn": 1, "high": 2, "crit": 3}
@@ -1063,9 +1062,10 @@ def summarize_overview_tiles(ctx: dict, routers: dict, adguard: dict) -> dict:
         # `uptime` and `free -h` are separately parsed outputs and fail separately. Gating the
         # tile's level on both meant an unparseable uptime line quietly hid a 94%-full memory
         # bar behind "no system metrics" -- the one number on this tile worth an alarm.
-        # MonitorSnapshot.system is an open `dict`, so pydantic cannot vouch for what is in
-        # it: a snapshot from an older collector (or a hand-edited one) can carry the raw
-        # `free -h` line where the parsed dict belongs, and `.get` on a str is an
+        # This reads the context dict summarize_system_and_backups() builds, not the scan:
+        # the scan's system section is typed, but the parsed fields added to it here are
+        # not, and a context built elsewhere (the design harness) can carry the raw
+        # `free -h` line where the parsed dict belongs. `.get` on a str is an
         # AttributeError -- a 500 on the dashboard's main page, which this module's whole
         # contract is that it never does.
         system = system_and_backups.get("system", {})

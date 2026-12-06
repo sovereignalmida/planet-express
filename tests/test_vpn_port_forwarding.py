@@ -81,7 +81,7 @@ def host(monkeypatch):
 
 
 def check(_host_state):
-    return leela.check_vpn_port_forwarding()
+    return leela.as_saved(leela.check_vpn_port_forwarding())
 
 
 # ── the healthy host ────────────────────────────────────────────────────────────
@@ -343,7 +343,7 @@ def test_a_port_that_arrives_mid_check_is_not_an_alert(host):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(leela.requests, "get", recovering)
-        result = leela.check_vpn_port_forwarding()
+        result = leela.as_saved(leela.check_vpn_port_forwarding())
 
     assert "alert" not in result
     assert result["grace_evidence"] == "recovered during the check"
@@ -373,4 +373,4 @@ def test_a_control_server_that_dies_mid_check_still_alerts(host):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(leela.requests, "get", then_unreachable)
-        assert leela.check_vpn_port_forwarding()["alert"] == "HIGH"
+        assert leela.as_saved(leela.check_vpn_port_forwarding())["alert"] == "HIGH"

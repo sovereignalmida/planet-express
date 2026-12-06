@@ -1522,7 +1522,7 @@ def run_pipeline(
             # seconds after the problem was already fixed. After a prune that passed, the disk is measured again.
             try:
                 if maybe_run_safe_prune(snapshot, notifier, state, commands):
-                    snapshot["disk"] = leela.check_disk()
+                    snapshot["disk"] = leela.as_saved(leela.check_disk())
             except Exception:
                 log.exception("Safe-prune check failed (non-fatal)")
         config.ensure_dirs()

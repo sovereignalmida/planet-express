@@ -1,4 +1,5 @@
-"""state_models' typed scan rows (docs/designs/v4.4-scan-records.md): strict keys, and saved as the same JSON Leela always wrote."""
+"""state_models' typed scan rows (docs/designs/v4.4-scan-records.md, v4.5-scan-sections.md): strict keys, and saved as the same
+JSON Leela always wrote."""
 
 import json
 import os
@@ -12,8 +13,28 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("CASA_CONFIG", str(ROOT / "config.example.yaml"))
 
+import state_models
 from planet_express.core.incidents import scan_id
-from state_models import ContainerRow, MonitorSnapshot, ServiceObservation, StackRow
+from state_models import (
+    BackupJob,
+    CertError,
+    CertNote,
+    CertRow,
+    ContainerRow,
+    DiskRow,
+    DockerDisk,
+    ImageCandidate,
+    MonitorSnapshot,
+    Mounts,
+    NfsDiscoveryFailure,
+    NfsProbe,
+    OtherHost,
+    ServiceObservation,
+    StackRow,
+    SystemInfo,
+    UnraidExports,
+    VpnPortForwarding,
+)
 
 # Each pair: the row built as Leela builds it, and the literal dict Leela wrote before the rows were typed.
 CONTAINERS = [
@@ -87,9 +108,15 @@ def test_only_a_default_value_is_left_out_never_a_merely_falsy_one():
     assert ContainerRow(name="x", restart_count_read=False).model_dump()["restart_count_read"] is False
 
 
+ALL_ROW_MODELS = [m for m in vars(state_models).values()
+                  if isinstance(m, type) and issubclass(m, state_models._Row) and m is not state_models._Row]
+
+
 def test_omitted_fields_all_exist():
-    for model in (ContainerRow, ServiceObservation, StackRow):
+    assert len(ALL_ROW_MODELS) >= 19
+    for model in ALL_ROW_MODELS:
         assert model._OMIT_WHEN_DEFAULT <= set(model.model_fields), model.__name__
+        assert model._OMIT_WHEN_UNSET <= set(model.model_fields), model.__name__
 
 
 def test_the_scan_id_survives_a_save_and_a_read():
@@ -161,3 +188,195 @@ def test_the_design_preview_fixture_is_a_valid_scan(tmp_path):
     m = MonitorSnapshot.model_validate_json((tmp_path / "latest_monitor.json").read_text())
     assert m.containers and m.stack_completeness
     assert any(c.crash_looping for c in m.containers) and any(c.issue == "healthcheck failing" for c in m.containers)
+
+
+# ── 4.5: the other sections. Each entry is a literal dict Leela writes on one of its paths (docs/designs/v4.5-scan-sections.md).
+SECTIONS = [
+    (DiskRow, {"mount": "/", "source": "/dev/sdb2", "used_pct": 54}),
+    (DiskRow, {"mount": "/mnt/media", "source": "//nas/media", "used_pct": 93, "alert": "CRITICAL"}),
+    (DockerDisk, {"rows": [{"type": "Images", "total_count": "40", "active": "35", "size": "20.1GB",
+                            "reclaimable": "3.2GB (15%)"}]}),
+    (DockerDisk, {"rows": []}),
+    (Mounts, {"active_count": 4, "missing": ["/mnt/casabu"], "unarmed_automounts": ["mnt-casabu.automount"]}),
+    (UnraidExports, {"reachable": True, "duplicate_fsids": ["fsid=3"], "alert": "HIGH"}),
+    (UnraidExports, {"reachable": True, "duplicate_fsids": []}),
+    (UnraidExports, {"reachable": False, "error": "ssh: connect to host unraid port 22: No route to host",
+                     "duplicate_fsids": []}),
+    (NfsProbe, {"container": "CASA_IMMICH", "path": "/photos", "mount": "/mnt/photos", "nfs": "/mnt/photos",
+                "status": "ok"}),
+    (NfsProbe, {"container": "CASA_IMMICH", "path": "/photos", "mount": "/mnt/photos", "nfs": "/mnt/photos",
+                "status": "stale", "error": "stat: Stale file handle", "alert": "HIGH"}),
+    (NfsProbe, {"container": "CASA_APP", "path": "/data", "mount": "/mnt/d", "nfs": "/mnt", "status": "unavailable",
+                "error": "exec: \"stat\": executable file not found in $PATH"}),
+    (NfsProbe, {"container": "CASA_EXTRA", "path": "/extra", "mount": None, "nfs": None, "status": "ok"}),   # a watchlist row
+    (NfsDiscoveryFailure, {"container": None, "path": None, "status": "unknown", "error": "findmnt discovery failed: boom",
+                           "alert": "MEDIUM"}),
+    (VpnPortForwarding, {"reachable": False, "error": "GSP_GTN_API_KEY not found in network/.env", "alert": "HIGH",
+                         "issue": "cannot verify VPN port forwarding -- API key missing"}),
+    (VpnPortForwarding, {"reachable": False, "error": "refused", "alert": "HIGH",
+                         "issue": "cannot verify VPN port forwarding -- gluetun control server unreachable: refused"}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 47268, "qbit_port": 47268}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 0, "issue": "gluetun cleared its forwarded port 10 min ago",
+                         "within_renewal_grace": True, "grace_evidence": "port lost", "grace_evidence_seconds": 600}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 2, "qbit_port": 1, "issue": "qBittorrent is on 1",
+                         "within_renewal_grace": True, "grace_evidence": "port obtained", "grace_evidence_seconds": 30}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 0, "alert": "HIGH", "issue": "no forwarded port for over 2h"}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 2, "qbit_port": 1, "alert": "HIGH", "issue": "GSP sync is stuck"}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 0, "issue": "the fault cleared while this check was running",
+                         "within_renewal_grace": True, "grace_evidence": "recovered during the check",
+                         "grace_evidence_seconds": 0}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 5, "alert": "HIGH", "issue": "could not read qBittorrent's config: x"}),
+    (VpnPortForwarding, {"reachable": True, "gluetun_port": 5, "alert": "HIGH",
+                         "issue": "could not find Session\\Port in qBittorrent's config"}),
+    (SystemInfo, {"memory_summary": "Mem: 15Gi 9.4Gi", "uptime": " 10:00:00 up 3 days", "recent_errors": ["a", "b"],
+                  "recent_error_count": 2}),
+    (SystemInfo, {"memory_summary": "", "uptime": "", "recent_errors": [], "recent_error_count": 0}),   # every read failed
+    (BackupJob, {"state": "inactive", "result": "success", "exit_code": "0", "last_run": "Sun 2026-11-29 02:49:09 WET",
+                 "next_run": "Sun 2026-12-06 02:30:00 WET", "last_trigger": "Sun 2026-11-29 02:30:00 WET", "cadence_hours": 168}),
+    (BackupJob, {"state": "inactive", "result": "success", "exit_code": "0", "last_run": "n/a", "last_trigger": "n/a"}),
+    (ImageCandidate, {"repo": "jellyfin/jellyfin", "tag": "latest", "created": "2 months ago", "id": "abc", "stale_days": 60}),
+    (CertRow, {"domain": "*.example.com", "sans": ["*.example.com", "example.com"], "resolver": "internal",
+               "issuer": "Example CA", "expires": "Mar 21 12:00:00 2028 GMT", "days_left": 542, "tier": "valid",
+               "life_pct": 100, "days_remaining": 542, "status": "valid"}),
+    (CertRow, {"domain": "x.example.com", "sans": [], "resolver": "x", "issuer": "?", "expires": "?", "days_left": None,
+               "tier": "valid", "life_pct": 0, "days_remaining": None, "status": "valid"}),
+    (CertError, {"error": "x.crt: declared in Traefik's dynamic config but missing on disk", "resolver": "x", "kind": "error"}),
+    (CertError, {"error": "a pre-redesign error row"}),
+    (CertNote, {"note": "No TLS certificates declared in Traefik's file provider (~/apps/network/proxy/dynamic/*.yml)."}),
+    (OtherHost, {"host": "NAS", "ssh": "nas", "link": "https://nas.example", "reading": True, "reason": None, "total": 3,
+                 "names": ["a", "b", "c"], "starting": [],
+                 "problems": [{"name": "b", "image": "img", "state": "exited", "health": "", "restart_count": 0,
+                               "issue": "not running (exited)", "crash_looping": False}]}),
+    (OtherHost, {"host": "MINI", "ssh": "mini", "link": None, "reading": False, "reason": "no fresh reading", "total": None,
+                 "names": [], "starting": [], "problems": []}),
+]
+
+
+@pytest.mark.parametrize("model, written", SECTIONS, ids=lambda v: v.__name__ if isinstance(v, type) else "")
+def test_a_section_saves_the_json_leela_always_wrote_in_its_order(model, written):
+    row = model.model_validate(written)
+    assert row.model_dump(mode="json") == written
+    assert list(json.loads(row.model_dump_json())) == list(written)
+
+
+def _full_snapshot():
+    by = lambda model: [w for m, w in SECTIONS if m is model]
+    return {
+        "schema_version": 1, "timestamp": "2026-12-03T10:00:00+00:00", "agent": "casa_leela", "mode": "full",
+        "containers": [w for _, w in CONTAINERS], "stack_completeness": [w for _, w in STACKS],
+        "disk": by(DiskRow), "docker_disk": by(DockerDisk)[0], "mounts": by(Mounts)[0], "unraid_exports": by(UnraidExports)[0],
+        "nfs_mount_health": by(NfsProbe), "vpn_port_forwarding": by(VpnPortForwarding)[3], "system": by(SystemInfo)[0],
+        "backups": {"weekly": by(BackupJob)[0], "daily": by(BackupJob)[1]}, "services": {"casa-stacks": "active"},
+        "image_candidates": by(ImageCandidate), "certs": by(CertRow) + by(CertError), "other_hosts": by(OtherHost),
+    }
+
+
+def test_a_full_scan_keeps_its_json_and_its_scan_id():
+    legacy = _full_snapshot()
+    m = MonitorSnapshot.model_validate(legacy)
+    assert m.model_dump(mode="json") == legacy and scan_id(m.model_dump(mode="json")) == scan_id(legacy)
+    reread = MonitorSnapshot.model_validate_json(m.model_dump_json())
+    assert scan_id(reread.model_dump(mode="json")) == scan_id(legacy)
+    assert list(json.loads(m.model_dump_json())) == list(legacy)
+
+
+@pytest.mark.parametrize("mode, sections", [
+    ("status", {"containers": [w for _, w in CONTAINERS], "disk": [{"mount": "/", "source": "/dev/sdb2", "used_pct": 54}],
+                "services": {"casa-stacks": "active"}}),
+    ("updates", {"image_candidates": [{"repo": "r", "tag": "latest", "created": "5 weeks ago", "id": "i", "stale_days": 35}]}),
+])
+def test_a_partial_scan_saves_empty_sections_as_it_always_did(mode, sections):
+    """Farnsworth saves status and updates scans too; an uncollected object section was {} on disk and still is."""
+    m = MonitorSnapshot(timestamp="t", agent="casa_leela", mode=mode, **sections)
+    saved = json.loads(m.model_dump_json())
+    for name in ("docker_disk", "mounts", "unraid_exports", "vpn_port_forwarding", "system"):
+        assert saved[name] == {} and getattr(m, name) is None
+    for name in ("backups", "services"):
+        assert saved[name] == sections.get(name, {})
+    assert MonitorSnapshot.model_validate(saved).model_dump(mode="json") == saved
+
+
+def test_a_typed_section_is_not_mistaken_for_an_empty_one():
+    m = MonitorSnapshot(timestamp="t", mounts={"active_count": 0, "missing": [], "unarmed_automounts": []})
+    assert m.mounts == Mounts() and json.loads(m.model_dump_json())["mounts"] == {
+        "active_count": 0, "missing": [], "unarmed_automounts": []}
+
+
+@pytest.mark.parametrize("written, kind", [
+    ({"domain": "d", "tier": "valid"}, CertRow),
+    ({"error": "e", "resolver": "r", "kind": "error"}, CertError),
+    ({"error": "e"}, CertError),
+    ({"note": "n"}, CertNote),
+])
+def test_each_cert_row_is_exactly_one_kind(written, kind):
+    matches = []
+    for model in (CertRow, CertError, CertNote):
+        try:
+            model.model_validate(written)
+            matches.append(model)
+        except ValidationError:
+            pass
+    assert matches == [kind]
+    assert type(MonitorSnapshot(timestamp="t", certs=[written]).certs[0]) is kind
+
+
+@pytest.mark.parametrize("field, bad", [
+    ("disk", [{"mount": "/", "used_pct": 50, "alret": "HIGH"}]),
+    ("disk", [{"mount": "/", "used_pct": 50, "alert": "SEVERE"}]),
+    ("disk", [{"mount": "/", "used_pct": "50%"}]),
+    ("docker_disk", {"rows": [{"type": "Images", "size": "1GB", "sise": "x"}]}),
+    ("mounts", {"active_count": 1, "mising": []}),
+    ("unraid_exports", {"reachable": True, "duplicate_fsid": []}),
+    ("nfs_mount_health", [{"container": "c", "path": "/p", "status": "fine"}]),
+    ("nfs_mount_health", [{"container": "c", "path": "/p", "status": "ok", "alert": "LOW"}]),
+    ("nfs_mount_health", [{"container": None, "path": None, "status": "unknown", "error": "x"}]),   # no alert
+    ("vpn_port_forwarding", {"reachable": True, "gluetun_prot": 5}),
+    ("system", {"memory_summary": "m", "uptime": "u", "recent_errors": [], "recent_error_count": 0, "hostname": "h"}),
+    ("backups", {"weekly": {"state": "inactive", "reslt": "success"}}),
+    ("services", {"casa-stacks": "running"}),
+    ("image_candidates", [{"repo": "r", "tag": "latest", "stale_day": 35}]),
+    ("certs", [{"domain": "d", "tier": "soon"}]),
+    ("certs", [{"domain": "d", "error": "e"}]),                                                     # two kinds at once
+    ("other_hosts", [{"host": "h", "ssh": "s", "reading": True, "problms": []}]),
+    ("other_hosts", [{"host": "h", "ssh": "s", "reading": True, "problems": [{"name": "c", "isue": "x"}]}]),
+])
+def test_a_bad_section_fails_where_it_is_built(field, bad):
+    with pytest.raises(ValidationError):
+        MonitorSnapshot(timestamp="t", **{field: bad})
+
+
+def test_the_new_sections_load_their_old_partial_shapes():
+    """Fixtures and older files wrote partial sections; every field a consumer read with a .get() default has that default."""
+    m = MonitorSnapshot(timestamp="t", system={"uptime": "x"}, mounts={"active_count": 5, "missing": []},
+                        backups={"weekly": {"result": "success"}}, image_candidates=[{"repo": "r", "tag": "latest", "stale_days": 35}],
+                        disk=[{"mount": "/", "used_pct": 40}])
+    assert m.system.recent_error_count == 0 and m.mounts.unarmed_automounts == [] and m.disk[0].alert is None
+    job = m.backups["weekly"].model_dump(mode="json")
+    assert "next_run" not in job and "cadence_hours" not in job          # the dashboard's "pre-upgrade scan" test still works
+
+
+def test_a_pre_1r_cert_keeps_its_expiry_for_readers_that_fall_back_between_names():
+    """Codex review, 4.5: saving a missing days_left as null hid days_remaining from c.get("days_left", c.get("days_remaining"))."""
+    old = CertRow.model_validate({"domain": "d", "days_remaining": 3, "status": "expiring"}).model_dump(mode="json")
+    assert old.get("days_left", old.get("days_remaining")) == 3 and (old.get("tier") or old.get("status")) == "expiring"
+    assert (old["days_left"], old["tier"]) == (3, "expiring")
+    new_only = CertRow.model_validate({"domain": "d", "days_left": 9, "tier": "renew_soon"}).model_dump(mode="json")
+    assert (new_only["days_remaining"], new_only["status"]) == (9, "renew_soon")
+
+
+def test_an_old_cert_gains_no_keys_that_would_hide_the_templates_fallbacks():
+    """/code-review, 4.5: life_pct 0 and resolver "" added on dump hid c.get('life_pct', <from days_left>) and
+    c.get('resolver', '?')."""
+    old = {"domain": "d", "sans": ["d"], "issuer": "CA", "expires": "Jan 1 00:00:00 2030 GMT", "days_remaining": 200,
+           "status": "valid"}
+    dumped = CertRow.model_validate(old).model_dump(mode="json")
+    assert "life_pct" not in dumped and "resolver" not in dumped
+    assert dumped == {**old, "days_left": 200, "tier": "valid"}
+
+
+def test_a_null_gluetun_port_is_saved_as_written():
+    """/code-review, 4.5: gluetun answering {"port": null} was saved as "gluetun_port": null before typing, and still is."""
+    written = {"reachable": True, "gluetun_port": None, "issue": "x", "within_renewal_grace": True,
+               "grace_evidence": "port lost", "grace_evidence_seconds": 60}
+    assert VpnPortForwarding.model_validate(written).model_dump(mode="json") == written
+    assert VpnPortForwarding(reachable=True, gluetun_port=None).model_dump(mode="json") == {"reachable": True, "gluetun_port": None}

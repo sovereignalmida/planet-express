@@ -10,6 +10,7 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 
 import casa_farnsworth as fw
 from notifier import FakeNotifier
+from state_models import DiskRow
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +99,7 @@ def test_the_starter_runs_after_the_lock_is_gone_so_it_cannot_block_the_next_act
 
 
 # -- the quiet scan -----------------------------------------------------------------------------------------------------
-def snapshot(disk="60%"):
+def snapshot(disk=60):
     return {"timestamp": "2026-10-11T10:00:00+00:00", "mode": "full", "containers": [], "disk": [{"mount": "/", "used_pct": disk}]}
 
 
@@ -190,19 +191,19 @@ def test_the_re_scan_starter_waits_for_things_to_settle_then_runs_a_quiet_scan(m
 # -- the prune is measured AFTER it ran ---------------------------------------------------------------------------------------
 def test_after_a_prune_that_passed_the_disk_is_measured_again_before_anyone_reports_it(monkeypatch):
     seen = {}
-    monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot("81%"))
+    monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot(81))
     monkeypatch.setattr(fw, "maybe_run_safe_prune", lambda *a: True)
-    monkeypatch.setattr(fw.leela, "check_disk", lambda: [{"mount": "/", "used_pct": "69%"}])
+    monkeypatch.setattr(fw.leela, "check_disk", lambda: [DiskRow(mount="/", used_pct=69)])
     monkeypatch.setattr(fw.hermes, "analyze", lambda s: seen.update(hermes=s["disk"][0]["used_pct"]) or {"findings": []})
     monkeypatch.setattr(fw.hermes, "save_findings", lambda f: None)
     fw.run_pipeline(FakeNotifier(), fw.PipelineState())
-    assert seen["hermes"] == "69%"                                                       # Hermes saw the post-prune reading
+    assert seen["hermes"] == 69                                                       # Hermes saw the post-prune reading
     import json
-    assert json.loads(fw.config.STATE_MONITOR.read_text())["disk"][0]["used_pct"] == "69%"   # and so did the dashboard
+    assert json.loads(fw.config.STATE_MONITOR.read_text())["disk"][0]["used_pct"] == 69   # and so did the dashboard
 
 
 def test_when_no_prune_ran_the_disk_is_not_measured_again(monkeypatch):
-    monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot("81%"))
+    monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot(81))
     monkeypatch.setattr(fw, "maybe_run_safe_prune", lambda *a: False)
     monkeypatch.setattr(fw.leela, "check_disk", lambda: pytest.fail("a second disk read for no reason"))
     monkeypatch.setattr(fw.hermes, "analyze", lambda s: {"findings": []})
@@ -211,7 +212,7 @@ def test_when_no_prune_ran_the_disk_is_not_measured_again(monkeypatch):
 
 
 def test_a_prune_that_raises_never_stops_the_scan(monkeypatch):
-    monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot("81%"))
+    monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot(81))
 
     def boom(*a):
         raise RuntimeError("docker is gone")
@@ -220,7 +221,7 @@ def test_a_prune_that_raises_never_stops_the_scan(monkeypatch):
     monkeypatch.setattr(fw.hermes, "analyze", lambda s: seen.append(s["disk"][0]["used_pct"]) or {"findings": []})
     monkeypatch.setattr(fw.hermes, "save_findings", lambda f: None)
     fw.run_pipeline(FakeNotifier(), fw.PipelineState())
-    assert seen == ["81%"]
+    assert seen == [81]
 
 
 # -- the update pass asks once ----------------------------------------------------------------------------------------------

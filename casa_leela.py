@@ -26,6 +26,7 @@ from pathlib import Path
 
 import requests
 import yaml
+from pydantic import BaseModel
 
 import casa_stackctl as stackctl
 import config
@@ -38,7 +39,25 @@ from planet_express.core.crash_loop import (  # noqa: F401  (the constants are p
 )
 from planet_express.core.images import normalise_image
 from planet_express.core.one_shot import awaited_for_completion, is_finished_one_shot
-from state_models import ContainerRow, StackRow
+from state_models import (
+    BackupJob,
+    CertError,
+    CertNote,
+    CertRow,
+    ContainerRow,
+    DiskRow,
+    DockerDisk,
+    DockerDiskRow,
+    ImageCandidate,
+    Mounts,
+    NfsDiscoveryFailure,
+    NfsProbe,
+    OtherHost,
+    StackRow,
+    SystemInfo,
+    UnraidExports,
+    VpnPortForwarding,
+)
 
 log = logging.getLogger("planetexpress.leela")
 
@@ -434,7 +453,7 @@ def check_stack_completeness() -> list[StackRow]:
     return results
 
 
-def check_disk() -> list[dict]:
+def check_disk() -> list[DiskRow]:
     """Disk usage for all relevant mounts. Alert at 80/90%.
 
     Includes the root filesystem (/, /dev/sdb2) — this is where /var/lib/docker
@@ -466,11 +485,11 @@ def check_disk() -> list[dict]:
             entry["alert"] = "CRITICAL"
         elif pct >= 80:
             entry["alert"] = "HIGH"
-        disks.append(entry)
+        disks.append(DiskRow(**entry))
     return disks
 
 
-def check_docker_disk() -> dict:
+def check_docker_disk() -> DockerDisk:
     """docker system df — how much space images/containers/volumes/build cache are
     using and how much is reclaimable. Feeds Farnsworth's safe-prune decision; Leela
     only reports facts, it does not decide whether pruning is safe."""
@@ -478,20 +497,19 @@ def check_docker_disk() -> dict:
     _, out, err = _run(f"docker system df --format {shlex.quote(fmt)}")
     if not out:
         log.warning(f"docker system df returned nothing: {err}")
-        return {"rows": []}
+        return DockerDisk(rows=[])
     rows = []
     for line in out.splitlines():
         parts = line.split("\t")
         if len(parts) != 5:
             continue
-        rows.append({
-            "type": parts[0], "total_count": parts[1], "active": parts[2],
-            "size": parts[3], "reclaimable": parts[4],
-        })
-    return {"rows": rows}
+        rows.append(DockerDiskRow(
+            type=parts[0], total_count=parts[1], active=parts[2], size=parts[3], reclaimable=parts[4],
+        ))
+    return DockerDisk(rows=rows)
 
 
-def check_mounts() -> dict:
+def check_mounts() -> Mounts:
     """Verify all expected SMB mounts are actually reachable.
 
     Delegates to casa_stackctl.check_mounts() (config.MOUNT_UNITS is the single source of
@@ -505,14 +523,14 @@ def check_mounts() -> dict:
     """
     results = stackctl.check_mounts()
     missing = [path for _, path, ok in results if not ok]
-    return {
-        "active_count": len(results) - len(missing),
-        "missing": missing,
-        "unarmed_automounts": stackctl.unarmed_automounts(),
-    }
+    return Mounts(
+        active_count=len(results) - len(missing),
+        missing=missing,
+        unarmed_automounts=stackctl.unarmed_automounts(),
+    )
 
 
-def check_unraid_exports() -> dict:
+def check_unraid_exports() -> UnraidExports:
     """Check Unraid's /etc/exports for duplicate NFS fsid values.
 
     A collision (two shares sharing an fsid) makes one of them resolve empty/wrong to NFS
@@ -529,12 +547,9 @@ def check_unraid_exports() -> dict:
         timeout=15,
     )
     if rc != 0 and not out:
-        return {"reachable": False, "error": err.strip() or f"ssh exited {rc}", "duplicate_fsids": []}
+        return UnraidExports(reachable=False, error=err.strip() or f"ssh exited {rc}", duplicate_fsids=[])
     dupes = [line.strip() for line in out.splitlines() if line.strip()]
-    result: dict = {"reachable": True, "duplicate_fsids": dupes}
-    if dupes:
-        result["alert"] = "HIGH"
-    return result
+    return UnraidExports(reachable=True, duplicate_fsids=dupes, alert="HIGH" if dupes else None)
 
 
 # NFS-backed container bind mounts are auto-discovered and probed for stale handles.
@@ -636,19 +651,18 @@ def _probe_nfs_mount(entry: dict) -> dict:
     return entry
 
 
-def check_nfs_mount_health() -> list[dict]:
+def check_nfs_mount_health() -> list[NfsProbe | NfsDiscoveryFailure]:
     """Probe discovered NFS binds and explicit extra paths, with bounded concurrency."""
     try:
         probes = _discover_nfs_probes()
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-        return [{"container": None, "path": None, "status": "unknown",
-                 "error": str(exc)[:240], "alert": "MEDIUM"}]
+        return [NfsDiscoveryFailure(status="unknown", error=str(exc)[:240], alert="MEDIUM")]
     for container, path in NFS_MOUNT_WATCHLIST:
         probes.setdefault((container, path), {
             "container": container, "path": path, "mount": None, "nfs": None,
         })
     with ThreadPoolExecutor(max_workers=6) as pool:
-        return list(pool.map(_probe_nfs_mount, (probes[key] for key in sorted(probes))))
+        return [NfsProbe(**row) for row in pool.map(_probe_nfs_mount, (probes[key] for key in sorted(probes)))]
 
 
 # Gluetun's HTTP control server (published on host port 8000, network/docker-compose.yml)
@@ -799,7 +813,12 @@ def _seconds_since_port_obtained() -> tuple[float | None, str | None]:
     return max(0.0, time.time() - obtained[-1]), None
 
 
-def check_vpn_port_forwarding() -> dict:
+def check_vpn_port_forwarding() -> VpnPortForwarding:
+    """Gluetun's forwarded port cross-checked against qBittorrent's (see _vpn_port_forwarding)."""
+    return VpnPortForwarding(**_vpn_port_forwarding())
+
+
+def _vpn_port_forwarding() -> dict:
     """Gluetun's own healthcheck only proves the VPN tunnel is up, not that port
     forwarding actually succeeded -- gluetun can report "healthy" for hours with an
     empty/stale forwarded port (a NAT-PMP renewal RPC getting refused and never being
@@ -956,7 +975,7 @@ def _pe_own_probe(line: str) -> bool:
     return " sudo[" in line and f"]: {me} : " in line and line.rstrip().endswith(_PE_PROBE_COMMAND)
 
 
-def check_system() -> dict:
+def check_system() -> SystemInfo:
     """RAM, uptime, and recent journal errors."""
     _, mem_out, _ = _run("free -h")
     _, uptime_out, _ = _run("uptime")
@@ -965,12 +984,12 @@ def check_system() -> dict:
     )
     errors = [line for line in journal_out.splitlines() if line.strip() and not _pe_own_probe(line)]
     mem_lines = mem_out.splitlines()
-    return {
-        "memory_summary": mem_lines[1] if len(mem_lines) > 1 else mem_out,
-        "uptime": uptime_out,
-        "recent_errors": errors[:25],
-        "recent_error_count": len(errors),
-    }
+    return SystemInfo(
+        memory_summary=mem_lines[1] if len(mem_lines) > 1 else mem_out,
+        uptime=uptime_out,
+        recent_errors=errors[:25],
+        recent_error_count=len(errors),
+    )
 
 
 _BACKUP_CADENCE_HOURS = {"daily": 24, "weekly": 168}
@@ -1026,7 +1045,7 @@ def _last_journal_completion(unit: str) -> tuple[str, str]:
     return last_dt.strftime("%a %Y-%m-%d %H:%M:%S %Z"), ("success" if last_success else "failed")
 
 
-def check_backups() -> dict:
+def check_backups() -> dict[str, BackupJob]:
     """Borg backup service + timer status.
 
     Delegates the timer half (last/next trigger) to stackctl.check_backups() --
@@ -1079,15 +1098,15 @@ def check_backups() -> dict:
             # result/timestamp; "unknown"/"n/a" here correctly surfaces the query failure
             # instead of masking it.
             last_run = "n/a"
-        result[key] = {
-            "state": props.get("ActiveState", "unknown"),
-            "result": job_result,
-            "exit_code": props.get("ExecMainStatus", "?"),
-            "last_run": last_run,
-            "next_run": tmr.get("next_run_at", "n/a"),
-            "last_trigger": tmr.get("last_run_at", "n/a"),
-            "cadence_hours": _BACKUP_CADENCE_HOURS[key],
-        }
+        result[key] = BackupJob(
+            state=props.get("ActiveState", "unknown"),
+            result=job_result,
+            exit_code=props.get("ExecMainStatus", "?"),
+            last_run=last_run,
+            next_run=tmr.get("next_run_at", "n/a"),
+            last_trigger=tmr.get("last_run_at", "n/a"),
+            cadence_hours=_BACKUP_CADENCE_HOURS[key],
+        )
     return result
 
 
@@ -1111,7 +1130,7 @@ def check_services() -> dict:
     return status
 
 
-def check_images() -> list[dict]:
+def check_images() -> list[ImageCandidate]:
     """
     List :latest images older than 30 days as update candidates.
     Actual digest comparison requires registry API calls — flagged for Hermes.
@@ -1136,7 +1155,7 @@ def check_images() -> list[dict]:
                 days = n * (30 if "month" in unit else 7)
                 if days >= 30:
                     img["stale_days"] = days
-                    candidates.append(img)
+                    candidates.append(ImageCandidate(**img))
         except (json.JSONDecodeError, KeyError):
             continue
     return candidates
@@ -1262,7 +1281,7 @@ def _parse_cert_file(path: Path) -> dict:
     }
 
 
-def check_certs() -> list[dict]:
+def check_certs() -> list[CertRow | CertError | CertNote]:
     """Read the TLS certs Traefik actually serves.
 
     ACME is disabled here (2026-07-03): the entire certificatesResolvers block in
@@ -1275,73 +1294,83 @@ def check_certs() -> list[dict]:
     and inspects the actual cert files with openssl."""
     cert_files = _discover_cert_files()
     if not cert_files:
-        return [{"note": "No TLS certificates declared in Traefik's file provider (~/apps/network/proxy/dynamic/*.yml)."}]
+        return [CertNote(note="No TLS certificates declared in Traefik's file provider (~/apps/network/proxy/dynamic/*.yml).")]
     parsed = [_parse_cert_file(p) for p in cert_files]
     # A cert that's declared but unreadable/missing gets its own explicit "kind": "error"
     # row instead of smuggling the message through "domain" -- the dashboard renders
     # these as their own card (red border, UNREADABLE in place of a domain), never
     # crammed into a table cell. Never dropped, whether it's the only cert or one of many.
-    for c in parsed:
-        if "error" in c:
-            c["kind"] = "error"
-    return parsed
+    return [CertError(**c, kind="error") if "error" in c else CertRow(**c) for c in parsed]
 
 
-def check_other_hosts() -> list[dict]:
+def check_other_hosts() -> list[OtherHost]:
     """The other Docker hosts from Core's SSH reading (state/hosts.json; docs/designs/multi-host.md release B). Never raises:
     a scan of this host must not fail because of another one. Not given to Hermes (see planet_express/core/remote_health.py)."""
     try:
         from planet_express.application import remote_health
-        return remote_health.assess(config.MULTI_HOST, config.STATE_HOSTS)
+        return [OtherHost(**host) for host in remote_health.assess(config.MULTI_HOST, config.STATE_HOSTS)]
     except Exception:  # noqa: BLE001
         log.exception("could not assess the other hosts")
         return []
 
 
 # ── Entry points ──────────────────────────────────────────────────────────────
+def as_saved(value):
+    """A typed row, or a list or dict of them, as the plain JSON dicts the scan carries. Typed rows end here: every in-memory
+    consumer gets the same dicts as before (docs/designs/v4.4-scan-records.md, v4.5-scan-sections.md)."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, list):
+        return [as_saved(item) for item in value]
+    if isinstance(value, dict):
+        return {key: as_saved(item) for key, item in value.items()}
+    return value
+
+
 def run_full() -> dict:
     """Captain's full scan — all checks, returns complete snapshot."""
     log.info("Leela starting full system scan...")
     timestamp = datetime.now(timezone.utc).isoformat()
     containers, stacks = check_containers(), check_stack_completeness()
+    disk, docker_disk, mounts, unraid = check_disk(), check_docker_disk(), check_mounts(), check_unraid_exports()
+    nfs, vpn = check_nfs_mount_health(), check_vpn_port_forwarding()
+    system, backups, services, images = check_system(), check_backups(), check_services(), check_images()
+    certs, other_hosts = check_certs(), check_other_hosts()
     snapshot = {
         "timestamp": timestamp,
         "agent": "casa_leela",
         "mode": "full",
-        # Typed rows end here: every in-memory consumer gets the same dicts as before (docs/designs/v4.4-scan-records.md).
-        "containers": [c.model_dump(mode="json") for c in containers],
-        "stack_completeness": [s.model_dump(mode="json") for s in stacks],
-        "disk": check_disk(),
-        "docker_disk": check_docker_disk(),
-        "mounts": check_mounts(),
-        "unraid_exports": check_unraid_exports(),
-        "nfs_mount_health": check_nfs_mount_health(),
-        "vpn_port_forwarding": check_vpn_port_forwarding(),
-        "system": check_system(),
-        "backups": check_backups(),
-        "services": check_services(),
-        "image_candidates": check_images(),
-        "certs": check_certs(),
-        "other_hosts": check_other_hosts(),
+        "containers": as_saved(containers),
+        "stack_completeness": as_saved(stacks),
+        "disk": as_saved(disk),
+        "docker_disk": as_saved(docker_disk),
+        "mounts": as_saved(mounts),
+        "unraid_exports": as_saved(unraid),
+        "nfs_mount_health": as_saved(nfs),
+        "vpn_port_forwarding": as_saved(vpn),
+        "system": as_saved(system),
+        "backups": as_saved(backups),
+        "services": as_saved(services),
+        "image_candidates": as_saved(images),
+        "certs": as_saved(certs),
+        "other_hosts": as_saved(other_hosts),
     }
     n_issues = sum(1 for c in containers if c.issue)
     n_crash  = sum(1 for c in containers if c.crash_looping)
-    n_disk   = sum(1 for d in snapshot["disk"] if d.get("alert"))
+    n_disk   = sum(1 for d in disk if d.alert)
     n_missing_stacks = sum(1 for s in stacks if s.alert)
-    n_dupe_fsids = len(snapshot["unraid_exports"].get("duplicate_fsids", []))
-    n_stale_mounts = sum(1 for m in snapshot["nfs_mount_health"] if m.get("alert"))
-    n_nfs_probes = sum(1 for m in snapshot["nfs_mount_health"] if m.get("status") != "unknown")
-    n_vpn_port_issues = 1 if snapshot["vpn_port_forwarding"].get("alert") else 0
+    n_stale_mounts = sum(1 for m in nfs if m.alert)
+    n_nfs_probes = sum(1 for m in nfs if m.status != "unknown")
     log.info(
         f"Leela scan complete — "
         f"{n_issues} container issue(s) ({n_crash} crash-looping), {n_disk} disk alert(s), "
         f"{n_missing_stacks} stack(s) incomplete or unreadable, "
-        f"{len(snapshot['mounts']['missing'])} missing mount(s), "
-        f"{n_dupe_fsids} duplicate Unraid fsid(s), "
+        f"{len(mounts.missing)} missing mount(s), "
+        f"{len(unraid.duplicate_fsids)} duplicate Unraid fsid(s), "
         f"{n_stale_mounts} NFS alert(s) ({n_nfs_probes} probes ran), "
-        f"{n_vpn_port_issues} VPN port-forwarding issue(s), "
-        f"{sum(len(h['problems']) for h in snapshot['other_hosts'])} problem(s) on "
-        f"{len(snapshot['other_hosts'])} other host(s) ({sum(1 for h in snapshot['other_hosts'] if not h['reading'])} not reading)"
+        f"{1 if vpn.alert else 0} VPN port-forwarding issue(s), "
+        f"{sum(len(h.problems) for h in other_hosts)} problem(s) on "
+        f"{len(other_hosts)} other host(s) ({sum(1 for h in other_hosts if not h.reading)} not reading)"
     )
     return snapshot
 
@@ -1352,8 +1381,8 @@ def run_status() -> dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "agent": "casa_leela",
         "mode": "status",
-        "containers": [c.model_dump(mode="json") for c in check_containers()],
-        "disk": check_disk(),
+        "containers": as_saved(check_containers()),
+        "disk": as_saved(check_disk()),
         "services": check_services(),
     }
 
@@ -1364,7 +1393,7 @@ def run_updates() -> dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "agent": "casa_leela",
         "mode": "updates",
-        "image_candidates": check_images(),
+        "image_candidates": as_saved(check_images()),
     }
 
 

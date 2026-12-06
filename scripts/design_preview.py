@@ -137,7 +137,6 @@ def write_fixtures(state: Path) -> None:
             {"mount": "/casamedia", "source": "/dev/sda1", "used_pct": 56},
             {"mount": "/erugo", "source": "/dev/sdb1", "used_pct": 47},
             {"mount": "/casa_scratch", "source": "tmpfs", "used_pct": 1},
-            {"mount": "/unreadable", "source": "nfs:/gone", "used_pct": None},
         ],
         "backups": {
             "weekly": {
@@ -162,7 +161,6 @@ def write_fixtures(state: Path) -> None:
              "tier": "expiring", "life_pct": 1},
         ],
         "system": {
-            "hostname": "casamediaserver",
             "uptime": "20:11:04 up 15 days, 14:58,  2 users,  load average: 4.50, 4.28, 4.17",
             "memory_summary": "Mem:           15Gi       9.4Gi       556Mi       662Mi       5.5Gi       5.1Gi",
             "recent_errors": [],

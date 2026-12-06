@@ -312,11 +312,12 @@ def test_disk_rows_use_the_documented_ramp_not_the_old_bar_thresholds(tmp_path, 
     _write(path, {"timestamp": "2026-07-15T14:36:53+00:00", "mode": "full", "disk": [
         {"mount": "/a", "used_pct": 63}, {"mount": "/b", "used_pct": 80},
         {"mount": "/c", "used_pct": 92}, {"mount": "/d", "used_pct": 97},
-        {"mount": "/e", "used_pct": None},
     ]})
     monkeypatch.setattr(config, "STATE_MONITOR", path)
     levels = {d["mount"]: d["level"] for d in dashboard_data.summarize_disk()["list"]}
-    assert levels == {"/a": "ok", "/b": "warn", "/c": "high", "/d": "crit", "/e": "none"}
+    assert levels == {"/a": "ok", "/b": "warn", "/c": "high", "/d": "crit"}
+    # Leela skips a mount whose percentage it cannot read, and DiskRow requires one, so "none" comes only from the helper.
+    assert dashboard_data._disk_level(None) == "none"
 
 
 def test_a_valid_certificate_cannot_turn_a_backup_blind_spot_green():

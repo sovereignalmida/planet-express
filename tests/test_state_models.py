@@ -41,7 +41,7 @@ def test_monitor_snapshot_full_mode():
     }
     instance, reloaded = _roundtrip(MonitorSnapshot, data)
     assert instance.schema_version == 1
-    assert reloaded.mounts["active_count"] == 5
+    assert reloaded.mounts.active_count == 5
 
 
 def test_monitor_snapshot_status_mode_partial_fields():
