@@ -18,7 +18,7 @@ from planet_express.missions.containment_cgroup import (
     uid_has_processes,
 )
 from planet_express.missions.launcher.spec import LaunchSpec
-from planet_express.missions.launcher.strategies import LaunchError, Launched
+from planet_express.missions.launcher.strategies import Launched, LaunchError
 
 SPEC = LaunchSpec(uid=61005, cwd="/w/s1", argv=("/bin/agent", "--x"), env={"A": "b"}, token="T" * 40)
 

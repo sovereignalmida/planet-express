@@ -17,7 +17,6 @@ from planet_express.missions.models import Grant
 from planet_express.missions.runtime import AgentResult
 from planet_express.missions.verify.checks import run_check
 
-
 # ── a restart check is bound to the run ─────────────────────────────────────────────────────────────
 
 def fresh(env, since):
@@ -149,6 +148,7 @@ def test_a_restart_in_the_first_second_of_the_run_counts():
     """Codex, rc13.2: both times are whole seconds, so the same second must count as during the run."""
     env, _ = state_env(inspect_json(ago=60), inspect_json(ago=60))
     from test_verify_checks import started
+
     from planet_express.missions.verify.checks import _started_epoch
     assert fresh(env, float(_started_epoch(started(60)))).ok
 
@@ -174,7 +174,7 @@ class Provider:
         return self.project
 
 
-def lifecycle_env(ids, docs, *, provider=Provider(), since=None):
+def lifecycle_env(ids, docs, *, provider=Provider(), since=None):  # noqa: B008 -- Provider is a stateless fake: one shared instance is fine
     from verify_fakes import FakeRun, check_env
     it = iter(docs)
     run = FakeRun([(["docker", "ps"], (0, "\n".join(ids), "")), (["docker", "inspect"], lambda argv: next(it))])

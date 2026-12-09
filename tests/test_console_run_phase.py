@@ -6,11 +6,10 @@ from types import SimpleNamespace
 from typing import get_args
 
 import pytest
-from test_console_execution import Rig, _needs_operator_run
 from test_console_confirm import plan_doc
+from test_console_execution import Rig, _needs_operator_run
 
-from planet_express.console import execution as ex_mod
-from planet_express.console import service as service_mod
+from planet_express.console import execution as ex_mod, service as service_mod
 from planet_express.console.api import ConsoleApiError
 from planet_express.missions.models import Status
 
@@ -50,7 +49,7 @@ def test_a_kept_run_reads_as_kept_and_is_not_waiting_on_the_operator(rig):
 
 
 def test_a_held_run_says_pes_checks_failed_and_the_thread_names_check_again_and_keep(rig):
-    view = _needs_operator_run(rig)
+    _needs_operator_run(rig)
     assert rig.feed()["execution"]["status"]["text"] == "Needs you: PE's checks failed"
     rig.service.tick()
     line = next(t for t in rig.thread() if t.startswith("Needs you: PE's checks failed"))

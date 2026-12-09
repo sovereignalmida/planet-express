@@ -26,7 +26,7 @@ def rig(tmp_path):
 
 
 def test_a_conversation_is_created_open_with_a_one_line_title_and_its_own_state_directory_name(tmp_path):
-    _, _, mission, cs, conv = rig(tmp_path)
+    _, _, mission, _cs, conv = rig(tmp_path)
     assert conv.state == "open" and conv.mission_id == mission.id and conv.title == "why is the media stack slow?"
     assert conv.state_dir == f"C-{conv.id}" and conv.tokens_left == 150_000 and conv.turns == 0 and conv.uid is None
     from planet_express.missions.launcher.spec import STATE_DIR
@@ -34,7 +34,7 @@ def test_a_conversation_is_created_open_with_a_one_line_title_and_its_own_state_
 
 
 def test_one_conversation_per_mission_and_a_positive_budget(tmp_path):
-    store, _, mission, cs, _ = rig(tmp_path)
+    _store, _, mission, cs, _ = rig(tmp_path)
     with pytest.raises(sqlite3.IntegrityError):
         cs.create(mission.id, title="x", origin="operator", token_budget=1)
     with pytest.raises(ValueError):
@@ -102,7 +102,7 @@ def test_the_agent_session_id_is_recorded_every_turn(tmp_path):
 
 
 def test_listing_counting_and_idle_candidates(tmp_path):
-    store, clock, mission, cs, conv = rig(tmp_path)
+    store, clock, _mission, cs, conv = rig(tmp_path)
     ms = MissionStore(store)
     other = ms.create_mission(title="t2", origin="operator", grant=Grant.model_validate({"tier": "observe"}), goal="g",
                               success_criteria="s", runtime="console")

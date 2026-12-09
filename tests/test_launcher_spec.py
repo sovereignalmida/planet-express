@@ -4,7 +4,12 @@ import json
 import pytest
 from launcher_support import good_spec, load_helper
 
-from planet_express.missions.launcher.spec import MAX_SPEC_BYTES, LaunchSpec, SpecError, check_wire
+from planet_express.missions.launcher.spec import (
+    MAX_SPEC_BYTES,
+    LaunchSpec,
+    SpecError,
+    check_wire,
+)
 
 helper = load_helper()
 

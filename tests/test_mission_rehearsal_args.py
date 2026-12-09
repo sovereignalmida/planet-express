@@ -19,9 +19,10 @@ def test_an_explicit_launch_conf_wins():
 
 
 def test_without_the_flag_it_follows_the_configs_missions_launch_conf(monkeypatch):
-    from planet_express.missions.launcher.config import CONF_PATH
-    import config_io
     from types import SimpleNamespace
+
+    import config_io
+    from planet_express.missions.launcher.config import CONF_PATH
     monkeypatch.setattr(config_io, "load_config_file",
                         lambda path: SimpleNamespace(missions=SimpleNamespace(launch_conf="/mnt/data/pe/launch/launch.conf")))
     module = load()

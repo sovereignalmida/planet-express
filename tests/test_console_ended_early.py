@@ -2,6 +2,7 @@
 crash. The turn is kept as ended early, the plan offered and the conversation left waiting for the operator. Why any session died is
 kept as `session-tail.txt`. Finished conversations no longer count against `max_open`."""
 import json
+from pathlib import Path
 
 import pytest
 from test_console_runtime import GOOD_PLAN
@@ -99,7 +100,7 @@ def test_a_turn_that_exits_without_a_result_line_but_left_a_plan_is_ended_early_
     assert rig.console.current_plan(conv.id) is not None                  # the plan is offered
     tails = _artifacts(rig, conv.mission_id, "session-tail.txt")
     assert len(tails) == 1
-    text = open(tails[0]).read()
+    text = Path(tails[0]).read_text()
     assert "exit status: 1" in text and "Error: socket hang up" in text and SECRET not in text
     notes = [json.loads(e.body_json) for e in rig.ms.events(conv.mission_id) if e.kind == "note" and "session_tail" in e.body_json]
     assert notes and notes[0]["exit_status"] == 1 and notes[0]["lines"] == 1
@@ -117,7 +118,7 @@ def test_a_turn_that_ended_early_with_only_its_reply_says_so(rig):
     rig.sup.poll(conv.mission_id)
     assert rig.status(conv) == "awaiting_decision" and rig.console.current_plan(conv.id) is None
     assert "The agent's session ended before it signed off; its reply is shown." in _texts(rig, conv, "system")
-    assert "exit status: unknown" in open(_artifacts(rig, conv.mission_id, "session-tail.txt")[0]).read()
+    assert "exit status: unknown" in Path(_artifacts(rig, conv.mission_id, "session-tail.txt")[0]).read_text()
 
 
 def test_a_refused_plan_from_a_turn_that_ended_early_still_goes_back_to_the_planner(rig):
@@ -151,7 +152,7 @@ def test_a_turn_that_left_nothing_usable_is_still_a_crash_and_the_crash_note_poi
     rig.sup.poll(conv.mission_id)
     assert rig.status(conv) == "needs_operator"
     assert any("stopped unexpectedly" in t and "session-tail.txt" in t for t in _texts(rig, conv, "system"))
-    text = open(_artifacts(rig, conv.mission_id, "session-tail.txt")[0]).read()
+    text = Path(_artifacts(rig, conv.mission_id, "session-tail.txt")[0]).read_text()
     assert "killed by signal 9" in text and "FATAL: out of file descriptors" in text and "(crash)" in text
     assert rig.sup.last_session_tail == {}                                # taken by the Console's note
 
@@ -214,4 +215,4 @@ def test_a_turn_killed_by_a_signal_is_a_crash_even_with_a_plan_and_a_reply(rig):
     rig.cont.crash(sid, exit_status=-9)                                    # the OOM killer, say
     rig.sup.poll(conv.mission_id)
     assert rig.status(conv) == "needs_operator" and rig.console.current_plan(conv.id) is None
-    assert "killed by signal 9" in open(_artifacts(rig, conv.mission_id, "session-tail.txt")[0]).read()
+    assert "killed by signal 9" in Path(_artifacts(rig, conv.mission_id, "session-tail.txt")[0]).read_text()

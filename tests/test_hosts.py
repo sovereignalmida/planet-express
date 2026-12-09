@@ -22,6 +22,7 @@ from planet_express.core.hosts import (
     unknown,
 )
 
+
 def test_stale_after_is_twice_the_one_minute_bucket():
     assert STALE_AFTER == 120
 

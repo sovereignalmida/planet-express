@@ -241,7 +241,7 @@ def test_tick_survives_one_bad_mission(tmp_path):
 # ── shutdown ────────────────────────────────────────────────────────────────
 
 def test_shutdown_kills_sessions_and_leaves_missions_for_recover(tmp_path):
-    rig, row = started(tmp_path)
+    rig, _row = started(tmp_path)
     cs = rig.runtimes[0].context.session
     rig.sup.shutdown()
     assert rig.cont.is_empty(cs) and not rig.cont.exists(cs.session_id)
@@ -252,7 +252,7 @@ def test_shutdown_kills_sessions_and_leaves_missions_for_recover(tmp_path):
 
 
 def test_shutdown_with_a_stubborn_session_leaves_it_tracked(tmp_path):
-    rig, row = started(tmp_path)
+    rig, _row = started(tmp_path)
     cs = rig.runtimes[0].context.session
     rig.cont.ignore_kill(cs.session_id, 3)
     rig.sup.shutdown()
@@ -260,7 +260,7 @@ def test_shutdown_with_a_stubborn_session_leaves_it_tracked(tmp_path):
 
 
 def test_token_fd_env_name_is_pe_session_token_fd(tmp_path):
-    rig, row = started(tmp_path)
+    rig, _row = started(tmp_path)
     env = rig.cont.spawns(rig.runtimes[0].context.session.session_id)[0]["env"]
     assert "PE_SESSION_TOKEN_FD" in env and "PE_TOKEN_FD" not in env
     assert rig.runtimes[0].token not in json.dumps(env)

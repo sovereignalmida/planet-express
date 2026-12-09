@@ -139,7 +139,7 @@ def run(raw, policy=POLICY):
 
 
 def test_a_broken_input_that_might_be_a_blocked_class_fails_closed_by_default():
-    d, posted, _ = run('{"tool_name": "Bash", "tool_input": {"command": 7}, "note": "printenv"}')
+    d, _posted, _ = run('{"tool_name": "Bash", "tool_input": {"command": 7}, "note": "printenv"}')
     assert d.verdict == "block" and d.cls == "failure" and "closed" in d.reason
     d, _, _ = run("not json at all")
     assert d.verdict == "block" and d.cls == "failure"                                      # unreadable: might be anything
@@ -227,7 +227,7 @@ def test_a_hostile_transcript_cannot_disable_the_hooks(monkeypatch):
 
 
 def test_the_event_record_is_bounded_and_carries_no_full_command_dump():
-    d, posted, _ = run({"tool_name": "Bash", "cwd": "/w", "tool_input": {"command": "echo " + "A" * 50000}})
+    _d, posted, _ = run({"tool_name": "Bash", "cwd": "/w", "tool_input": {"command": "echo " + "A" * 50000}})
     assert len(posted[0][1]["input"]) <= hooks.EVENT_TEXT
 
 
@@ -272,7 +272,7 @@ def test_cli_records_each_call_to_the_hook_log_without_following_a_symlink_and_n
 
 
 def test_cli_with_an_unreadable_policy_uses_the_closed_default_and_the_environment_cannot_switch_it_off(tmp_path):
-    code, _, err = cli("pre", {"tool_name": "Bash", "cwd": "/w", "tool_input": {"command": BLOCKER}}, tmp_path, None,
+    code, _, _err = cli("pre", {"tool_name": "Bash", "cwd": "/w", "tool_input": {"command": BLOCKER}}, tmp_path, None,
                        env={"PE_HOOKS": "off", "PE_HOOKS_DISABLE": "1"})
     assert code == 2
     code, _, _ = cli("pre", {"tool_name": "Bash", "tool_input": {"command": 7}, "x": "rm -rf /"}, tmp_path, None)
@@ -336,7 +336,7 @@ def test_the_copied_hook_runs_standalone_with_only_the_standard_library(tmp_path
     def call(command):
         payload = json.dumps({"tool_name": "Bash", "cwd": "/w", "tool_input": {"command": command}})
         return subprocess.run([sys.executable, "-I", script, "pre"], input=payload, capture_output=True, text=True,
-                              env={"PATH": "/usr/bin:/bin", "PE_HOOK_POLICY": POLICY.to_json()}, cwd=str(tmp_path), timeout=30)
+                              env={"PATH": "/usr/bin:/bin", "PE_HOOK_POLICY": POLICY.to_json()}, cwd=str(tmp_path), timeout=30, check=False)
     blocked = call("sudo docker volume prune")
     assert blocked.returncode == 2 and "blocked (docker)" in blocked.stderr
     assert call("docker restart prowlarr").returncode == 0

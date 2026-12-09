@@ -23,8 +23,8 @@ removes is the key from the SESSION: its environment, its files and its process 
 import hmac
 import http.client
 import json
-import re
 import logging
+import re
 import secrets
 import socket
 import threading
@@ -114,7 +114,7 @@ class _BoundedServer(ThreadingHTTPServer):
         # the cap is on running handlers (a finished one may overlap a new one for the moment it takes to close).
         try:
             self.finish_request(request, client_address)
-        except Exception:
+        except Exception:  # noqa: BLE001 -- the stdlib server's error path: one handler's failure never stops the server
             self.handle_error(request, client_address)
         finally:
             try:
@@ -132,7 +132,7 @@ class _BoundedServer(ThreadingHTTPServer):
         self._slots.release()
 
     def handle_error(self, request, client_address) -> None:
-        log.debug("a model broker connection ended with an error", exc_info=True)      # a cut-off client is routine, not a traceback
+        log.debug("a model broker connection ended with an error", exc_info=True)  # noqa: LOG014 -- runs inside the server's except block; a cut-off client is routine, not a traceback
 
     def wait_idle(self, timeout: float) -> None:
         end = time.monotonic() + timeout
@@ -660,4 +660,4 @@ class _UsageCounter:
                     self.input = int(reply["input_tokens"]) if isinstance(reply["input_tokens"], int) else 0
 
 
-__all__ = ["ACTOR", "ALLOWED_PATHS", "BrokerLimits", "BrokerUnavailable", "HARDENING_ENV", "ModelBroker"]
+__all__ = ["ACTOR", "ALLOWED_PATHS", "HARDENING_ENV", "BrokerLimits", "BrokerUnavailable", "ModelBroker"]

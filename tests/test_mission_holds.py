@@ -193,6 +193,7 @@ def test_the_session_state_and_the_sql_rule_agree_on_every_row(tmp_path):
     including rows written before rc14.7.7 that still say `live`."""
     import itertools
     import sqlite3
+
     from planet_express.missions import session_state
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row

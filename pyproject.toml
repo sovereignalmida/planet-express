@@ -15,3 +15,11 @@ combine-as-imports = true
 # failure becomes a typed result the engine can reason about, never an unhandled crash in the scan loop.
 "planet_express/execution/mos_stack_orchestrator.py" = ["BLE001"]
 "planet_express/execution/systemd_stack_orchestrator.py" = ["BLE001"]
+
+# Fixtures shared from another test module are imported, then named as test parameters: that is how pytest injects them, and
+# the parameter is what F811 reports as a redefinition.
+"tests/test_console_privileged.py" = ["F811"]
+"tests/test_missions_dashboard_approval.py" = ["F811"]
+
+# Throwaway spikes from the console design work (docs/designs), kept for reference: not product code, not run by anything.
+"scripts/spikes/*" = ["ALL"]

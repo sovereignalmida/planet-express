@@ -16,7 +16,7 @@ from planet_express.missions.supervisor import StartDeferred
 
 
 def missions(tmp_path, count, uid_range=(61000, 61002)):
-    store, clock = make_store(tmp_path)
+    store, _clock = make_store(tmp_path)
     ms = MissionStore(store)
     out = []
     for n in range(count):
@@ -71,7 +71,7 @@ def test_a_revoked_sessions_uid_is_not_reused_until_it_is_released(tmp_path):
 
 
 def test_a_refused_allocation_leaves_the_mission_and_leases_untouched(tmp_path):
-    store, ms, (a, b) = missions(tmp_path, 2)
+    _store, ms, (a, b) = missions(tmp_path, 2)
     start(ms, a, "S-a", (61000, 61000))
     with pytest.raises(NoFreeUid):
         start(ms, b, "S-b", (61000, 61000))
@@ -169,7 +169,7 @@ def test_a_straggler_process_keeps_the_uid_held_until_it_is_gone(tmp_path):
 
 def test_recovery_reaps_a_launching_row_left_by_a_crash_and_releases_its_uid(tmp_path):
     rig = Rig(tmp_path)
-    cs, _ = issue_session(rig.ms, rig.mid, "S-crashed", rig.cont.cgroup_path("S-crashed"), session_ttl_s=60,
+    _cs, _ = issue_session(rig.ms, rig.mid, "S-crashed", rig.cont.cgroup_path("S-crashed"), session_ttl_s=60,
                           lease_ttl_s=60, uid_range=rig.cont.uid_range)      # committed, then Core died before launch
     assert rig.ms.get_session("S-crashed")["state"] == "launching"
     rig.sup.recover()

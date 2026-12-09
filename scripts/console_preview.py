@@ -99,7 +99,9 @@ def page(selected):
     import config
     config.MISSIONS_ENABLED = True
     config.MISSIONS.console.enabled = True
-    from test_scruffy_routes import ENV                   # the test operators: this server never serves a login, it only renders the template
+    from test_scruffy_routes import (
+        ENV,  # the test operators: this server never serves a login, it only renders the template
+    )
     app = casa_scruffy.create_app(ENV, rpc_call=lambda m, p: {"ok": True, "result": {}})
     with app.test_request_context("/console"):
         from flask import render_template

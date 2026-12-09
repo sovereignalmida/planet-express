@@ -101,8 +101,8 @@ def ssh_card(entry, record: dict | None, now: float) -> HostCard:
                           disk_used_gib=_f(m.get("disk_used_gib")), disk_total_gib=_f(m.get("disk_total_gib")),
                           load=tuple(_f(x) for x in load) if isinstance(load, list) and load and all(_f(x) is not None for x in load) else None,
                           temps={"hottest zone": temp} if temp is not None else None)
-    text = lambda v: v if isinstance(v, str) else None          # noqa: E731
-    integer = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None          # noqa: E731
+    text = lambda v: v if isinstance(v, str) else None
+    integer = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
     arch = text(engine.get("arch")) or text(m.get("arch"))
     os_name = text(engine.get("os")) or text(m.get("os_name"))
     if os_name and arch and os_name.endswith(" " + arch):          # Unraid's "Unraid OS 7.3 x86_64": the arch is shown on its own

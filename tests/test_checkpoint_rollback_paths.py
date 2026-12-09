@@ -58,7 +58,7 @@ def recorded(service="prowlarr", *, cid="8ea58764531a" + "0" * 52, created="2026
         "State": state,
         "Config": {"Hostname": cid[:12], "Env": list(env or ["PUID=1000", "PGID=1000", "TZ=Europe/Lisbon", "PATH=/usr/bin"]),
                    "Cmd": None, "Entrypoint": ["/init"], "Healthcheck": None,
-                   "Labels": {**{
+                   "Labels": {
                        "build_version": "Linuxserver.io version:- 2.7.0.5723-ls166",
                        "com.docker.compose.config-hash": config_hash,
                        "com.docker.compose.container-number": "1",
@@ -72,7 +72,7 @@ def recorded(service="prowlarr", *, cid="8ea58764531a" + "0" * 52, created="2026
                        "com.docker.compose.service": service,
                        "com.docker.compose.version": compose_version,
                        "traefik.enable": "true",
-                       f"traefik.http.routers.{service}.rule": f"Host(`{service}.casalan.com`)"}, **(labels or {})}},
+                       f"traefik.http.routers.{service}.rule": f"Host(`{service}.casalan.com`)", **(labels or {})}},
         "HostConfig": {"RestartPolicy": {"Name": "no", "MaximumRetryCount": 0}},
         "Mounts": [{"Type": "bind", "Source": f"/home/casaroot/apps/mediaserver/appdata/{service}/config", "Destination": "/config",
                     "Mode": "rw", "RW": True, "Propagation": "rprivate"}],
@@ -308,6 +308,7 @@ def test_a_service_stopped_at_the_checkpoint_is_put_back_stopped_after_up(tmp_pa
 
 
 def test_a_service_stopped_at_the_checkpoint_but_running_after_is_reported():
-    from planet_express.missions.checkpoint import service as svc_mod
     import inspect
+
+    from planet_express.missions.checkpoint import service as svc_mod
     assert "it was {was.get('status')} at the checkpoint" in inspect.getsource(svc_mod)

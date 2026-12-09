@@ -26,8 +26,8 @@ from planet_express.core.store import Store
 from .approval_flow import ApprovalFlow
 from .checkpoint import CheckpointService, CheckpointSettings
 from .grants import Inventory, SiteLimits, validate_grant
-from .models import Budgets, Grant, VerificationPlan
 from .hooks import policy_for
+from .models import Budgets, Grant, VerificationPlan
 from .runner import _pe_paths
 from .store import MissionStore
 from .tools import default_registry

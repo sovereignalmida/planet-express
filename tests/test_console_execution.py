@@ -309,7 +309,12 @@ def test_host_wide_is_a_filesystem_outside_the_stacks_root_that_only_contains_th
 
 def test_the_verification_view_lists_host_wide_findings_as_a_note():
     from types import SimpleNamespace
-    from planet_express.missions.verify.plan import FindingRef, ScanResult, VerificationResult
+
+    from planet_express.missions.verify.plan import (
+        FindingRef,
+        ScanResult,
+        VerificationResult,
+    )
     result = VerificationResult(status="passed", grant_hash="a" * 64, at=1, scan=ScanResult(
         ok=True, new_on_host_count=1, new_on_host=[FindingRef(kind="disk_alert", resource_id="host:local/path:/", severity="HIGH")]))
     mission = SimpleNamespace(verification_result_json=result.model_dump_json(), grant_hash="a" * 64, verification_plan_json=None)
@@ -372,10 +377,14 @@ def test_check_again_and_keep_are_operator_only_and_need_a_run_that_happened(rig
 
 def test_check_again_and_keep_apply_only_after_pes_checks_failed_for_this_grant():
     from types import SimpleNamespace
-    from planet_express.missions.verify.plan import VerificationResult, held_after_failed_checks
+
+    from planet_express.missions.verify.plan import (
+        VerificationResult,
+        held_after_failed_checks,
+    )
     failed = VerificationResult(status="failed", grant_hash="a" * 64, at=1).model_dump_json()
     passed = VerificationResult(status="passed", grant_hash="a" * 64, at=1).model_dump_json()
-    base = dict(status="needs_operator", tier="repair", checkpoint_id="C-1", grant_hash="a" * 64, verification_result_json=failed)
+    base = {"status": "needs_operator", "tier": "repair", "checkpoint_id": "C-1", "grant_hash": "a" * 64, "verification_result_json": failed}
     assert held_after_failed_checks(SimpleNamespace(**base))
     assert not held_after_failed_checks(SimpleNamespace(**{**base, "verification_result_json": passed}))     # a failed undo of a passed run
     assert not held_after_failed_checks(SimpleNamespace(**{**base, "verification_result_json": None}))       # never checked

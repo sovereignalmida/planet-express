@@ -15,8 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from supervisor_fakes import Rig, update
 from verify_fakes import build
 
-from planet_express.missions import recovery
-from planet_express.missions import supervisor as sup_mod
+from planet_express.missions import recovery, supervisor as sup_mod
 from planet_express.missions.state import IllegalTransition
 from planet_express.missions.supervisor import Supervisor
 from planet_express.missions.verify.plan import VerificationResult

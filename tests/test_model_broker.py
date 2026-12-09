@@ -176,7 +176,7 @@ def started(rig_build, **kwargs):
 # ── the happy path ──────────────────────────────────────────────────────────────────────────────────
 
 def test_a_request_is_relayed_with_the_real_key_and_the_session_never_holds_it(rig):
-    upstream, store, build = rig
+    upstream, _store, build = rig
     broker = started(build)
     env = broker.env(CS())
     assert REAL not in json.dumps(env) and env["ANTHROPIC_API_KEY"].startswith("sk-ant-pe-")
@@ -233,7 +233,7 @@ def test_a_stream_is_relayed_as_it_arrives_and_its_tokens_are_counted(rig):
 
 
 def test_each_request_leaves_one_event_with_no_body_in_it(rig):
-    upstream, store, build = rig
+    _upstream, store, build = rig
     broker = started(build)
     ask(broker, body={"model": MODEL, "messages": [{"role": "user", "content": "the secret question"}]})
     broker.shutdown()
@@ -339,7 +339,7 @@ def test_a_session_cap_applies_to_its_own_session_only(rig):
 
 
 def test_parallel_requests_cannot_each_pass_a_budget_that_only_one_fits(rig):
-    upstream, store, build = rig
+    upstream, _store, build = rig
     upstream.mode = "stream"
     broker = started(build, limits=BrokerLimits(max_tokens=150))
     env = broker.env(CS())
@@ -386,6 +386,7 @@ def test_the_slot_is_free_before_the_client_sees_the_close(rig, monkeypatch):
     the socket was closed, so a quick reconnect could be turned away (a flaky test under load). The window is widened here so
     the old order fails every time."""
     import socket
+
     from planet_express.missions import model_broker as mb
     closing = mb._BoundedServer.shutdown_request
 
@@ -541,7 +542,7 @@ def test_stopping_closes_the_listener_and_records_a_summary(rig):
 
 
 def test_two_sessions_have_their_own_port_and_their_own_code(rig):
-    _upstream, store, build = rig
+    _upstream, _store, build = rig
     broker = build()
     other = type("Other", (), {"session_id": "S-2"})
     broker.start(CS())
@@ -628,7 +629,7 @@ def test_access_closing_during_the_vendor_connect_stops_the_request_before_it_is
 
 def test_an_upstream_that_drops_after_the_headers_does_not_get_a_second_status_line(rig):
     import socket
-    _upstream, _store, build = rig
+    _upstream, _store, _build = rig
     dead = socket.socket()
     dead.bind(("127.0.0.1", 0))
     dead.listen(1)
@@ -683,7 +684,7 @@ def test_a_pause_is_forgotten_when_the_session_ends(rig):
 
 def test_an_upstream_timeout_is_recorded_as_the_504_the_client_got(rig):
     import socket
-    _upstream, store, build = rig
+    _upstream, store, _build = rig
     silent = socket.socket()
     silent.bind(("127.0.0.1", 0))
     silent.listen(1)
@@ -834,7 +835,7 @@ def test_one_session_stopping_does_not_reopen_a_mission_that_is_still_paused(rig
 
 
 def test_a_request_that_reached_the_vendor_but_died_unexpectedly_is_charged_its_promise(rig):
-    upstream, _store, build = rig
+    _upstream, _store, build = rig
     broker = started(build)
     original = broker._record
 
@@ -845,7 +846,7 @@ def test_a_request_that_reached_the_vendor_but_died_unexpectedly_is_charged_its_
     broker._record = explode
     try:
         ask(broker, body={"model": MODEL, "max_tokens": 200, "messages": []})
-    except Exception:                                   # the client may see the connection end
+    except Exception:                                   # noqa: BLE001, S110 -- the client may see the connection end
         pass
     broker._record = original
     for _ in range(50):
@@ -858,7 +859,7 @@ def test_a_request_that_reached_the_vendor_but_died_unexpectedly_is_charged_its_
 
 
 def test_a_gateway_mounted_under_a_path_with_bearer_auth_is_reached_that_way(rig):
-    upstream, _store, build = rig
+    upstream, _store, _build = rig
     broker = ModelBroker(upstream_host=f"127.0.0.1:{upstream.port}", key_env="K", models=["~anthropic/claude-sonnet-latest"],
                          limits=BrokerLimits(), store=FakeStore(), environ={"K": REAL}, path_prefix="/api", auth_scheme="bearer",
                          connect=lambda h, t: http.client.HTTPConnection(h, timeout=t))
@@ -874,7 +875,7 @@ def test_a_gateway_mounted_under_a_path_with_bearer_auth_is_reached_that_way(rig
 
 
 def test_session_env_adds_the_model_mapping_but_never_replaces_the_broker_settings(rig):
-    _upstream, _store, build = rig
+    _upstream, _store, _build = rig
     broker = ModelBroker(upstream_host="127.0.0.1:1", key_env="K", models=[MODEL], limits=BrokerLimits(), store=FakeStore(),
                          environ={"K": REAL}, session_env={"ANTHROPIC_DEFAULT_HAIKU_MODEL": "~anthropic/claude-haiku-latest",
                                                            "ANTHROPIC_BASE_URL": "https://evil.example"})
@@ -910,7 +911,7 @@ def test_every_field_the_real_cli_sends_is_allowed():
 
 
 def test_the_prefix_is_applied_to_count_tokens_and_the_default_scheme_still_sends_x_api_key(rig):
-    upstream, _store, build = rig
+    upstream, _store, _build = rig
     broker = ModelBroker(upstream_host=f"127.0.0.1:{upstream.port}", key_env="K", models=[MODEL], limits=BrokerLimits(),
                          store=FakeStore(), environ={"K": REAL}, path_prefix="/api",
                          connect=lambda h, t: http.client.HTTPConnection(h, timeout=t))
@@ -932,7 +933,7 @@ def test_an_unknown_auth_scheme_is_refused_at_construction():
 
 def test_an_upstream_that_echoes_the_key_has_its_response_cut(rig):
     import socket
-    _upstream, store, build = rig
+    _upstream, store, _build = rig
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen(1)

@@ -25,11 +25,11 @@ def ok(store, m):
 
 
 def test_approve_row_satisfies_deny_row_does_not(tmp_path):
-    store, _, ms, m = setup(tmp_path)
+    store, _, _ms, m = setup(tmp_path)
     assert not ok(store, m)
     record_approval(store, m.id, "grant", m.grant_hash, "deny", "operator:me")
     assert not ok(store, m)
-    store2, _, ms2, m2 = setup(tmp_path / "b")
+    store2, _, _ms2, m2 = setup(tmp_path / "b")
     record_approval(store2, m2.id, "grant", m2.grant_hash, "approve", "operator:me")
     assert ok(store2, m2)
 
@@ -119,33 +119,33 @@ def test_change_needs_plan_row_bound_to_plan_hash(tmp_path):
 
 
 def test_change_without_plan_never_satisfied(tmp_path):
-    store, _, ms, m = setup(tmp_path, Grant.model_validate({"tier": "change"}))
+    store, _, _ms, m = setup(tmp_path, Grant.model_validate({"tier": "change"}))
     record_approval(store, m.id, "grant", m.grant_hash, "approve", "operator:me")
     assert not ok(store, m)
 
 
 def test_every_critical_index_required_and_none_substitutes(tmp_path):
-    store, ms, m = plan_mission(tmp_path, ["dns", "traefik"])
+    store, _ms, m = plan_mission(tmp_path, ["dns", "traefik"])
     for i in (0, 1):  # critical rows alone do not stand in for the plan row
         record_approval(store, m.id, f"critical:{i}", m.plan_hash, "approve", "operator:me", elevated=True)
     assert not ok(store, m)
     record_approval(store, m.id, "plan", m.plan_hash, "approve", "operator:me")
     assert ok(store, m)
 
-    store, ms, m = plan_mission(tmp_path / "b", ["dns", "traefik"])
+    store, _ms, m = plan_mission(tmp_path / "b", ["dns", "traefik"])
     record_approval(store, m.id, "plan", m.plan_hash, "approve", "operator:me")
     record_approval(store, m.id, "critical:0", m.plan_hash, "approve", "operator:me", elevated=True)
     assert not ok(store, m)  # critical:1 missing
     record_approval(store, m.id, "critical:1", m.plan_hash, "approve", "operator:me", elevated=False)
     assert not ok(store, m)  # critical needs elevation
-    store, ms, m = plan_mission(tmp_path / "c", ["dns"])
+    store, _ms, m = plan_mission(tmp_path / "c", ["dns"])
     record_approval(store, m.id, "plan", m.plan_hash, "approve", "operator:me")
     record_approval(store, m.id, "critical:0", m.plan_hash, "deny", "operator:me", elevated=True)
     assert not ok(store, m)
 
 
 def test_plan_hash_mismatch_fails_closed(tmp_path):
-    store, ms, m = plan_mission(tmp_path, [])
+    store, _ms, m = plan_mission(tmp_path, [])
     record_approval(store, m.id, "plan", m.plan_hash, "approve", "operator:me")
     assert ok(store, m)
     with sqlite3.connect(store.path) as conn:

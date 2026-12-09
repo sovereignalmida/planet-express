@@ -25,15 +25,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from checkpoint_fakes import make_env
 from test_checkpoint_rollback_paths import DOTENV, media_env
 
-from planet_express.console import execution as execution_mod
-from planet_express.console import plan as plan_mod
+from planet_express.console import execution as execution_mod, plan as plan_mod
 from planet_express.missions import hooks
 from planet_express.missions.canonical import sha256_hex
 from planet_express.missions.checkpoint import CheckpointScope
-from planet_express.missions.checkpoint.service import NOT_COVERED_ABSENT, NOT_COVERED_PE, _Hooks
+from planet_express.missions.checkpoint.service import (
+    NOT_COVERED_ABSENT,
+    NOT_COVERED_PE,
+    _Hooks,
+)
 from planet_express.missions.grants import Inventory, SiteLimits, validate_grant
 from planet_express.missions.models import Grant, GrantScope
-from planet_express.missions.supervisor import NOT_COVERED_GONE, NOT_COVERED_WRITTEN, Supervisor
+from planet_express.missions.supervisor import (
+    NOT_COVERED_GONE,
+    NOT_COVERED_WRITTEN,
+    Supervisor,
+)
 
 SCRIPT = 'ROOT = "/media/yt-films"\n'
 

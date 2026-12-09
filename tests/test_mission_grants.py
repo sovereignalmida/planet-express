@@ -42,7 +42,7 @@ def grant(**over):
 
 
 def problems(g, **over):
-    kw = dict(inventory=INV, known_checks=CHECKS, known_tools=TOOLS, limits=LIMITS)
+    kw = {"inventory": INV, "known_checks": CHECKS, "known_tools": TOOLS, "limits": LIMITS}
     kw.setdefault("verification_plan", PLAN)
     kw.update(over)
     return validate_grant(g, **kw)
@@ -145,8 +145,8 @@ def make_env(tmp_path, g=None, **over):
     ws = tmp_path / "ws"
     ws.mkdir(exist_ok=True)
     base = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **SECRETS}
-    kw = dict(mission_id="M-1", workspace=str(ws), worker_socket="/run/s/w.sock",
-              stacks_root=STACKS, base_env=base, known_tools=TOOLS, secret_values=list(SECRETS.values()))
+    kw = {"mission_id": "M-1", "workspace": str(ws), "worker_socket": "/run/s/w.sock",
+              "stacks_root": STACKS, "base_env": base, "known_tools": TOOLS, "secret_values": list(SECRETS.values())}
     kw.update(over)
     return build_session_env(g or grant(), **kw)
 

@@ -16,8 +16,9 @@ import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any
 
 OUTCOMES = ("open", "held", "completed", "rolled_back", "failed", "cancelled", "declined")
 NATURES = ("question", "change")
@@ -351,10 +352,10 @@ def select(rows: list[dict], *, outcome: str | None, nature: str | None, origin:
                 and (skip == "origin" or origin is None or r["origin"] == origin))
     chosen = [r for r in rows if keep(r)]
     counts = {f: {} for f in ("outcome", "nature", "origin")}
-    for f in counts:
+    for f, bucket in counts.items():
         for r in rows:
             if keep(r, skip=f):
-                counts[f][r[f]] = counts[f].get(r[f], 0) + 1
+                bucket[r[f]] = bucket.get(r[f], 0) + 1
     page = chosen[offset:offset + limit]
     # The RPC frame is 1 MiB: a page of very large update runs keeps its rows and sheds nested lines (failures were sorted first).
     while len(json.dumps(page, default=str)) > _PAGE_BUDGET and any(len(r["runs"]) > 1 for r in page):

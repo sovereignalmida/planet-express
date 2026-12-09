@@ -7,11 +7,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
 import pytest
+from test_scruffy_routes import ENV, PASSPHRASE, SECRET, csrf, login  # noqa: F401
 
 import casa_scruffy
 import config
-import web_auth
-from test_scruffy_routes import ENV, PASSPHRASE, SECRET, csrf, login  # noqa: F401
 
 INC = "c" * 12
 
@@ -218,7 +217,7 @@ def test_the_record_needs_you_and_updates_work_with_missions_off(web, monkeypatc
 
 
 def test_updates_moved_from_memory_to_missions(web, monkeypatch, tmp_path):
-    client, core, _ = web
+    client, _core, _ = web
     history = tmp_path / "update_history.json"
     history.write_text('{"entries": [{"ts": "2026-09-06T06:29:23+00:00", "stack": "tgbot", "service": "renderd", '
                        '"status": "updated"}]}')
@@ -318,6 +317,7 @@ def test_the_top_bar_says_what_is_changing_the_host(web, monkeypatch):
     """rc14.7.9 (state-machines.md V2): the bar read only run_status.json, which knows scans alone, so a host change in progress
     read "pipeline idle"."""
     from types import SimpleNamespace
+
     import dashboard_data
     client, core, _ = web
 
@@ -510,7 +510,7 @@ def test_core_down_leaves_the_record_page_standing(web):
 
 
 def test_nav_links_follow_the_flag(web, monkeypatch):
-    client, core, _ = web
+    client, _core, _ = web
     page = client.get("/missions").get_data(as_text=True)
     assert 'href="/missions"' in page and 'href="/memory"' in page
     monkeypatch.setattr(config, "MISSIONS_ENABLED", False)
@@ -583,6 +583,7 @@ def test_memory_unavailable_state(web):
 # ── round 2 ───────────────────────────────────────────────────────────────────
 def test_board_columns_follow_the_model_statuses():
     from typing import get_args
+
     from planet_express.application import mission_service
     from planet_express.missions.models import Status
     assert set(mission_service.STATUS_ORDER) == set(get_args(Status))
@@ -600,7 +601,7 @@ def test_detail_latest_view_uses_tail(web):
 
 
 def test_review_due_cards_offer_reverify(web):
-    client, core, _ = web
+    client, _core, _ = web
     page = client.get("/memory").get_data(as_text=True)
     due = page.split('aria-label="Review due"')[1].split('aria-label="Confirmed"')[0]
     assert 'action="/memory/due-one/reverify"' in due and "RE-VERIFY" in due
@@ -640,7 +641,7 @@ def test_a_conversations_mission_page_offers_done_not_cancel_and_done_closes_it_
 
 
 def test_a_mission_without_a_conversation_keeps_cancel(web):
-    client, core, _ = web
+    client, _core, _ = web
     page = client.get("/missions/M-2").get_data(as_text=True)                  # detail() has no conversation_id
     assert "CANCEL MISSION" in page and "/done" not in page
 

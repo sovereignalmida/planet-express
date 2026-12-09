@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """Console phase 0, E3b: does stream-json input have an interrupt that stops a streaming reply mid-turn? (throwaway)"""
-import argparse, json, os, subprocess, sys, tempfile, threading, time
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
 sys.path.insert(0, os.path.dirname(__file__))
 import console_p0_e1_e2 as base
 import console_p0_e3_e4_e6 as e

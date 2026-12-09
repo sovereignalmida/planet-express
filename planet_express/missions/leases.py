@@ -9,8 +9,8 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from planet_express.missions import session_state
 from planet_express.core.store import Store
+from planet_express.missions import session_state
 
 from .events import insert_event
 

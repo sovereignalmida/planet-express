@@ -1159,10 +1159,10 @@ def test_check_system_does_not_count_pes_own_sudo_refusal_probe(monkeypatch):
     ME = pwd.getpwuid(os.geteuid()).pw_name
     # rc14.7.2: the launcher preflight's refused `sudo pe-launch --x` is PE checking itself, not a host error.
     journal = "\n".join([
-        f"Nov 09 18:27:46 h sudo[3505377]: {ME} : a password is required ; PWD=/x ; USER=root ; "
-        "COMMAND=/usr/libexec/planetexpress/pe-launch --x",
-        "Nov 09 18:28:00 h sudo[3505378]: pe-s200001 : a password is required ; PWD=/x ; USER=root ; "
-        "COMMAND=/usr/libexec/planetexpress/pe-launch --x",
+        (f"Nov 09 18:27:46 h sudo[3505377]: {ME} : a password is required ; PWD=/x ; USER=root ; "
+        "COMMAND=/usr/libexec/planetexpress/pe-launch --x"),
+        ("Nov 09 18:28:00 h sudo[3505378]: pe-s200001 : a password is required ; PWD=/x ; USER=root ; "
+        "COMMAND=/usr/libexec/planetexpress/pe-launch --x"),
         "Nov 09 18:30:00 h kernel: EXT4-fs error (device sdb2): something real",
         "Nov 09 18:31:00 h sudo[1]: bob : a password is required ; PWD=/x ; USER=root ; COMMAND=/usr/bin/rm -rf /",
     ])

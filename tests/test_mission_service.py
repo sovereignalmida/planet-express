@@ -8,13 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
 import pytest
+from missions_helpers import make_store, repair_grant
 
-from missions_helpers import make_store, new_mission, repair_grant  # noqa: E402
-from planet_express.application.mission_service import MissionService  # noqa: E402
-from planet_express.integrations.rpc import RpcError, build_core_handlers  # noqa: E402
-from planet_express.memory import store as memstore  # noqa: E402
-from planet_express.memory.models import Card  # noqa: E402
-from planet_express.missions.store import MissionStore  # noqa: E402
+from planet_express.application.mission_service import MissionService
+from planet_express.integrations.rpc import RpcError, build_core_handlers
+from planet_express.memory import store as memstore
+from planet_express.memory.models import Card
+from planet_express.missions.store import MissionStore
 
 SECRET = "password=hunter2hunter2"
 NOW = datetime(2026, 10, 13, 12, 0, tzinfo=UTC)
@@ -31,7 +31,7 @@ def card(card_id, **kw):
 
 @pytest.fixture
 def env(tmp_path):
-    store, clock = make_store(tmp_path)
+    store, _clock = make_store(tmp_path)
     incidents = {"c" * 12: {"id": "c" * 12, "kind": "container_health", "resource": "media/plex",
                             "summary": "plex is unhealthy", "severity": "HIGH", "status": "open",
                             "events": [{"kind": "observed", "payload": {"note": SECRET}}]}}
@@ -155,7 +155,7 @@ def test_list_pagination_bounds_and_filter(handlers, env):
     assert len(page["missions"]) == 2 and page["total"] == 5 and page["limit"] == 2
     page2 = call(handlers, "mission.list", limit=2, offset=4)
     assert len(page2["missions"]) == 1
-    assert [m["id"] for m in call(handlers, "mission.list", limit=100)["missions"]][0] == "M-5"
+    assert next(m["id"] for m in call(handlers, "mission.list", limit=100)["missions"]) == "M-5"
     assert call(handlers, "mission.list", status="draft")["total"] == 0
     assert call(handlers, "mission.list", status="queued")["total"] == 5
     for bad in ({"limit": 0}, {"limit": 501}, {"limit": True}, {"limit": "5"}, {"offset": -1},
@@ -177,7 +177,7 @@ def test_events_are_paged(handlers):
 
 
 def test_output_is_redacted_and_bounded(handlers, env):
-    svc, store, ms, _ = env
+    _svc, store, ms, _ = env
     m = ms.create_mission(title=f"t {SECRET}", origin="operator", grant=repair_grant(tier="propose"),
                           goal=f"look at {SECRET} " + "x" * 8000, success_criteria="s", runtime="command")
     ms.append_event(m.id, "note", "core", {"text": SECRET, "big": "y" * 50000})
@@ -195,7 +195,7 @@ def test_output_is_redacted_and_bounded(handlers, env):
 
 
 def test_get_never_returns_session_secrets(handlers, env):
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     make(handlers, title="t", goal="g", operator="alice")
     ms.start_session("M-1", kind="local_uid", token_hash="a" * 64, session_ttl_s=60, lease_ttl_s=60,
                      session_uid=12345)
@@ -206,7 +206,7 @@ def test_get_never_returns_session_secrets(handlers, env):
 
 def _mission_in(env, status, *, session=False):
     """A propose mission forced into `status` (state edges are tested elsewhere), optionally with a live session."""
-    svc, store, ms, _ = env
+    _svc, store, ms, _ = env
     m = ms.create_mission(title="t", origin="operator", grant=repair_grant(tier="propose"), goal="g",
                           success_criteria="s", runtime="command")
     from planet_express.missions.state import transition
@@ -222,7 +222,7 @@ def _mission_in(env, status, *, session=False):
 
 
 def test_cancel_with_a_live_session_only_sets_the_flag_and_is_idempotent(handlers, env):
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     mid = _mission_in(env, "investigating", session=True)
     out = call(handlers, "mission.cancel", mission_id=mid, operator="alice")
     assert out["cancel_requested"] is True and out["status"] == "investigating"
@@ -237,7 +237,7 @@ def test_cancel_with_a_live_session_only_sets_the_flag_and_is_idempotent(handler
 @pytest.mark.parametrize("status", ["draft", "queued", "investigating", "awaiting_decision", "blocked",
                                     "needs_operator", "recovery_required"])
 def test_cancel_without_a_live_session_closes_the_mission(handlers, env, status):
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     mid = _mission_in(env, status)
     out = call(handlers, "mission.cancel", mission_id=mid, operator="alice")
     assert out["status"] == "cancelled" and out["cancel_requested"] is False
@@ -246,7 +246,7 @@ def test_cancel_without_a_live_session_closes_the_mission(handlers, env, status)
 
 @pytest.mark.parametrize("status", ["awaiting_decision", "needs_operator", "blocked", "recovery_required"])
 def test_cancel_with_a_live_session_never_closes_directly(handlers, env, status):
-    svc, store, ms, _ = env
+    _svc, store, _ms, _ = env
     mid = _mission_in(env, "investigating", session=True)
     with store._write() as conn:
         conn.execute("UPDATE missions SET status=? WHERE id=?", (status, mid))
@@ -255,7 +255,7 @@ def test_cancel_with_a_live_session_never_closes_directly(handlers, env, status)
 
 
 def test_a_revoked_and_reaped_session_does_not_count_as_live(handlers, env):
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     mid = _mission_in(env, "investigating", session=True)
     live = ms.live_session(mid)
     ms.revoke_session(live["id"])
@@ -265,7 +265,7 @@ def test_a_revoked_and_reaped_session_does_not_count_as_live(handlers, env):
 
 def test_a_revoked_session_whose_uid_is_still_held_is_not_proven_dead(handlers, env):
     """Codex G4: the token is revoked before the cgroup is proven empty, so the supervisor still owns the stop."""
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     mid = _mission_in(env, "investigating", session=True)
     ms.revoke_session(ms.live_session(mid)["id"])
     out = call(handlers, "mission.cancel", mission_id=mid, operator="alice")
@@ -291,7 +291,7 @@ def test_operator_must_be_a_plain_dashboard_identity(handlers, operator):
 
 
 def test_actor_is_never_taken_from_params(handlers, env):
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     make(handlers, title="t", goal="g", operator="alice")
     err(handlers, "mission.cancel", "bad_request", mission_id="M-1", operator="alice", actor="runtime:x")
     assert {e.actor for e in ms.events("M-1")} == {"operator:alice"}
@@ -300,7 +300,7 @@ def test_actor_is_never_taken_from_params(handlers, env):
 # ── incident -> mission ───────────────────────────────────────────────────────
 # ── memory ────────────────────────────────────────────────────────────────────
 def test_candidates_confirm_and_search(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     add_card(store, card("fact-one", statement="plex needs the nas mounted"))
     add_card(store, card("proc-one", type="procedure"))
     c = call(handlers, "memory.candidates")
@@ -321,20 +321,19 @@ def test_candidates_confirm_and_search(handlers, env):
 
 
 def test_confirm_of_constraint_needs_an_operator_and_other_actors_cannot_reach_it(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     add_card(store, card("c-one", type="constraint", source="inferred"), actor="runtime:s1")
     err(handlers, "memory.confirm", "bad_request", card_id="c-one", operator="alice", actor="runtime:s1")
     err(handlers, "memory.confirm", "bad_request", card_id="c-one", operator="runtime:s1")
     assert call(handlers, "memory.candidates")["total"] == 1
     # the store itself still refuses a non-operator for a constraint, which the service never passes
-    with store._connect() as conn:
-        with pytest.raises(memstore.ActorNotPermitted):
-            memstore.confirm(conn, "c-one", "runtime:s1")
+    with store._connect() as conn, pytest.raises(memstore.ActorNotPermitted):
+        memstore.confirm(conn, "c-one", "runtime:s1")
     assert call(handlers, "memory.confirm", card_id="c-one", operator="alice")["status"] == "confirmed"
 
 
 def test_confirm_errors_are_typed(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     err(handlers, "memory.confirm", "not_found", card_id="ghost", operator="alice")
     add_card(store, card("a-one"))
     call(handlers, "memory.confirm", card_id="a-one", operator="alice")
@@ -343,7 +342,7 @@ def test_confirm_errors_are_typed(handlers, env):
 
 
 def test_deprecate(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     add_card(store, card("a-one"))
     call(handlers, "memory.confirm", card_id="a-one", operator="alice")
     out = call(handlers, "memory.deprecate", card_id="a-one", operator="alice", reason="obsolete")
@@ -357,7 +356,7 @@ def test_deprecate(handlers, env):
 
 
 def test_memory_pagination_bounds_and_search_params(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     for i in range(5):
         add_card(store, card(f"card-{i}"))
     assert len(call(handlers, "memory.candidates", limit=2)["cards"]) == 2
@@ -370,7 +369,7 @@ def test_memory_pagination_bounds_and_search_params(handlers, env):
 
 
 def test_review_due(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     add_card(store, card("old-one"))
     with store._connect() as conn:
         memstore.confirm(conn, "old-one", "operator:alice", now=datetime(2020, 1, 1, tzinfo=UTC))
@@ -378,7 +377,7 @@ def test_review_due(handlers, env):
 
 
 def test_memory_output_is_redacted(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     add_card(store, card("a-one"))
     with store._write() as conn:     # a secret that got into a row some other way
         conn.execute("UPDATE memory_cards SET statement=? WHERE id='a-one'", ("see " + SECRET,))
@@ -386,7 +385,7 @@ def test_memory_output_is_redacted(handlers, env):
 
 
 def test_memory_unavailable_without_fts_tables(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     with store._write() as conn:
         conn.execute("DROP TABLE memory_history")
         conn.execute("DROP TABLE memory_edges")
@@ -397,7 +396,7 @@ def test_memory_unavailable_without_fts_tables(handlers, env):
 # ── transport bound: a response must always fit the RPC frame ─────────────────
 def test_event_pages_are_cut_to_the_frame_budget_and_still_page_through(handlers, env):
     import json
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     make(handlers, title="t", goal="g", operator="alice")
     for i in range(130):
         ms.append_event("M-1", "note", "core", {"i": i, "blob": "\u00e9" * 1500})   # escapes to 6 bytes each
@@ -415,7 +414,7 @@ def test_event_pages_are_cut_to_the_frame_budget_and_still_page_through(handlers
 
 def test_card_pages_are_cut_to_the_frame_budget(handlers, env):
     import json
-    svc, store, *_ = env
+    _svc, store, *_ = env
     for i in range(30):
         steps = [{"text": "t" * 990, "check": "c" * 490} for _ in range(20)]
         add_card(store, card(f"big-{i:03d}", type="procedure", steps=steps))
@@ -436,7 +435,7 @@ def test_create_for_an_unknown_incident_is_not_found_not_internal(handlers, env)
 
 def test_concurrent_confirms_have_exactly_one_winner(handlers, env):
     import threading
-    svc, store, *_ = env
+    _svc, store, *_ = env
     add_card(store, card("race-one"))
     barrier, results = threading.Barrier(6), []
 
@@ -467,7 +466,7 @@ def _count(store, table="missions"):
 
 @pytest.mark.parametrize("fail", ["insert", "queue"])
 def test_plain_create_is_all_or_nothing(handlers, env, monkeypatch, fail):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     from planet_express.application import mission_service as module
     if fail == "insert":
         monkeypatch.setattr(module.MissionStore, "create_in_txn", lambda *a, **k: (_ for _ in ()).throw(KeyError()))
@@ -479,7 +478,7 @@ def test_plain_create_is_all_or_nothing(handlers, env, monkeypatch, fail):
 
 
 def test_list_scope_active_never_loses_old_actionable_missions(handlers, env):
-    svc, store, ms, _ = env
+    _svc, store, ms, _ = env
     old = _mission_in(env, "awaiting_decision")
     for i in range(130):
         m = ms.create_mission(title=f"done{i}", origin="operator", grant=repair_grant(tier="propose"), goal="g",
@@ -499,7 +498,7 @@ def test_list_scope_active_never_loses_old_actionable_missions(handlers, env):
 
 
 def test_reverify(handlers, env):
-    svc, store, *_ = env
+    _svc, store, *_ = env
     add_card(store, card("old-one"))
     with store._connect() as conn:
         memstore.confirm(conn, "old-one", "operator:alice", now=datetime(2020, 1, 1, tzinfo=UTC))
@@ -517,7 +516,7 @@ def test_reverify(handlers, env):
 
 
 def test_events_tail_returns_the_latest_in_order(handlers, env):
-    svc, store, ms, _ = env
+    _svc, _store, ms, _ = env
     make(handlers, title="t", goal="g", operator="alice")
     for i in range(30):
         ms.append_event("M-1", "note", "core", {"i": i})
@@ -533,6 +532,7 @@ def test_events_tail_returns_the_latest_in_order(handlers, env):
 
 def test_shared_constants_cover_every_status():
     from typing import get_args
+
     from planet_express.application import mission_service as ms_mod
     from planet_express.missions.models import Status
     assert set(ms_mod.STATUS_ORDER) == set(get_args(Status))

@@ -139,7 +139,7 @@ def host(request):
     steps = launcher_steps(paths)
     done = repair_all(steps, journal)
     assert not any(v.startswith("FAILED") for v in done.values()), done
-    cfg = dict(cgroup_root=str(SESSIONS), sock_root=SOCKS, uid_range=RANGE)
+    cfg = {"cgroup_root": str(SESSIONS), "sock_root": SOCKS, "uid_range": RANGE}
     core = Core.as_user(CORE_UID, **cfg) if strategy == "sudo" else Core.direct(**cfg)
     yield Host(strategy, core, paths)
     core.close()
@@ -289,7 +289,7 @@ def test_core_can_freeze_and_kill_and_the_session_gets_eacces_on_writes(host):
             "print(json.dumps(r),flush=True)\nimport time;time.sleep(300)")
     sid = host.sid()
     cg = f"{SESSIONS}/{sid}"
-    sid, got = host.launch(py(code, cg), sid=sid)
+    sid, _got = host.launch(py(code, cg), sid=sid)
     try:
         seen = first_json(host, sid)
         assert seen == {"cgroup.procs": True, "cgroup.freeze": True, "cgroup.kill": True, "parent procs": True,
@@ -682,7 +682,7 @@ def test_two_concurrent_sessions_both_start_and_run_as_their_own_uid(host):
     a, got_a = host.launch(py(SLEEPER), uid=UIDS[0])
     b, got_b = host.launch(py(SLEEPER), uid=UIDS[1])
     try:
-        uid_of = lambda pid: Path(f"/proc/{pid}/status").read_text().split("Uid:")[1].split()[0]    # noqa: E731
+        uid_of = lambda pid: Path(f"/proc/{pid}/status").read_text().split("Uid:")[1].split()[0]
         assert uid_of(got_a["pids"][0]) == str(UIDS[0]) and uid_of(got_b["pids"][0]) == str(UIDS[1])
     finally:
         host.finish(a)
@@ -817,11 +817,11 @@ def test_a_session_reaches_its_model_broker_over_loopback_with_only_its_access_c
     env = {"PATH": "/usr/bin:/bin", **broker.env(CS())}
     code = ("import json,os,urllib.request\n"
             "req=urllib.request.Request(os.environ['ANTHROPIC_BASE_URL']+'/v1/messages',"
-            "data=json.dumps({'model':%r,'messages':[]}).encode(),"
+            f"data=json.dumps({{'model':{MODEL!r},'messages':[]}}).encode(),"
             "headers={'x-api-key':os.environ['ANTHROPIC_API_KEY'],'content-type':'application/json'})\n"
             "r=urllib.request.urlopen(req,timeout=20)\n"
-            "print(json.dumps({'status':r.status,'uid':os.getuid(),'env_has_real':%r in json.dumps(dict(os.environ))}),flush=True)\n"
-            "import time;time.sleep(300)" % (MODEL, REAL))
+            f"print(json.dumps({{'status':r.status,'uid':os.getuid(),'env_has_real':{REAL!r} in json.dumps(dict(os.environ))}}),flush=True)\n"
+            "import time;time.sleep(300)")
     sid, _ = host.launch(py(code), env=env)
     try:
         seen = first_json(host, sid)

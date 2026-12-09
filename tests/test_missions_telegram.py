@@ -7,9 +7,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
 import pytest
+from missions_helpers import make_store
 
 import casa_farnsworth as fw
-from missions_helpers import make_store
 from notifier import FakeNotifier
 from planet_express.application.mission_service import MissionService
 from planet_express.missions.store import MissionStore
@@ -27,7 +27,7 @@ def svc(tmp_path):
 
 class InlineThread:
     """Runs the target at start(); records that it was started as a daemon, never called directly."""
-    started: list = []
+    started: list = []  # noqa: RUF012 -- shared across instances on purpose: it records every start
 
     def __init__(self, target=None, args=(), kwargs=None, daemon=None, name=None):
         self.target, self.args, self.kwargs, self.daemon = target, args, kwargs or {}, daemon

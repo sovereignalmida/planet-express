@@ -32,10 +32,10 @@ def test_bad_values_are_refused(bad):
 def test_the_verifier_is_built_from_the_config_and_follows_the_missions_switch():
     from planet_express.missions.verify.runner import verifier_from_config
     cfg = MissionsConfig(verify={"exec_allowlist": ["/usr/bin/curl"], "check_timeout_cap_s": 20, "max_retries": 1})
-    v = verifier_from_config(cfg, missions=None, checkpoint=None, scan=lambda: {})
+    v = verifier_from_config(cfg, missions=None, checkpoint=None, scan=dict)
     assert v.env.exec_allowlist == frozenset({"/usr/bin/curl"}) and v.env.timeout_cap_s == 20 and v.env.max_retries == 1
     assert v.enabled is False                                    # missions are off by default: nothing runs
-    empty = verifier_from_config(MissionsConfig(), missions=None, checkpoint=None, scan=lambda: {})
+    empty = verifier_from_config(MissionsConfig(), missions=None, checkpoint=None, scan=dict)
     assert empty.env.exec_allowlist == frozenset()
 
 

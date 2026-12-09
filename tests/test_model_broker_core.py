@@ -81,7 +81,7 @@ def test_the_core_channel_needs_its_access_code(core):
 def test_only_the_core_channel_may_use_the_vendors_web_tools(core):
     """A contained session must not reach the internet through the vendor on Core's key; Core's own research calls may, as they did
     calling the vendor directly. A gateway's own fields stay refused on both."""
-    upstream, store, build = core
+    _upstream, _store, build = core
     broker = build()
     endpoint = broker.start_core()
     assert post(endpoint, {"model": MODEL, "messages": [], "tools": WEB})[0].status == 200
@@ -421,7 +421,7 @@ def test_the_broker_client_ignores_an_outbound_proxy_for_its_loopback_hop(vendor
     monkeypatch.setenv("HTTP_PROXY", "http://192.0.2.1:9")
     monkeypatch.setenv("ALL_PROXY", "http://192.0.2.1:9")
     monkeypatch.delenv("NO_PROXY", raising=False)
-    vendor, _store = vendor_broker()
+    _vendor, _store = vendor_broker()
     assert casa_llm.complete("s", "u", 256, purpose="hermes") == '{"ok": true}'
 
 

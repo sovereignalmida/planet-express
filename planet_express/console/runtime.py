@@ -22,7 +22,6 @@ from planet_express.console import lessons as lessons_mod, plan as plan_mod
 from planet_express.console.store import ConsoleStore, clean_text
 from planet_express.console.stream import StreamParser
 from planet_express.memory import store as memory_store
-from planet_express.missions.state import CONSOLE_PLAN_RETRY
 from planet_express.missions.runtime import (
     AgentEvent,
     AgentResult,
@@ -30,6 +29,7 @@ from planet_express.missions.runtime import (
     RunContext,
     RunHandle,
 )
+from planet_express.missions.state import CONSOLE_PLAN_RETRY
 
 MAX_ARG_PROMPT = 3000                 # the launcher refuses an argument over 4096 characters: a longer message travels as a file
 MAX_EVENTS_PER_POLL = 256             # AgentUpdate's own limit
@@ -216,7 +216,7 @@ class ConsoleRuntime:
             # A turn that is killed (a budget, a crash, a tamper) still used the model and still said something: keep it and charge it.
             run.parser.feed(self._drain(run), final=True)
             self._record(run, run.parser.finish(), keep_plan=False)       # a stopped turn's plan is not offered to the operator
-        except Exception:                                   # noqa: BLE001 -- recording must never block the kill that already happened
+        except Exception:                                   # noqa: BLE001, S110 -- recording must never block the kill that already happened
             pass
         self._keep_tail(run, handle.run_id)
         self._release(run)

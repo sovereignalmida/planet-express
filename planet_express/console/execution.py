@@ -2,14 +2,20 @@
 verification (never the agent's account of itself). Pure functions over the mission and its stored records; the words are PE's, written from state
 and counts. A check that could not be run is shown as such and is never counted as a pass."""
 import json
-import time
 from dataclasses import dataclass
 from typing import Any
 
 from planet_express.console import plan as plan_mod
 from planet_express.missions import holds
-from planet_express.missions.models import KEPT_BY_OPERATOR_FLAG, NOTHING_CHECKPOINTED_FLAG, Mission
-from planet_express.missions.verify.plan import CheckResult, held_after_failed_checks, parse_result
+from planet_express.missions.models import (
+    KEPT_BY_OPERATOR_FLAG,
+    NOTHING_CHECKPOINTED_FLAG,
+    Mission,
+)
+from planet_express.missions.verify.plan import (
+    CheckResult,
+    parse_result,
+)
 
 # ── The run phase (rc14.7.5, docs/designs/state-machines.md C2/C3/C6) ──────────────────────────────────────────────────────
 # One table says, for each phase a confirmed plan's run can be in, what every surface shows and what the operator may do: the run's
@@ -62,15 +68,15 @@ PHASES: dict[str, Phase] = {p.name: p for p in (
           ("PE could not check the run", "Check it again, or roll back to the checkpoint."),
           "Needs you: PE could not check it", ("rollback", "recheck"), False),
     Phase("held_restore_refused", "Needs you: PE did not roll back \u2014 files changed since the checkpoint", "crit", "Run needs you",
-          "crit", "Needs you", ("PE did not roll back", "Files changed after the checkpoint. Roll back anyway (on the dashboard) to "
-                                                       "overwrite them, or cancel it from Missions to leave them."),
+          "crit", "Needs you", ("PE did not roll back", ("Files changed after the checkpoint. Roll back anyway (on the dashboard) to "
+                                                       "overwrite them, or cancel it from Missions to leave them.")),
           "Needs you: PE did not roll back \u2014 files changed since the checkpoint", ("rollback",), False),
     Phase("held_restore_failed", "Needs you: the rollback did not finish", "crit", "Run needs you", "crit", "Needs you",
           ("The rollback did not finish", "Look at the run below for what was put back and what was not."),
           "Needs you: the rollback did not finish", ("rollback",), False),
     Phase("held_cancel", "Needs you: cancelled, but what it changed is still there", "crit", "Run needs you", "crit", "Needs you",
-          ("Cancelled, but not closed", "What the run changed still differs from the checkpoint: roll back, or cancel it from Missions "
-                                         "to leave it."),
+          ("Cancelled, but not closed", ("What the run changed still differs from the checkpoint: roll back, or cancel it from Missions "
+                                         "to leave it.")),
           "Needs you: cancelled, but what it changed is still there", ("rollback",), False),
     # paused_tripwire: a row from before trust mode removed the tripwire; startup recovery moves it to recovery_required.
     Phase("held_legacy", "Needs you: PE isn't sure what state this is in", "crit", "Run needs you", "crit", "Needs you", _NOT_CLEAN,
@@ -388,6 +394,22 @@ def thread_line(phase: Phase, mission: Mission, verification: dict[str, Any] | N
     return f"{phase.thread.rstrip('.')}.{tail}{steps}"           # one full stop (live M-36: "carrying out the plan..")
 
 
-__all__ = ["ACTIONS", "PHASES", "Phase", "SETTLED", "run_phase", "thread_line", "rollback_running", "UNDO_STATES", "can_undo",
-           "not_covered_view", "TERMINALISH", "check_state", "controls",
-           "conversation_status", "rollback_view", "timeline", "verification_view"]
+__all__ = [
+    "ACTIONS",
+    "PHASES",
+    "SETTLED",
+    "TERMINALISH",
+    "UNDO_STATES",
+    "Phase",
+    "can_undo",
+    "check_state",
+    "controls",
+    "conversation_status",
+    "not_covered_view",
+    "rollback_running",
+    "rollback_view",
+    "run_phase",
+    "thread_line",
+    "timeline",
+    "verification_view",
+]

@@ -5,15 +5,23 @@ Throwaway spike. The key is read from OPENROUTER_API_KEY, held only by the broke
     read -rs OPENROUTER_API_KEY; export OPENROUTER_API_KEY
     python3 scripts/spikes/console_p0_e5_e7.py --claude /usr/local/bin/claude --cap 600000
 """
-import argparse, json, os, shutil, subprocess, sys, tempfile, time, uuid
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("CASA_CONFIG", str(ROOT / "config.example.yaml"))
-from planet_express.missions.model_broker import BrokerLimits, ModelBroker          # noqa: E402
-from planet_express.missions.verify.checks import PARAM_MODELS                       # noqa: E402
-from planet_express.missions.verify.plan import PlanInvalid, parse_plan              # noqa: E402
+from planet_express.missions.model_broker import BrokerLimits, ModelBroker
+from planet_express.missions.verify.checks import PARAM_MODELS
+from planet_express.missions.verify.plan import PlanInvalid, parse_plan
 
 FIXTURES = sorted((ROOT / "tests/fixtures/v4/incidents").glob("*.json"))
 PLAN_KEYS = {"options", "known", "unsure"}
@@ -130,9 +138,9 @@ def main():
         print("OPENROUTER_API_KEY is not set", file=sys.stderr); return 2
     store = Store()
     limits = BrokerLimits(max_requests=a.max_requests, max_tokens=a.cap)
-    broker_kw = dict(upstream_host="openrouter.ai", key_env="OPENROUTER_API_KEY", models=sorted({a.model, a.haiku}), limits=limits, store=store,
-                     path_prefix="/api", auth_scheme="bearer",
-                     session_env={"ANTHROPIC_DEFAULT_SONNET_MODEL": a.model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": a.haiku, "ANTHROPIC_SMALL_FAST_MODEL": a.haiku})
+    broker_kw = {"upstream_host": "openrouter.ai", "key_env": "OPENROUTER_API_KEY", "models": sorted({a.model, a.haiku}), "limits": limits, "store": store,
+                     "path_prefix": "/api", "auth_scheme": "bearer",
+                     "session_env": {"ANTHROPIC_DEFAULT_SONNET_MODEL": a.model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": a.haiku, "ANTHROPIC_SMALL_FAST_MODEL": a.haiku}}
     broker = ModelBroker(**broker_kw)
     stop = broker.start(Sess())
     out = {"cap_tokens": a.cap}

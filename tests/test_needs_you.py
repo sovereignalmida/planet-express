@@ -1,8 +1,7 @@
 """4.2 (docs/designs/missions-memory.md, release 3): NEEDS YOU is one rule in Core (`needs.list`), and a run a Console conversation
 started is decided in that conversation, not on its mission page or over Telegram."""
 import pytest
-from missions_helpers import make_store, new_mission
-from missions_helpers import repair_grant as _repair
+from missions_helpers import make_store, new_mission, repair_grant as _repair
 
 from planet_express.application.mission_service import MissionError, MissionService
 from planet_express.integrations.rpc import build_core_handlers
@@ -103,7 +102,7 @@ def test_needs_list_counts_plans_windows_and_missions_and_unknown_is_never_zero(
 
 
 def test_needs_list_is_cached_for_a_few_seconds(env, monkeypatch):
-    svc, store, ms = env
+    svc, store, _ms = env
     calls = []
     monkeypatch.setattr(svc, "needs_missions", lambda: calls.append(1) or {"missions": [], "truncated": False})
     handlers = build_core_handlers(None, store, missions=svc)
@@ -113,7 +112,7 @@ def test_needs_list_is_cached_for_a_few_seconds(env, monkeypatch):
 
 
 def test_with_missions_off_needs_list_reads_no_mission(env):
-    svc, store, ms = env
+    svc, store, _ms = env
     svc._enabled = lambda: False
     out = build_core_handlers(None, store, missions=svc)["needs.list"]({})
     assert out["missions"] == [] and out["count"] == 0

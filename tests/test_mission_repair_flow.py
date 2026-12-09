@@ -96,7 +96,7 @@ def test_a_failed_verification_that_changed_nothing_closes_failed_and_releases_i
     assert text == "Didn't work \u2014 nothing PE snapshotted was changed; check the run's record for anything else it did"
     assert level == "high" and "nothing on the host" not in text
     assert "anything else it did" in conversation_status(mission)["verdict"]["p"]
-    assert [b for k, a, b in events(st, mid) if k == "state" and b.get("to") == "failed"][0]["from"] == "verifying"
+    assert next(b for k, a, b in events(st, mid) if k == "state" and b.get("to") == "failed")["from"] == "verifying"
     with st.store._connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM mission_leases WHERE mission_id=?", (mid,)).fetchone()[0] == 0
 
@@ -757,7 +757,7 @@ def test_a_rollback_start_racing_shutdown_is_either_waited_for_or_refused(stack)
 
 
 # ── rc14.2: undo a completed Repair (roll it back to its checkpoint) ────────────────────────────────────────────────────────
-from planet_express.missions import leases as leases_mod  # noqa: E402
+from planet_express.missions import leases as leases_mod
 
 
 def _completed_with_a_change(st):
@@ -927,7 +927,7 @@ def test_cancelling_a_verified_run_whose_undo_did_not_finish_closes_it_as_dismis
     """Live M-22: a completed run, its undo refused and handed to the operator, then the operator's cancel. Before rc14.4 the cancel
     compared the host with the checkpoint and was held for good by a later mission's change."""
     from planet_express.application.mission_service import MissionService
-    from planet_express.console.execution import PHASES, run_phase
+    from planet_express.console.execution import run_phase
     st = stack()
     mid, original = _completed_with_a_change(st)
     st.env.compose.write_text(original + "# someone else's later edit\n")

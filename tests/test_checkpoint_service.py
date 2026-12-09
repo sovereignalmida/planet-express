@@ -261,7 +261,7 @@ def test_a_retargeted_symlink_is_a_problem_not_a_clean_restore(tmp_path):
 
 def test_a_symlink_replaced_by_a_regular_file_or_removed_is_not_a_clean_restore(tmp_path):
     for how in ("file", "removed"):
-        env, cid, real = captured_through_a_symlink(tmp_path / how)
+        env, cid, _real = captured_through_a_symlink(tmp_path / how)
         env.dotenv.unlink()
         if how == "file":
             env.dotenv.write_text("A=1\n")                    # same bytes as the target, but it is no longer the link

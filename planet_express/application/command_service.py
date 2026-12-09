@@ -39,11 +39,11 @@ from notifier import Decision, Notifier
 from planet_express.core.incidents import scan_id
 from planet_express.core.redact import redact
 from planet_express.core.store import (
-    approval_outcome,
     DEFAULT_TTL_SECONDS,
     IncidentSourceError,
     PendingPlanConflict,
     Store,
+    approval_outcome,
 )
 from planet_express.execution import actions, engine, policy, runbook as runbooks
 from planet_express.execution.binding import Binder

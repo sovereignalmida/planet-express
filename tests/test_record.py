@@ -3,7 +3,6 @@ import json
 import sqlite3
 
 import pytest
-
 from missions_helpers import make_store
 
 from planet_express.application import record as R

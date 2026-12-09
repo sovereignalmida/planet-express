@@ -17,10 +17,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from planet_express.missions.containment import ContainedSession  # noqa: E402
-from planet_express.missions.containment_cgroup import CgroupContainment  # noqa: E402
-from planet_express.missions.launcher.spec import LaunchSpec  # noqa: E402
-from planet_express.missions.launcher.strategies import DirectLauncher, SudoLauncher  # noqa: E402
+from planet_express.missions.containment import ContainedSession
+from planet_express.missions.containment_cgroup import CgroupContainment
+from planet_express.missions.launcher.spec import LaunchSpec
+from planet_express.missions.launcher.strategies import DirectLauncher, SudoLauncher
 
 
 def cs_of(d):
@@ -115,7 +115,7 @@ class CoreOps:
         listener = self.listeners[session_id]
         listener.settimeout(15)
         conn, _ = listener.accept()
-        pid, uid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        _pid, uid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         conn.close()
         return {"uid": uid, "gid": gid}
 

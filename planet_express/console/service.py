@@ -15,11 +15,22 @@ from collections.abc import Callable
 from pathlib import Path
 
 from config_schema import MissionConsoleConfig
-from planet_express.console.store import ConsoleStore, Conversation, clean_text, is_closed
-from planet_express.missions.models import Grant
+from planet_express.console.store import (
+    ConsoleStore,
+    Conversation,
+    clean_text,
+    is_closed,
+)
 from planet_express.missions import holds
 from planet_express.missions.events import insert_event
-from planet_express.missions.state import CONSOLE_PLAN_RETRY, TERMINAL, IllegalTransition, transition, transition_in_txn
+from planet_express.missions.models import Grant
+from planet_express.missions.state import (
+    CONSOLE_PLAN_RETRY,
+    TERMINAL,
+    IllegalTransition,
+    transition,
+    transition_in_txn,
+)
 from planet_express.missions.store import MissionStore, NoFreeUid
 from planet_express.missions.supervisor import (
     ProposalOnly,

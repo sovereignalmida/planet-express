@@ -10,7 +10,7 @@ from planet_express.missions.models import Grant
 from planet_express.missions.state import IllegalTransition
 from planet_express.missions.store import MissionStore, SessionConflict
 
-KW = dict(kind="local_cgroup", session_ttl_s=600, lease_ttl_s=60)
+KW = {"kind": "local_cgroup", "session_ttl_s": 600, "lease_ttl_s": 60}
 
 
 def lease_rows(store):
@@ -19,7 +19,7 @@ def lease_rows(store):
 
 
 def ready(tmp_path, grant=None):
-    store, clock = make_store(tmp_path)
+    store, _clock = make_store(tmp_path)
     ms = MissionStore(store)
     m = new_mission(ms, grant)
     advance_to(ms, m.id, "queued", "investigating", "awaiting_decision")
@@ -167,7 +167,7 @@ def started_mission(store, ms, grant):
 
 
 def test_a_stack_lease_conflicts_with_a_service_of_that_stack_and_leaves_another_stack_alone(tmp_path):
-    store, clock = make_store(tmp_path)
+    store, _clock = make_store(tmp_path)
     ms = MissionStore(store)
     ms.stacks_root = "/srv/stacks"
     a = started_mission(store, ms, repair_grant(scope={"stacks": ["media"], "hosts": ["local"]}))
@@ -191,7 +191,7 @@ def test_stack_lease_paths_are_normalised_for_the_lease_module():
 
 
 def test_two_service_scoped_missions_in_one_stack_conflict_because_they_share_the_compose_file(tmp_path):
-    store, clock = make_store(tmp_path)
+    store, _clock = make_store(tmp_path)
     ms = MissionStore(store)
     ms.stacks_root = "/srv/stacks"
     a = started_mission(store, ms, repair_grant(scope={"services": ["media/sonarr"], "hosts": ["local"]}))
@@ -230,7 +230,7 @@ def test_leases_cover_the_configured_alias_and_the_resolved_root_of_the_stacks_d
     out = stack_lease_paths(grant, (str(real), str(link)))
     assert sorted(out["host:local/stack:media"]) == sorted([f"host:local/path:{real}/media", f"host:local/path:{link}/media"])
 
-    store, clock = make_store(tmp_path / "db")
+    store, _clock = make_store(tmp_path / "db")
     ms = MissionStore(store)
     ms.stacks_roots = (str(real), str(link))
     a = started_mission(store, ms, grant)
@@ -251,7 +251,7 @@ def test_a_stack_directory_that_is_itself_a_symlink_is_leased_by_its_destination
     out = stack_lease_paths(grant, str(root))
     for key in ("host:local/stack:media", "host:local/service:media/sonarr"):
         assert f"host:local/path:{target}" in out[key] and f"host:local/path:{root}/media" in out[key]
-    store, clock = make_store(tmp_path / "db")
+    store, _clock = make_store(tmp_path / "db")
     ms = MissionStore(store)
     ms.stacks_roots = (str(root),)
     a = started_mission(store, ms, grant)

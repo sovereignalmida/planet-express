@@ -47,7 +47,7 @@ def test_a_mission_that_may_mutate_is_never_reopened(tmp_path):
 
 
 def test_a_terminal_mission_cannot_be_reopened(tmp_path):
-    store, ms, mission = finished(tmp_path)
+    store, _ms, mission = finished(tmp_path)
     transition(store, mission.id, "completed", "operator:chris")
     with pytest.raises(IllegalTransition):
         transition(store, mission.id, "investigating", "operator:chris")

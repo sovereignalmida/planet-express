@@ -96,7 +96,7 @@ def test_assignments_and_options_are_not(command):
 # ── 1: the whole of a large input ─────────────────────────────────────────────────────────────────
 
 def run_cli(payload_text, policy=POLICY):
-    out, err = io.StringIO(), io.StringIO()
+    err = io.StringIO()
     code = hooks.main(["pre"], stdin=io.StringIO(payload_text), stderr=err, environ={"PE_HOOK_POLICY": policy.to_json()})
     return code, err.getvalue()
 

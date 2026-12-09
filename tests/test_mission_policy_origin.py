@@ -1,10 +1,10 @@
 """Contract 5: the `mission` origin. Accepted for typed steps only under an approval row for the mission's current grant
 hash; never unattended; never limit-exempt; every other origin unchanged."""
 import os
-
-import pytest
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -102,8 +102,9 @@ def test_an_ordinary_service_is_unaffected_by_the_guard():
 
 def test_only_a_critical_mission_with_a_protected_touch_carries_the_explicit_approval(tmp_path):
     from missions_helpers import advance_to
-    from planet_express.missions.models import Grant
+
     from planet_express.missions.approvals import guarded_touch_approved
+    from planet_express.missions.models import Grant
     store, _ = make_store(tmp_path)
     ms = MissionStore(store)
     repair = new_mission(ms)

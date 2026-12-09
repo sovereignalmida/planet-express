@@ -169,7 +169,7 @@ def test_terminal_transition_frees_leases_and_session(tmp_path, path):
 
 
 def test_terminal_transition_releases_suspect_leases_too(tmp_path):
-    store, ms, m, _ = started(tmp_path)
+    store, _ms, m, _ = started(tmp_path)
     leases.mark_suspect(store, m.id)
     with pytest.raises(leases.LeaseSuspect):
         leases.release(store, m.id)

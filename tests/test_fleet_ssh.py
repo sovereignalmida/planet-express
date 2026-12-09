@@ -6,24 +6,23 @@ read; a failed read keeps the last good values and says why, never "0 containers
 refused; one host's failure never stops another's.
 """
 import json
-from datetime import datetime, timezone
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_scruffy_routes import _hosts_page  # noqa: E402
+from test_scruffy_routes import _hosts_page
 
-from config_io import validate_config_text  # noqa: E402
-from config_schema import HostEntry, MultiHostConfig  # noqa: E402
-from planet_express.application import fleet_collector as fc  # noqa: E402
-from planet_express.application.multi_host import Fleet, remote_summary, ssh_card  # noqa: E402
-from planet_express.integrations import ssh_hosts  # noqa: E402
-
-import dashboard_data  # noqa: E402
+import dashboard_data
+from config_io import validate_config_text
+from config_schema import HostEntry, MultiHostConfig
+from planet_express.application import fleet_collector as fc
+from planet_express.application.multi_host import Fleet, remote_summary, ssh_card
+from planet_express.integrations import ssh_hosts
 
 LINUX_METRICS = """os Linux
 load 1.61 1.78 1.87
@@ -278,13 +277,13 @@ def _fake_docker(tmp_path, ps_exit, ps_out=""):
 
 def test_the_container_read_fails_when_docker_ps_fails_instead_of_reading_as_no_containers(tmp_path):
     cmd = ssh_hosts.READ_COMMANDS["containers"]
-    failed = subprocess.run(["sh", "-c", cmd], env=_fake_docker(tmp_path, 1), capture_output=True)
+    failed = subprocess.run(["sh", "-c", cmd], env=_fake_docker(tmp_path, 1), capture_output=True, check=False)
     assert failed.returncode != 0
     (tmp_path / "bin" / "docker").unlink(); (tmp_path / "bin").rmdir()
-    empty = subprocess.run(["sh", "-c", cmd], env=_fake_docker(tmp_path, 0), capture_output=True)
+    empty = subprocess.run(["sh", "-c", cmd], env=_fake_docker(tmp_path, 0), capture_output=True, check=False)
     assert empty.returncode == 0 and empty.stdout == b""                    # a host with no containers is a real answer
     (tmp_path / "bin" / "docker").unlink(); (tmp_path / "bin").rmdir()
-    two = subprocess.run(["sh", "-c", cmd], env=_fake_docker(tmp_path, 0, "aaa\\nbbb\\n"), capture_output=True)
+    two = subprocess.run(["sh", "-c", cmd], env=_fake_docker(tmp_path, 0, "aaa\\nbbb\\n"), capture_output=True, check=False)
     assert two.returncode == 0 and [c["name"] for c in ssh_hosts.parse_containers(two.stdout.decode())] == ["aaa", "bbb"]
 
 
@@ -326,10 +325,10 @@ def test_a_container_gone_between_list_and_inspect_still_gives_a_reading(tmp_pat
                                     'echo "{\\"name\\":\\"/aaa\\"}"; echo "Error: No such object: gone" >&2; exit 1\n')
     (bin_dir / "docker").chmod(0o755)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
-    out = subprocess.run(["sh", "-c", ssh_hosts.READ_COMMANDS["containers"]], env=env, capture_output=True)
+    out = subprocess.run(["sh", "-c", ssh_hosts.READ_COMMANDS["containers"]], env=env, capture_output=True, check=False)
     assert out.returncode == 0 and [c["name"] for c in ssh_hosts.parse_containers(out.stdout.decode())] == ["aaa"]
     (bin_dir / "docker").write_text('#!/bin/sh\nif [ "$1" = ps ]; then printf "aaa\\n"; exit 0; fi\nexit 1\n')
-    assert subprocess.run(["sh", "-c", ssh_hosts.READ_COMMANDS["containers"]], env=env, capture_output=True).returncode != 0
+    assert subprocess.run(["sh", "-c", ssh_hosts.READ_COMMANDS["containers"]], env=env, capture_output=True, check=False).returncode != 0
 
 
 def test_a_malformed_record_is_that_hosts_problem_not_the_pages(tmp_path):
@@ -383,8 +382,8 @@ def test_an_oversized_answer_is_refused_not_cut_short_into_a_partial_list():
 
 
 # ── release B: the other hosts in the health picture, never in a plan ─────────────────────────────────────────────────────────
-from planet_express.application import remote_health  # noqa: E402
-from planet_express.core.incidents import observations_from_snapshot  # noqa: E402
+from planet_express.application import remote_health
+from planet_express.core.incidents import observations_from_snapshot
 
 
 def _health_file(tmp_path, containers, read_at=990.0, alias="casalab", name="CASALAB"):
@@ -399,8 +398,8 @@ def test_the_remote_rules_are_leelas_rules_in_dockers_words():
     assert remote_health.CRASH_LOOP_RESTARTS == casa_leela.CRASH_LOOP_RESTART_THRESHOLD
     assert remote_health.crash_loop_reason is casa_leela.crash_loop_reason       # one rule, not two copies
     now = 1_800_000_000.0
-    started = lambda secs: datetime.fromtimestamp(now - secs, tz=timezone.utc).isoformat()   # noqa: E731
-    issue = lambda **kw: remote_health.container_issue(  # noqa: E731
+    started = lambda secs: datetime.fromtimestamp(now - secs, tz=timezone.utc).isoformat()
+    issue = lambda **kw: remote_health.container_issue(
         {"state": "running", "health": None, "restarts": 0, "started": started(7200), **kw}, now)
     assert issue() == (None, False)
     assert issue(state="exited", exit_code=0) == (None, False)                       # a finished one-shot
@@ -481,6 +480,7 @@ def test_the_scan_report_says_other_hosts_problems_itself_and_a_quiet_rescan_doe
 
 def test_an_incident_on_another_host_says_fix_it_there_and_offers_no_remediation():
     import inspect
+
     from planet_express.application import command_service
     src = inspect.getsource(command_service)
     assert '"remote_container", "remote_host"' in src and "fix it there" in src
@@ -546,8 +546,8 @@ def test_one_missed_read_raises_no_host_alert_and_old_values_are_still_judged(tm
 
 def test_a_stuck_start_and_a_never_started_container_are_problems_like_locally():
     now = 1_800_000_000.0
-    started = lambda secs: datetime.fromtimestamp(now - secs, tz=timezone.utc).isoformat()   # noqa: E731
-    issue = lambda **kw: remote_health.container_issue({"state": "running", "restarts": 0, **kw}, now)[0]  # noqa: E731
+    started = lambda secs: datetime.fromtimestamp(now - secs, tz=timezone.utc).isoformat()
+    issue = lambda **kw: remote_health.container_issue({"state": "running", "restarts": 0, **kw}, now)[0]
     assert issue(health="starting", started=started(60)) is None
     assert issue(health="starting", started=started(900)) == "healthcheck still starting after 900s"
     assert issue(health="starting", started="0001-01-01T00:00:00Z") is None             # never started: no uptime to judge
@@ -568,10 +568,10 @@ def test_asking_the_console_about_an_incident_on_another_host_says_so():
 
 
 def test_leftover_beszel_keys_never_make_a_config_invalid():
-    ok, errors = validate_config_text("stacks_root: /srv\nmulti_host:\n  hosts:\n    - {name: a, ssh: a, system_id: ptf3tn2gzpg913i}\n"
+    _ok, errors = validate_config_text("stacks_root: /srv\nmulti_host:\n  hosts:\n    - {name: a, ssh: a, system_id: ptf3tn2gzpg913i}\n"
                                       "    - {name: b, link: 'http://b', system_id: ptf3tn2gzpg913i}\n")
     assert errors == []
-    ok, errors = validate_config_text("stacks_root: /srv\nmulti_host:\n  hosts: []\n  local_system_id: n7n7ppta55karj9\n")
+    _ok, errors = validate_config_text("stacks_root: /srv\nmulti_host:\n  hosts: []\n  local_system_id: n7n7ppta55karj9\n")
     assert errors == []
 
 

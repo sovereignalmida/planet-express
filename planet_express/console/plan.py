@@ -28,7 +28,11 @@ from pydantic import (
 
 from planet_express.missions.canonical import CanonicalError, loads_strict, sha256_hex
 from planet_express.missions.events import redact_value
-from planet_express.missions.models import MAX_SCOPE_FILE_CHARS, MAX_SCOPE_FILES, scope_file_problem
+from planet_express.missions.models import (
+    MAX_SCOPE_FILE_CHARS,
+    MAX_SCOPE_FILES,
+    scope_file_problem,
+)
 from planet_express.missions.resources import BadResource, canon
 from planet_express.missions.verify.checks import PARAM_MODELS
 from planet_express.missions.verify.plan import CATALOGUE_V, PlanInvalid, parse_plan
@@ -349,7 +353,7 @@ def parse(doc: Any, inventory: Any = None, available: Any = None) -> Plan:
                 if why is not None:
                     allowed = sorted(getattr(available, "exec_allowlist", ()) or ())
                     problems.append(f"{where}: {why}" + (f" ({', '.join(allowed)})" if check.check == "exec_probe" and allowed else ""))
-        if not any(p.startswith(label + ",") or p.startswith(label + ":") for p in problems):
+        if not any(p.startswith((label + ",", label + ":")) for p in problems):
             try:
                 parse_plan({"catalogue_v": CATALOGUE_V, "checks": [c.model_dump() for c in option.checks]})
             except PlanInvalid:
@@ -556,5 +560,24 @@ def instructions(available: Any = None) -> str:
     return PLAN_INSTRUCTIONS.replace("{catalogue}", catalogue_text(available))
 
 
-__all__ = ["GO_AHEAD_PROMPT", "MAX_PLAN_BYTES", "PLAN_FILE", "RETRY_PROMPT", "goes_ahead", "lenient", "Option", "Plan", "PlanError", "canonical", "catalogue_text", "check_phrase", "goal_text",
-           "instructions", "json_schema", "load_file", "parse", "plan_hash", "read_doc"]
+__all__ = [
+    "GO_AHEAD_PROMPT",
+    "MAX_PLAN_BYTES",
+    "PLAN_FILE",
+    "RETRY_PROMPT",
+    "Option",
+    "Plan",
+    "PlanError",
+    "canonical",
+    "catalogue_text",
+    "check_phrase",
+    "goal_text",
+    "goes_ahead",
+    "instructions",
+    "json_schema",
+    "lenient",
+    "load_file",
+    "parse",
+    "plan_hash",
+    "read_doc",
+]

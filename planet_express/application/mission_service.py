@@ -265,7 +265,7 @@ def _actor(operator: str) -> str:
     return f"operator:{operator}"
 
 
-from planet_express.console.telegram import COMMANDS as CONSOLE_COMMANDS  # noqa: E402
+from planet_express.console.telegram import COMMANDS as CONSOLE_COMMANDS
 
 
 class MissionService:

@@ -83,7 +83,7 @@ class HookPolicy:
         stale environment or policy file still loads, it just no longer decides anything."""
         raw = json.loads(text)
         if not isinstance(raw, dict):
-            raise ValueError("hook policy must be an object")
+            raise ValueError("hook policy must be an object")  # noqa: TRY004 -- ValueError on purpose: main() fails closed on (ValueError, OSError); a TypeError would crash the hook instead
         bf, of = raw.get("blocked_failure", "closed"), raw.get("other_failure", "open")
         if bf not in ("closed", "open") or of not in ("closed", "open"):
             raise ValueError("failure modes are closed or open")
@@ -787,11 +787,11 @@ class HookRunner:
         try:
             data = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
             if not isinstance(data, dict):
-                raise ValueError("hook input is not an object")
+                raise ValueError("hook input is not an object")  # noqa: TRY004 -- ValueError on purpose: the hook's malformed-input path, same as invalid JSON
             tool = data.get("tool_name") or data.get("tool")
             args = data.get("tool_input") if "tool_input" in data else data.get("args", {})
             if not isinstance(tool, str) or not isinstance(args, dict):
-                raise ValueError("hook input has no tool name and arguments")
+                raise ValueError("hook input has no tool name and arguments")  # noqa: TRY004 -- ValueError on purpose: the hook's malformed-input path, same as invalid JSON
             return classify(tool, args, self.policy, str(data.get("cwd") or "")), _summary(data)
         except Exception as exc:                           # noqa: BLE001 - the hook could not decide: the failure mode does
             return self._failed(raw, exc), _summary(raw)
@@ -864,7 +864,7 @@ def _outcome(raw: Any) -> str:
         if isinstance(resp, dict):
             err = resp.get("is_error") or resp.get("error") or (resp.get("exit_code") not in (None, 0))
             return "error" if err else "ok"
-    except Exception:                                      # noqa: BLE001
+    except Exception:                                      # noqa: BLE001, S110 -- a response that cannot be read is "unknown"
         pass
     return "unknown"
 
@@ -1036,8 +1036,20 @@ def _log_poster(environ: Mapping[str, str]) -> Callable[[str, dict], Any] | None
     return post
 
 
-__all__ = ["ALLOW", "BLOCKED_CLASSES", "HOOK_SCRIPT_NAME", "Decision", "HookPolicy", "HookRunner", "claude_code_argv",
-           "claude_code_settings", "classify", "install_claude_code", "main", "policy_for"]
+__all__ = [
+    "ALLOW",
+    "BLOCKED_CLASSES",
+    "HOOK_SCRIPT_NAME",
+    "Decision",
+    "HookPolicy",
+    "HookRunner",
+    "classify",
+    "claude_code_argv",
+    "claude_code_settings",
+    "install_claude_code",
+    "main",
+    "policy_for",
+]
 
 if __name__ == "__main__":
     raise SystemExit(main())

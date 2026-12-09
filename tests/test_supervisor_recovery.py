@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from supervisor_fakes import Rig, update
 
 
@@ -158,7 +160,7 @@ def test_a_crashed_command_session_keeps_its_last_output_lines_and_exit_status(t
     assert rig.status() == "needs_operator"
     with sqlite3.connect(rig.store.path) as db:
         paths = [r[0] for r in db.execute("SELECT path FROM mission_artifacts WHERE mission_id=? AND name='session-tail.txt'", (rig.mid,))]
-    text = open(paths[0]).read()
+    text = Path(paths[0]).read_text()
     assert "exit status: 2" in text and "RuntimeError: boom" in text and "hunter2hunter2" not in text and '"system"' not in text
     note = [json.loads(e.body_json) for e in rig.ms.events(rig.mid) if e.kind == "note" and "session_tail" in e.body_json]
     assert note[0]["lines"] == 2 and note[0]["ended"] == "crash"

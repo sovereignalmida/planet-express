@@ -63,7 +63,7 @@ def resolve_launch_conf(given, env=None):
         from config_io import load_config_file
         path = (env if env is not None else os.environ).get("CASA_CONFIG", "/etc/planetexpress/config.yaml")
         return load_config_file(Path(path)).missions.launch_conf
-    except Exception:                      # unreadable, absent or invalid config: the default is the safe answer
+    except Exception:                      # noqa: BLE001 -- unreadable, absent or invalid config: the default is the safe answer
         return CONF_PATH
 
 

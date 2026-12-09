@@ -204,7 +204,7 @@ def test_the_session_groups_reach_launch_conf_and_default_to_the_trust_mode_four
     assert launcher(chosen)[0].params["log_groups"] == ["docker", "pe-session"]
     old = plan(mreport(), answers(missions={**ON, "read_log_groups": ["adm", "systemd-journal"]}))     # the deprecated name
     assert launcher(old)[0].params["log_groups"] == launcher(plain)[0].params["log_groups"]
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         answers(missions={**ON, "session_groups": ["not a group"]})
 
 
@@ -702,6 +702,7 @@ def test_mos_plan_keeps_the_helper_across_reboots_and_the_boot_script_records_it
 def test_a_helper_store_step_without_its_path_fails_validation():
     import pytest
     from pydantic import ValidationError
+
     from planet_express.setup.steps import LauncherStep
     with pytest.raises(ValidationError):
         LauncherStep(name="helper-store", core_user="pe", flavour="mos", uid_min=200000, uid_max=200999,
@@ -734,10 +735,14 @@ def test_a_group_writable_or_symlinked_mos_ancestor_also_blocks_and_a_clean_chai
 def test_the_cli_derives_the_mos_paths_from_pe_home_with_the_plans_function_and_ubuntu_is_unchanged():
     import argparse
 
-    from planet_express.missions.launcher.config import CONF_PATH, HELPER_PATH, mos_launcher_paths
+    from planet_express.missions.launcher.config import (
+        CONF_PATH,
+        HELPER_PATH,
+        mos_launcher_paths,
+    )
     from planet_express.missions.launcher.setup_steps import cli_paths, launcher_steps
-    common = dict(core_user="root", workspace_root="/w", cgroup_root="/c/sessions", sock_root="/s", uid_min=61000,
-                  uid_max=61999, pe_home="/mnt/data/pe")
+    common = {"core_user": "root", "workspace_root": "/w", "cgroup_root": "/c/sessions", "sock_root": "/s", "uid_min": 61000,
+                  "uid_max": 61999, "pe_home": "/mnt/data/pe"}
     mos_paths = cli_paths(argparse.Namespace(flavour="mos", **common), 0, 0)
     derived = mos_launcher_paths("/mnt/data/pe")
     assert (mos_paths.conf, mos_paths.helper_store, mos_paths.boot_script) == (

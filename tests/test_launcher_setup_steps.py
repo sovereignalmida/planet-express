@@ -26,17 +26,17 @@ ME, MY_GID = os.geteuid(), os.getegid()
 
 def paths(tmp_path, **over):
     tmp_path.chmod(0o755)
-    base = dict(core_uid=ME, core_gid=MY_GID, core_user="pe", uid_min=61000, uid_max=61009,
-                cgroup_root=str(tmp_path / "cg" / "sessions"), workspace_root=str(tmp_path / "var" / "ws"),
-                sock_root=str(tmp_path / "run" / "socks"), helper=str(tmp_path / "usr" / "libexec" / "pe" / "pe-launch"),
-                conf=str(tmp_path / "etc" / "pe" / "launch.conf"), sudoers=str(tmp_path / "etc" / "sudoers.d" / "pe"),
-                unit_dropin=str(tmp_path / "etc" / "systemd" / "launcher.conf"),
-                tmpfiles_conf=str(tmp_path / "etc" / "tmpfiles.d" / "planetexpress-sessions.conf"),
-                boot_script=str(tmp_path / "data" / "launcher-boot.sh"), interpreter="/usr/bin/python3",
-                owner_uid=ME, owner_gid=MY_GID, below=str(tmp_path), passwd=str(tmp_path / "passwd"), check_delegation=False,
-                group=str(tmp_path / "group"), run=visudo_ok, sudoers_main=str(tmp_path / "etc" / "sudoers"),
-                sudoers_dir=str(tmp_path / "etc" / "sudoers.d"),
-                session_sudoers=str(tmp_path / "etc" / "sudoers.d" / "planetexpress-sessions"))
+    base = {"core_uid": ME, "core_gid": MY_GID, "core_user": "pe", "uid_min": 61000, "uid_max": 61009,
+                "cgroup_root": str(tmp_path / "cg" / "sessions"), "workspace_root": str(tmp_path / "var" / "ws"),
+                "sock_root": str(tmp_path / "run" / "socks"), "helper": str(tmp_path / "usr" / "libexec" / "pe" / "pe-launch"),
+                "conf": str(tmp_path / "etc" / "pe" / "launch.conf"), "sudoers": str(tmp_path / "etc" / "sudoers.d" / "pe"),
+                "unit_dropin": str(tmp_path / "etc" / "systemd" / "launcher.conf"),
+                "tmpfiles_conf": str(tmp_path / "etc" / "tmpfiles.d" / "planetexpress-sessions.conf"),
+                "boot_script": str(tmp_path / "data" / "launcher-boot.sh"), "interpreter": "/usr/bin/python3",
+                "owner_uid": ME, "owner_gid": MY_GID, "below": str(tmp_path), "passwd": str(tmp_path / "passwd"), "check_delegation": False,
+                "group": str(tmp_path / "group"), "run": visudo_ok, "sudoers_main": str(tmp_path / "etc" / "sudoers"),
+                "sudoers_dir": str(tmp_path / "etc" / "sudoers.d"),
+                "session_sudoers": str(tmp_path / "etc" / "sudoers.d" / "planetexpress-sessions")}
     base.update(over)
     ACLS.clear()
     DB.update(passwd=base["passwd"], group=base["group"])
@@ -655,7 +655,7 @@ def run_boot(tmp_path, p):
     # run only the helper-install part, as the invoking user (never root here): skip the cgroup lines and root ownership
     part = text[text.index("rc=0"):].replace("-o root -g root", "").replace('[ "$t" = / ] && break', f'[ "$t" = {tmp_path} ] && break').replace('[ "${s% *}" = 0 ]', f'[ "${{s% *}}" = {ME} ]')
     script.write_text("#!/bin/sh\n" + part)
-    return subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True)
+    return subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, check=False)
 
 
 def test_the_boot_script_text_really_runs_and_installs_refuses_a_changed_copy_and_a_writable_chain(tmp_path):
@@ -727,7 +727,7 @@ def test_sudoers_readable_adds_read_only_acls_validates_and_undo_removes_them(tm
 
 
 def test_sudoers_readable_takes_its_acls_back_when_visudo_rejects_the_result(tmp_path):
-    p, step = _readable(tmp_path, 4242)
+    _p, step = _readable(tmp_path, 4242)
 
     def run(argv, **kw):
         if argv[0].endswith(("getfacl", "setfacl")):
@@ -740,7 +740,7 @@ def test_sudoers_readable_takes_its_acls_back_when_visudo_rejects_the_result(tmp
 
 
 def test_sudoers_readable_probe_fails_closed_when_the_acls_cannot_be_read(tmp_path):
-    p, step = _readable(tmp_path, 4242)
+    _p, step = _readable(tmp_path, 4242)
     step.p.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, b"", b"Operation not supported")
     probe = step.probe()
     assert not probe.ok and probe.blocked
@@ -779,7 +779,7 @@ def test_sudoers_readable_stops_before_any_change_when_an_include_sits_under_a_c
 
 
 def test_sudoers_readable_rolls_back_when_the_final_check_fails(tmp_path):
-    p, step = _readable(tmp_path, 4242)
+    _p, step = _readable(tmp_path, 4242)
     original = step.probe
     calls = {"n": 0}
 
@@ -868,7 +868,10 @@ def test_session_access_repair_makes_the_accounts_group_and_rule_and_is_idempote
 def test_the_helper_and_the_preflight_accept_exactly_the_accounts_session_access_makes(tmp_path, monkeypatch):
     from types import SimpleNamespace as NS
 
-    from planet_express.missions.launcher.preflight import PreflightReport, check_range_free
+    from planet_express.missions.launcher.preflight import (
+        PreflightReport,
+        check_range_free,
+    )
     p = paths(tmp_path)
     access(p).repair(MemoryJournal())
     users = [NS(pw_name=r[0], pw_uid=int(r[2]), pw_gid=int(r[3])) for r in table(p.passwd).values()]
@@ -1219,7 +1222,7 @@ def test_a_socket_root_the_mos_boot_script_cannot_make_never_stops_the_rest_of_i
     (tmp_path / "afile").write_text("")
     p = paths(tmp_path, flavour="mos", sock_root=str(tmp_path / "afile" / "socks"))
     snippet = by_name(launcher_steps(p))["cgroup-tree"]._sock_root_install() + "echo carried-on\n"
-    out = subprocess.run(["/bin/sh", "-ec", snippet], capture_output=True, text=True)
+    out = subprocess.run(["/bin/sh", "-ec", snippet], capture_output=True, text=True, check=False)
     assert out.returncode == 0 and "carried-on" in out.stdout and "could not make the session socket root" in out.stderr
 
 
@@ -1227,7 +1230,7 @@ def test_a_sock_root_the_script_cannot_hold_still_leaves_setups_boot_script_remo
     p = paths(tmp_path, flavour="mos", sock_root="/run/odd name")
     step = by_name(launcher_steps(p))["cgroup-tree"]
     assert step.probe().blocked
-    path, old, mode = step.wanted(legacy=True)
+    path, old, _mode = step.wanted(legacy=True)
     Path(path).parent.mkdir(parents=True)
     Path(path).parent.chmod(0o755)
     Path(path).write_bytes(old)

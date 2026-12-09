@@ -61,7 +61,7 @@ class Runner:
 
 
 def setup(tmp_path, creds=("tool:arr.queue_item",), status="investigating", **grant_over):
-    store, clock = make_store(tmp_path)
+    store, _clock = make_store(tmp_path)
     ms = MissionStore(store)
     body = {"tier": "propose", "scope": {"stacks": ["media"], "hosts": ["local"]}, "credentials": list(creds)}
     body.update(grant_over)
@@ -124,7 +124,7 @@ def test_a_tool_the_grant_does_not_name_is_refused_and_recorded(tmp_path):
 
 
 def test_unknown_tool_and_bad_params_are_refused(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    _ms, _m, broker, sess, http, _ = setup(tmp_path)
     with pytest.raises(RpcError):
         broker.invoke(sess, "nope", {})
     with pytest.raises(RpcError) as exc:
@@ -138,7 +138,7 @@ def test_unknown_tool_and_bad_params_are_refused(tmp_path):
 
 
 def test_scope_fields_are_checked_against_the_grant(tmp_path):
-    ms, m, broker, sess, http, runner = setup(tmp_path, creds=("tool:compose.dry_run", "tool:app.health_get"))
+    _ms, _m, broker, sess, _http, runner = setup(tmp_path, creds=("tool:compose.dry_run", "tool:app.health_get"))
     assert broker.invoke(sess, "compose.dry_run", {"stack": "media"})["ok"]
     assert runner.calls[0][:2] == ["docker", "compose"] and "--quiet" in runner.calls[0]
     with pytest.raises(RpcError) as exc:
@@ -163,14 +163,14 @@ def test_write_tools_stay_gated(tmp_path):
 
 
 def test_output_is_redacted_and_bounded(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    _ms, _m, broker, sess, http, _ = setup(tmp_path)
     http.body = (b"password=hunter2\n" + b"x" * 200_000)
     out = broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})
     assert "hunter2" not in out["output"] and out["truncated"] is True and len(out["output"]) <= 32 * 1024
 
 
 def test_a_failing_application_is_reported_without_detail_that_could_leak(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    _ms, _m, broker, sess, http, _ = setup(tmp_path)
     http.status = 500
     http.body = f"boom {KEY}".encode()
     out = broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})
@@ -178,7 +178,7 @@ def test_a_failing_application_is_reported_without_detail_that_could_leak(tmp_pa
 
 
 def test_a_missing_secret_fails_closed(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    _ms, _m, broker, sess, http, _ = setup(tmp_path)
     broker.secrets = lambda ref: None
     with pytest.raises(RpcError):
         broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})
@@ -186,7 +186,7 @@ def test_a_missing_secret_fails_closed(tmp_path):
 
 
 def test_the_tool_call_budget_is_enforced(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path, budgets={"tool_calls": 2})
+    _ms, _m, broker, sess, http, _ = setup(tmp_path, budgets={"tool_calls": 2})
     broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})
     broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 2})
     with pytest.raises(RpcError) as exc:
@@ -195,7 +195,7 @@ def test_the_tool_call_budget_is_enforced(tmp_path):
 
 
 def test_a_paused_or_revoked_mission_has_no_endpoints(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    ms, m, broker, sess, _http, _ = setup(tmp_path)
     broker.revoke(m.id)
     with pytest.raises(RpcError):
         broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})
@@ -207,7 +207,7 @@ def test_a_paused_or_revoked_mission_has_no_endpoints(tmp_path):
 
 
 def test_a_session_of_another_mission_cannot_use_this_missions_grant(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    _ms, _m, broker, _sess, _http, _ = setup(tmp_path)
     with pytest.raises(RpcError):
         broker.invoke(Sess("S-9", "M-404"), "arr.queue_item", {"app": "sonarr", "id": 1})
 
@@ -229,7 +229,7 @@ def test_tool_invoke_is_a_worker_method_and_the_handler_passes_the_session():
 
 
 def test_no_secret_is_in_the_session_env_cwd_readable_files_or_broker_responses(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path, creds=("tool:arr.queue_item",))
+    _ms, m, broker, sess, _http, _ = setup(tmp_path, creds=("tool:arr.queue_item",))
     stacks = tmp_path / "stacks"
     (stacks / "media" / "notes.txt").write_text("nothing here\n")
     ws = tmp_path / "ws"
@@ -249,7 +249,7 @@ def test_no_secret_is_in_the_session_env_cwd_readable_files_or_broker_responses(
 # ── review round 2: SQL accounting, refusal cap ─────────────────────────────────────────────────────
 
 def test_accounting_does_not_parse_the_event_log(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    ms, m, broker, sess, _http, _ = setup(tmp_path)
     broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})
     ms.events = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the broker read the whole event log"))
     assert broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 2})["ok"]
@@ -258,7 +258,7 @@ def test_accounting_does_not_parse_the_event_log(tmp_path):
 
 
 def test_refusals_are_capped_per_session_then_the_session_is_stopped_and_events_stop_growing(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path, creds=())
+    ms, m, broker, sess, _http, _ = setup(tmp_path, creds=())
     hits = []
     broker.on_refusal_cap = hits.append
     for _ in range(broker.refusal_cap + 15):
@@ -271,7 +271,7 @@ def test_refusals_are_capped_per_session_then_the_session_is_stopped_and_events_
 
 
 def test_after_the_cap_even_a_valid_call_is_refused_for_that_session_only(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    _ms, m, broker, sess, http, _ = setup(tmp_path)
     broker.on_refusal_cap = lambda s: None
     for _ in range(broker.refusal_cap):
         with pytest.raises(RpcError):
@@ -284,7 +284,7 @@ def test_after_the_cap_even_a_valid_call_is_refused_for_that_session_only(tmp_pa
 
 
 def test_a_failing_cap_hook_does_not_unblock_the_session(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    _ms, _m, broker, sess, http, _ = setup(tmp_path)
 
     def boom(session):
         raise RuntimeError("cannot freeze")
@@ -320,7 +320,7 @@ def test_the_supervisor_freezes_a_session_that_hits_the_refusal_cap(tmp_path):
 
 
 def test_compose_dry_run_never_returns_composes_own_output(tmp_path):
-    ms, m, broker, sess, http, runner = setup(tmp_path, creds=("tool:compose.dry_run",))
+    _ms, _m, broker, sess, _http, runner = setup(tmp_path, creds=("tool:compose.dry_run",))
     runner.run = lambda argv, timeout: (1, "", "env file /etc/planetexpress/secrets.env not found")
     broker.runner = runner.run
     result = broker.invoke(sess, "compose.dry_run", {"stack": "media"})

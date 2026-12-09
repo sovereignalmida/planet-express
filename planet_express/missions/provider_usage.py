@@ -20,6 +20,7 @@ import datetime as dt
 import http.client
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -71,7 +72,7 @@ def _money(value: Any) -> float | None:
         number = float(value)
     except ValueError:
         return None
-    return number if number == number and abs(number) < 1e9 else None        # not NaN, not absurd
+    return number if math.isfinite(number) and abs(number) < 1e9 else None   # not NaN, not absurd
 
 
 def source_for(upstream_host: str) -> str:

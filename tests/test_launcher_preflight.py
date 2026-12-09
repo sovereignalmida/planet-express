@@ -311,8 +311,8 @@ def tree(tmp_path, **launcher_kw):
 
 
 def preflight(tmp_path, c, helper, conf, ws, **kw):
-    kw.setdefault("getpwall", lambda: [])          # hermetic: this machine's accounts are not the test's business
-    kw.setdefault("getgrall", lambda: [])
+    kw.setdefault("getpwall", list)          # hermetic: this machine's accounts are not the test's business
+    kw.setdefault("getgrall", list)
     return run_preflight(c, strategy="direct", workspace_root=str(ws), sock_root=None, probe_uid=UID, helper=helper,
                          conf=conf, python=sys.executable, trusted_uid=ME, below=str(tmp_path),
                          uid_range=(61000, 61999), **kw)
@@ -321,7 +321,7 @@ def preflight(tmp_path, c, helper, conf, ws, **kw):
 def preflight_with_socks(tmp_path, c, helper, conf, ws, sock_root):
     return run_preflight(c, strategy="direct", workspace_root=str(ws), sock_root=sock_root, probe_uid=UID,
                          helper=helper, conf=conf, python=sys.executable, trusted_uid=ME, below=str(tmp_path),
-                         uid_range=(61000, 61999), getpwall=lambda: [], getgrall=lambda: [])
+                         uid_range=(61000, 61999), getpwall=list, getgrall=list)
 
 
 def test_a_healthy_host_passes_every_step_and_cleans_up_after_itself(tmp_path):
@@ -354,19 +354,19 @@ def test_the_probe_uid_is_always_the_top_of_the_range_which_the_allocator_never_
 def test_a_probe_that_could_write_cgroup_files_makes_the_host_proposal_only(tmp_path):
     seen = json.loads(json.dumps(GOOD_SEEN))
     seen["denied"]["cgroup.kill"] = False
-    c, launcher, helper, conf, ws = tree(tmp_path, seen=seen)
+    c, _launcher, helper, conf, ws = tree(tmp_path, seen=seen)
     report = preflight(tmp_path, c, helper, conf, ws)
     assert not report.ok and "session uid cannot write cgroup.kill" in report.reason
 
 
 def test_a_missing_pids_limit_makes_the_host_proposal_only(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path, pids_max=None)
+    c, _launcher, helper, conf, ws = tree(tmp_path, pids_max=None)
     report = preflight(tmp_path, c, helper, conf, ws)
     assert not report.ok and not verdicts(report)["pids.max set and readable on the session"]
 
 
 def test_the_pids_controller_is_enabled_when_it_is_not(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, ws = tree(tmp_path)
     (Path(c.root) / "cgroup.subtree_control").write_text("")
     report = preflight(tmp_path, c, helper, conf, ws)
     # It asked for the controller, and (a plain file does not become "pids" like a real cgroupfs) the read-back
@@ -398,7 +398,7 @@ def test_a_missing_interpreter_fails_without_launching(tmp_path):
 
 
 def test_an_unusable_workspace_root_fails(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, launcher, helper, conf, _ws = tree(tmp_path)
     report = run_preflight(c, strategy="direct", workspace_root=str(tmp_path / "missing"), sock_root=None,
                            probe_uid=UID, helper=helper, conf=conf, python=sys.executable, trusted_uid=ME,
                            below=str(tmp_path))
@@ -588,13 +588,13 @@ def grp_entry(name, gid):
     ([acct("edge-low", 61000, 100)], [], "user edge-low"), ([acct("edge-high", 61999, 100)], [], "user edge-high"),
 ])
 def test_an_account_or_group_in_the_range_fails_the_host(tmp_path, users, groups, hit):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, ws = tree(tmp_path)
     report = preflight(tmp_path, c, helper, conf, ws, getpwall=lambda: users, getgrall=lambda: groups)
     assert not report.ok and hit in report.reason
 
 
 def test_pe_s_accounts_are_pes_own_and_fine_and_a_lookalike_is_not(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, ws = tree(tmp_path)
     users = [acct("pe-s61000", 61000, 61000), acct("pe-s61001", 61001, 61001)]
     groups = [grp_entry("pe-s61000", 61000), grp_entry("pe-s61001", 61001), grp_entry("pe-session", 990)]
     assert preflight(tmp_path, c, helper, conf, ws, getpwall=lambda: users, getgrall=lambda: groups).ok
@@ -602,7 +602,7 @@ def test_pe_s_accounts_are_pes_own_and_fine_and_a_lookalike_is_not(tmp_path):
             ([acct("pe-s61000", 61000, 61001)], [], "user pe-s61000"),         # primary group is not its own
             ([acct("pe-s61001", 61000, 61000)], [], "user pe-s61001"),         # the name of another uid
             ([], [SimpleNamespace(gr_name="pe-s61000", gr_gid=61000, gr_mem=["bob"])], "group pe-s61000 (has members)")):
-        report = preflight(tmp_path, c, helper, conf, ws, getpwall=lambda: bad_users, getgrall=lambda: bad_groups)
+        report = preflight(tmp_path, c, helper, conf, ws, getpwall=lambda u=bad_users: u, getgrall=lambda g=bad_groups: g)
         assert not report.ok and hit in report.reason
 
 
@@ -617,17 +617,17 @@ def test_a_host_with_sudo_needs_every_pe_s_account_and_says_to_run_setup():
     assert "every session uid has its pe-s<uid> account" in report.reason and "Run setup" in report.reason
     assert "61004" in report.reason
     report = PreflightReport("direct")                       # MOS (no sudo): an account-less range is fine, as before
-    assert check_range_free(report, 61000, 61004, getpwall=lambda: [], getgrall=lambda: [])
+    assert check_range_free(report, 61000, 61004, getpwall=list, getgrall=list)
 
 
 def test_accounts_just_outside_the_range_are_fine(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, ws = tree(tmp_path)
     users = [acct("a", 60999, 60999), acct("b", 62000, 62000), acct("root", 0, 0)]
     assert preflight(tmp_path, c, helper, conf, ws, getpwall=lambda: users).ok
 
 
 def test_a_step_that_raises_after_the_launch_still_kills_and_removes_the_probe(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, ws = tree(tmp_path)
     real_freeze = c.freeze
     kills = []
     real_kill = c.kill
@@ -646,7 +646,7 @@ def test_a_step_that_raises_after_the_launch_still_kills_and_removes_the_probe(t
 
 
 def test_a_kill_that_failed_is_retried_in_the_cleanup(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, ws = tree(tmp_path)
     real_kill = c.kill
     attempts = []
 
@@ -661,7 +661,7 @@ def test_a_kill_that_failed_is_retried_in_the_cleanup(tmp_path):
 
 
 def test_a_workspace_under_a_private_directory_is_reported_as_unreachable(tmp_path):
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, _ws = tree(tmp_path)
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     private.chmod(0o700)
@@ -689,7 +689,7 @@ def test_the_probe_must_hold_exactly_the_configured_session_groups_that_exist():
 
 def test_a_periodic_recheck_leaves_out_the_logged_sudo_refusal_probe(tmp_path):
     # rc14.7.2: each refusal probe is a refused sudo call that sudo logs as an error; every ten minutes it read as host errors.
-    c, launcher, helper, conf, ws = tree(tmp_path)
+    c, _launcher, helper, conf, ws = tree(tmp_path)
     calls = []
 
     def counting(argv, **kw):
@@ -703,7 +703,12 @@ def test_a_periodic_recheck_leaves_out_the_logged_sudo_refusal_probe(tmp_path):
 
 def test_the_supervisor_runs_the_full_proof_at_start_after_a_failure_and_on_reprove_only():
     from types import SimpleNamespace
-    from planet_express.missions.supervisor import PREFLIGHT_FULL_S, PREFLIGHT_REPROVE_S, Supervisor
+
+    from planet_express.missions.supervisor import (
+        PREFLIGHT_FULL_S,
+        PREFLIGHT_REPROVE_S,
+        Supervisor,
+    )
     asked = []
     now = [1000.0]
 

@@ -9,13 +9,19 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import time
 import uuid
 from pathlib import Path
 
 import pytest
-from test_launcher_privileged import ENABLED, RANGE, SESSIONS, UIDS, WS, host  # noqa: F401  (host is the module fixture)
+from test_launcher_privileged import (  # noqa: F401  (host is the module fixture)
+    ENABLED,
+    RANGE,
+    SESSIONS,
+    UIDS,
+    WS,
+    host,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "spikes"))
 pytestmark = [pytest.mark.skipif(not ENABLED, reason="root-only spike: run scripts/run_privileged_tests.sh on the disposable VM")]
@@ -66,7 +72,7 @@ def wait_empty(host, sid, timeout=90):
 def read(host, path):
     try:
         return host.core.call("read", path=path)["text"]
-    except Exception:
+    except Exception:  # noqa: BLE001 -- a file the host cannot read reads as empty
         return ""
 
 
@@ -81,7 +87,7 @@ def launch_turn(host, url, state, key, prompt, flags, uid=UIDS[0]):
     os.makedirs(ws, mode=0o700)
     os.chown(ws, host.core_uid, host.core_uid if host.strategy == "sudo" else 0)
     out = f"{ws}/out.jsonl"
-    _, got = host.launch(turn_argv(prompt, flags, out, state), uid=uid, sid=sid, make_cwd=False, env=env_for(url, state, key))
+    _, _got = host.launch(turn_argv(prompt, flags, out, state), uid=uid, sid=sid, make_cwd=False, env=env_for(url, state, key))
     return sid, ws, out
 
 
@@ -123,17 +129,17 @@ def test_kill_by_cgroup_mid_turn_then_resume_keeps_the_context_and_freeze_thaw_c
     state, conv = new_state(host), str(uuid.uuid4())
     sids = []
     try:
-        sid, ws, out = launch_turn(host, url, state, "c1", "SLOW remember PINEAPPLE", f"--session-id {conv}")
+        sid, _ws, _out = launch_turn(host, url, state, "c1", "SLOW remember PINEAPPLE", f"--session-id {conv}")
         sids.append(sid)
         time.sleep(1.5)
         assert host.core.call("kill", session_id=sid)["empty"] is True                 # cgroup.kill mid-stream
         mark = len(fake.requests)
-        sid2, ws2, out2 = launch_turn(host, url, state, "c2", "what word?", f"--resume {conv}")
+        sid2, _ws2, _out2 = launch_turn(host, url, state, "c2", "what word?", f"--resume {conv}")
         sids.append(sid2)
         assert wait_empty(host, sid2)
         assert messages_have(fake, mark, "PINEAPPLE")
         # freeze for a while mid-stream, thaw, the turn must finish on its own
-        sid3, ws3, out3 = launch_turn(host, url, state, "c3", "SLOW again", f"--resume {conv}")
+        sid3, _ws3, out3 = launch_turn(host, url, state, "c3", "SLOW again", f"--resume {conv}")
         sids.append(sid3)
         time.sleep(1.5)
         assert "frozen 1" in host.core.call("freeze", session_id=sid3)["events"]
@@ -151,7 +157,7 @@ def test_kill_by_cgroup_mid_turn_then_resume_keeps_the_context_and_freeze_thaw_c
 
 def test_a_turn_with_home_in_the_workspace_leaves_a_tree_the_helper_then_refuses_and_core_cannot_delete(host, standin):
     """The spike's E8. This is what the first live mission hit."""
-    srv, fake = standin
+    srv, _fake = standin
     url = f"http://127.0.0.1:{srv.server_address[1]}"
     sid = host.sid("p0ws")
     ws = host.cwd(sid)
@@ -174,7 +180,7 @@ def test_a_turn_with_home_in_the_workspace_leaves_a_tree_the_helper_then_refuses
         print("second launch into that workspace:", str(err.value)[:160])
         # (2) can Core delete it?
         if host.strategy == "sudo":
-            subprocess.run(["sudo", "-n", "-u", "pe-core-test", "rm", "-rf", ws], capture_output=True)
+            subprocess.run(["sudo", "-n", "-u", "pe-core-test", "rm", "-rf", ws], capture_output=True, check=False)
             left = Path(ws).exists()
             print("strategy sudo: Core's own rm -rf left the workspace behind:", left)
             assert left, "expected the 0700 directory to defeat Core's group access"
@@ -203,8 +209,8 @@ def test_production_cleanup_frees_a_workspace_core_cannot_remove(host):
     cleanup session as the same uid, then the workspace is removed and the uid is free. The same steps run under both Core strategies."""
     from planet_express.missions.supervisor import cleanup_id
     sid = host.sid("clean")
-    host.launch(["/bin/sh", "-c", "mkdir -m 700 .cache && mkdir -m 700 .cache/deep && echo x > .cache/deep/f && chmod 500 .cache/deep && "
-                 "mkdir -m 000 .sealed && ln -s /etc .cache/link"], uid=UIDS[0], sid=sid)
+    host.launch(["/bin/sh", "-c", ("mkdir -m 700 .cache && mkdir -m 700 .cache/deep && echo x > .cache/deep/f && chmod 500 .cache/deep && "
+                 "mkdir -m 000 .sealed && ln -s /etc .cache/link")], uid=UIDS[0], sid=sid)
     assert wait_empty(host, sid)
     host.core.call("cleanup", session_id=sid)
     ws = host.cwd(sid)
@@ -283,7 +289,7 @@ def test_a_conversation_state_directory_survives_across_sessions_of_the_same_uid
         sids.append(b)
         host.launch(["/bin/sh", "-c", 'cat "$STATE/cfg/fact" > "$STATE/cfg/seen"'], uid=UIDS[0], sid=b, env=env, state_dir=conv)
         assert wait_empty(host, b)
-        assert open(f"{state}/cfg/seen").read().strip() == "remembered"
+        assert Path(f"{state}/cfg/seen").read_text().strip() == "remembered"
         host.finish(b)
         sids.remove(b)
         for label, uid, name, why in (("stC", UIDS[1], conv, "state dir owner"), ("stD", UIDS[0], "C-link", "state dir")):

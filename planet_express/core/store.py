@@ -33,10 +33,12 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from planet_express.memory import schema as _memory_schema
 from planet_express.console import schema as _console_schema
-from planet_express.missions.schema import DDL_V6 as _MISSIONS_DDL_V6
-from planet_express.missions.schema import repair_sessions_table
+from planet_express.memory import schema as _memory_schema
+from planet_express.missions.schema import (
+    DDL_V6 as _MISSIONS_DDL_V6,
+    repair_sessions_table,
+)
 
 log = logging.getLogger(__name__)
 

@@ -3,7 +3,6 @@ import pytest
 from test_console_execution import Rig
 
 
-
 @pytest.fixture
 def rig(tmp_path):
     r = Rig(tmp_path)

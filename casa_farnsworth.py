@@ -526,7 +526,7 @@ def _warm_container_icons(monitor_data: dict) -> None:
                         slug = icons.slug_for(str(c.get("image") or ""), {icons.LABEL: labels_c.get(icons.LABEL)})
                         if slug:
                             resolved[f"{alias}/{c['name']}"] = slug
-        except Exception:  # noqa: BLE001 -- another host's icon is never worth this host's
+        except Exception:  # another host's icon is never worth this host's
             log.warning("Could not add the other hosts' icons (non-fatal)", exc_info=True)
         if resolved:
             cache.warm(sorted(set(resolved.values())), budget=remaining())
@@ -2190,7 +2190,10 @@ def _repair_wiring():
     if not config.MISSIONS_ENABLED:
         return None
     from planet_express.missions.assembly import RepairWiring
-    from planet_express.missions.checkpoint import MosCheckpointProvider, SystemdCheckpointProvider
+    from planet_express.missions.checkpoint import (
+        MosCheckpointProvider,
+        SystemdCheckpointProvider,
+    )
     provider_cls = MosCheckpointProvider if config.HOST_CONTROL_PROVIDER == "mos" else SystemdCheckpointProvider
     return RepairWiring(provider=provider_cls(config.get_stack_orchestrator()), scan=leela.run_full)
 
@@ -2212,7 +2215,7 @@ def _mission_operator(msg: dict) -> str:
 def _run_mission_command(missions: MissionService, notifier: Notifier, text: str, operator: str) -> None:
     try:
         reply = missions.telegram(text, operator)
-    except Exception:  # noqa: BLE001 -- a daemon thread must answer, not die silently
+    except Exception:  # a daemon thread must answer, not die silently
         log.exception("Mission command failed")
         reply = "Something went wrong with that mission command."
     notifier.notify(TelegramClient.s(reply))
@@ -2281,7 +2284,7 @@ def _run_mounts_check(notifier: Notifier) -> None:
     header = "✅ All mounts reachable." if all(ok for _, _, ok in results) else "⚠️ Some mounts unreachable."
     try:
         unarmed = stackctl.unarmed_automounts()
-    except Exception:                                   # noqa: BLE001 -- the reachability report must still go out
+    except Exception:                                   # the reachability report must still go out
         log.exception("could not check whether the automounts are armed")
         unarmed = []
     if unarmed:

@@ -467,6 +467,7 @@ def test_the_forced_flags_sit_right_after_the_executable_so_nothing_after_it_can
 
 def test_a_settings_flag_with_no_value_fails_the_start_instead_of_swallowing_the_next_argument(tmp_path):
     import pytest
+
     from planet_express.missions.hooks import claude_code_argv
     for bad in (["/usr/bin/claude", "--setting-sources", "-p", "go"], ["/usr/bin/claude", "-p", "go", "--settings"]):
         with pytest.raises(ValueError, match="no value"):
@@ -483,6 +484,7 @@ def test_forced_settings_with_no_core_owned_hook_directory_refuse_to_launch(tmp_
 
 def test_forcing_claudes_settings_needs_the_claude_binary_as_argv0_not_a_wrapper(tmp_path):
     import pytest
+
     from config_schema import MissionsConfig
     hooks = {"install_claude_code": True, "command": COMMAND, "root": str(tmp_path / "hr")}
     for ok in ("/usr/local/bin/claude", "/usr/bin/claude", "/opt/x/claude-code"):

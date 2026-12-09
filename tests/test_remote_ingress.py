@@ -16,8 +16,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from config_io import validate_config_text  # noqa: E402
-from planet_express.application import remote_ingress as ri  # noqa: E402
+from config_io import validate_config_text
+from planet_express.application import remote_ingress as ri
 
 API = "http://127.0.0.1:8079"
 # Unraid's `homepage` container, as read live on 2026-11-13.
@@ -131,7 +131,7 @@ def test_the_hosts_address_comes_from_ssh_config_and_nothing_is_sent():
         return subprocess.CompletedProcess(argv, 0, b"user casaroot\nhostname 192.168.1.80\nport 22\n", b"")
     assert ri.host_address("casalab", runner=runner) == "192.168.1.80"
     assert seen == [["ssh", "-G", "--", "casalab"]]
-    bad = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, b"hostname evil;rm\n", b"")  # noqa: E731
+    bad = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, b"hostname evil;rm\n", b"")
     assert ri.host_address("x", runner=bad) is None
 
 
@@ -204,7 +204,7 @@ def _ingress(tmp_path, *, refuse=(), down=False, free=True, stale=False):
     (directory / "arr4k-lan.yml").write_text("http: {}\n")                 # the operator's file: never touched
     sent, lock = [], Lock(free)
     cfg = SimpleNamespace(directory=str(directory), traefik_api=API, enabled=True)
-    clock = iter(range(0, 10_000))
+    clock = iter(range(10_000))
     ing = ri.RemoteIngress(cfg, lock=lock, notify=sent.append, state_dir=tmp_path / "state",
                            address=lambda alias: {"unraid": "192.168.1.171"}.get(alias),
                            get=FakeTraefik(directory, refuse, down, stale), clock=lambda: next(clock), sleep=lambda s: None)
@@ -250,7 +250,7 @@ def test_nothing_is_written_without_traefiks_api_or_while_the_host_is_busy(tmp_p
 
 
 def test_a_host_that_did_not_answer_keeps_its_routes_and_a_removed_label_removes_its_route(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, directory, sent, _lock = _ingress(tmp_path)
     ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, INV)
     assert ing.sync({"hosts": [_host("unraid", error="no SSH contact")]}, INV) == "unchanged"
     assert "pe-unraid--homepage--app" in yaml.safe_load((directory / ri.FILE_NAME).read_text())["http"]["routers"]
@@ -259,7 +259,7 @@ def test_a_host_that_did_not_answer_keeps_its_routes_and_a_removed_label_removes
 
 
 def test_a_metrics_only_host_is_never_read_for_labels(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, directory, _sent, _lock = _ingress(tmp_path)
     assert ing.sync({"hosts": [_host("solar", _c("x", HOMEPAGE))]}, INV) == "unchanged"
     assert not (directory / ri.FILE_NAME).exists()
 
@@ -278,9 +278,10 @@ def test_ingress_is_off_by_default_needs_a_directory_and_talks_to_loopback_only(
 
 
 def test_the_hosts_page_shows_each_hosts_routes_and_what_was_not_routed(tmp_path):
+    from test_fleet_ssh import _hosts_page, _record
+
     from config_schema import HostEntry, MultiHostConfig
     from planet_express.application.multi_host import Fleet
-    from test_fleet_ssh import _hosts_page, _record
     (tmp_path / "hosts.json").write_text(json.dumps({"hosts": [{**_record(990.0), "ssh": "unraid", "name": "UNRAID"}]}))
     (tmp_path / "remote_routes.json").write_text(json.dumps({
         "routes": [{"host": "unraid", "container": "homepage", "router": "pe-unraid--homepage--app", "hosts": ["app.casaalmida.com"],
@@ -311,13 +312,13 @@ def test_rules_confined_to_their_named_hosts_are_forwarded(rule):
 
 
 def test_a_route_traefik_still_shows_in_its_old_form_is_not_taken_as_applied(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path, stale=True)
+    ing, directory, _sent, _lock = _ingress(tmp_path, stale=True)
     assert ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, INV) == "rolled-back"
     assert not (directory / ri.FILE_NAME).exists()
 
 
 def test_a_kept_route_reserves_its_host_and_two_routers_with_one_generated_name_are_refused(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, _directory, _sent, _lock = _ingress(tmp_path)
     inv = SimpleNamespace(hosts=[SimpleNamespace(ssh="unraid", docker=True), SimpleNamespace(ssh="casalab", docker=True)])
     ing._address = lambda a: {"unraid": "192.168.1.171", "casalab": "192.168.1.80"}[a]
     assert ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, inv) == "written"
@@ -333,13 +334,13 @@ def test_a_kept_route_reserves_its_host_and_two_routers_with_one_generated_name_
 
 
 def test_the_hosts_page_status_changes_only_when_a_write_succeeds(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path, refuse={"pe-unraid--homepage--app"})
+    ing, _directory, _sent, _lock = _ingress(tmp_path, refuse={"pe-unraid--homepage--app"})
     ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, INV)
     assert not (tmp_path / "state" / "remote_routes.json").exists()
 
 
 def test_a_changed_route_is_announced(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, _directory, sent, _lock = _ingress(tmp_path)
     ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, INV)
     assert ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE, ports=((3000, 3001, "0.0.0.0"),)))]}, INV) == "written"
     assert "(changed)" in sent[-1] or "+ app.casaalmida.com → http://192.168.1.171:3001" in sent[-1]
@@ -378,7 +379,7 @@ def test_only_tcp_ports_and_binds_reachable_at_the_hosts_address_are_used():
 
 
 def test_a_file_traefik_did_not_take_is_not_retried_every_minute(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path, refuse={"pe-unraid--homepage--app"})
+    ing, _directory, sent, lock = _ingress(tmp_path, refuse={"pe-unraid--homepage--app"})
     data = {"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}
     assert ing.sync(data, INV) == "rolled-back"
     assert ing.sync(data, INV) == "refused-before" and len(sent) == 1 and len(lock.events) == 2
@@ -387,7 +388,7 @@ def test_a_file_traefik_did_not_take_is_not_retried_every_minute(tmp_path):
 
 
 def test_a_change_traefik_has_not_loaded_is_caught_even_when_only_a_middleware_changes(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, directory, _sent, _lock = _ingress(tmp_path)
     ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, INV)
     ing._get = FakeTraefik(directory, stale=True)                       # Traefik keeps showing what it loaded before
     ing._get("/api/http/routers")
@@ -403,7 +404,7 @@ def test_a_change_traefik_has_not_loaded_is_caught_even_when_only_a_middleware_c
 
 
 def test_a_stopped_container_keeps_its_route_instead_of_flapping(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, _directory, sent, _lock = _ingress(tmp_path)
     ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, INV)
     stopped = {**_c("homepage", HOMEPAGE, ports=()), "state": "restarting"}
     assert ing.sync({"hosts": [_host("unraid", stopped)]}, INV) == "unchanged"
@@ -413,7 +414,7 @@ def test_a_stopped_container_keeps_its_route_instead_of_flapping(tmp_path):
 
 
 def test_which_host_owns_a_route_is_pes_record_not_a_name_prefix(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, directory, _sent, _lock = _ingress(tmp_path)
     inv = SimpleNamespace(hosts=[SimpleNamespace(ssh="nas", docker=True), SimpleNamespace(ssh="nas--b", docker=True)])
     ing._address = lambda a: {"nas": "10.0.0.1", "nas--b": "10.0.0.2"}[a]
     ing.sync({"hosts": [_host("nas--b", _c("homepage", HOMEPAGE)), _host("nas")]}, inv)
@@ -468,7 +469,7 @@ def test_the_overview_line_does_not_say_of_these_when_this_hosts_count_is_not_sh
 
 # ── Codex, third pass ────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_removing_the_file_is_retried_while_the_host_is_busy(tmp_path):
-    ing, directory, sent, lock = _ingress(tmp_path)
+    ing, directory, _sent, lock = _ingress(tmp_path)
     ing.sync({"hosts": [_host("unraid", _c("homepage", HOMEPAGE))]}, INV)
     answers = iter([False, False, True])
     lock.try_begin_mutation = lambda owner: next(answers)

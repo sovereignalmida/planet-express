@@ -23,12 +23,12 @@ from planet_express.console import (
 )
 from planet_express.console.service import ConsoleConflict, ConsoleError, ConsoleService
 from planet_express.console.store import (
-    is_closed,
     ConsoleStore,
     Conversation,
     ConversationClosed,
     ConversationNotFound,
     clean_text,
+    is_closed,
 )
 from planet_express.memory import store as memory_store
 from planet_express.memory.models import parse_actor

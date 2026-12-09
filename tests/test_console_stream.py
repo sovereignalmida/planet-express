@@ -58,7 +58,7 @@ def test_a_planted_secret_never_leaves_the_parser():
     call = json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash",
                                                                       "input": {"command": f"curl -H 'Authorization: Bearer {SECRET}' x"}}]}})
     final = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": f"the key is OPENROUTER_API_KEY={SECRET}"})
-    events, result = parse("\n".join((call, line, final)).encode())
+    events, result = parse(f"{call}\n{line}\n{final}".encode())
     blob = json.dumps([e.body for e in events]) + result.reply
     assert SECRET not in blob
 

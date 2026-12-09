@@ -7,9 +7,9 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import missions_helpers  # noqa: F401  (sets CASA_CONFIG for the config import)
 import pytest
 
-import missions_helpers  # noqa: F401  (sets CASA_CONFIG for the config import)
 from planet_express.integrations.rpc import RpcError, RpcServer, call
 from planet_express.missions.worker_rpc import (
     WORKER_METHODS,
@@ -81,7 +81,7 @@ def env():
     directory = Path(tempfile.mkdtemp(prefix="pw", dir="/tmp"))
     started = []
 
-    def start(sessions=None, cgroup=CG, backend=None, uid_group=None, core_uid=os.getuid() + 1):
+    def start(sessions=None, cgroup=CG, backend=None, uid_group=None, core_uid=os.getuid() + 1):  # noqa: B008 -- read once, at definition: this process's uid never changes
         sessions = sessions or Sessions()
         backend = backend or Backend()
         # The test process is the "worker" here, so Core must be some other uid for the identity to be acceptable.
@@ -123,7 +123,7 @@ def test_server_cannot_be_given_the_operator_handler_table(env):
 
 
 def test_right_cgroup_and_token_is_accepted_and_scoped_to_the_mission(env):
-    sock, sessions, backend, _ = env()
+    sock, sessions, _backend, _ = env()
     resp = ask(sock, "mission.get_context")
     assert resp["ok"] and resp["result"] == {"mission_id": "m1"}
     assert sessions.calls[0][0] == hashlib.sha256(TOKEN.encode()).hexdigest()
@@ -252,7 +252,7 @@ def test_backend_errors_do_not_leak(env):
 
 
 def test_params_cannot_carry_the_token_through_to_handlers(env):
-    sock, _, backend, _ = env()
+    sock, _, _backend, _ = env()
     resp = ask(sock, "mission.heartbeat", {"session_token": TOKEN})
     assert resp["ok"] is False and resp["error"]["code"] == "bad_params"
 

@@ -237,11 +237,11 @@ def test_preflight_catches_an_account_in_the_range_and_an_unreadable_passwd():
         PreflightReport,
         check_range_free,
     )
-    users = lambda: [SimpleNamespace(pw_uid=1000, pw_gid=1000, pw_name="a"),      # noqa: E731
+    users = lambda: [SimpleNamespace(pw_uid=1000, pw_gid=1000, pw_name="a"),
                      SimpleNamespace(pw_uid=200500, pw_gid=200500, pw_name="stray")]
     report = PreflightReport("x")
-    assert not check_range_free(report, 200000, 200999, getpwall=users, getgrall=lambda: [])
-    assert check_range_free(PreflightReport("x"), 300000, 300999, getpwall=users, getgrall=lambda: [])
+    assert not check_range_free(report, 200000, 200999, getpwall=users, getgrall=list)
+    assert check_range_free(PreflightReport("x"), 300000, 300999, getpwall=users, getgrall=list)
 
 
 def test_preflight_refuses_sessions_left_in_the_old_range():

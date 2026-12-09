@@ -166,7 +166,7 @@ def test_cap_never_raises_exceeded_for_any_size(tmp_path):
     conn = make_conn()
     cards = [confirmed(conn, f"card-{i}", statement="x" * (50 * i + 10)) for i in range(4)]
     floor = _min_cap(m)
-    evidence = [EvidenceItem(f"logs:{i}", ("line %d\n" % i) * (30 * i + 1)) for i in range(6)]
+    evidence = [EvidenceItem(f"logs:{i}", (f"line {i}\n") * (30 * i + 1)) for i in range(6)]
     for cap in range(floor, floor + 2500, 7):
         for ev, cs in ((evidence, cards), (evidence, []), ([], cards), ([], [])):
             brief = build_brief(m, ev, cs, max_bytes=cap)            # must not raise "exceeded its cap"

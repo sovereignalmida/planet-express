@@ -125,7 +125,7 @@ def _get_json(url: str, timeout: float = API_TIMEOUT_S):
     page = "1"
     for _ in range(MAX_PAGES):
         sep = "&" if "?" in url else "?"
-        with urllib.request.urlopen(f"{url}{sep}per_page=100&page={urllib.parse.quote(page)}", timeout=timeout) as resp:  # noqa: S310 -- loopback
+        with urllib.request.urlopen(f"{url}{sep}per_page=100&page={urllib.parse.quote(page)}", timeout=timeout) as resp:  # loopback
             body = json.loads(resp.read(8 * 1024 * 1024))
             nxt = resp.headers.get("X-Next-Page")
         if not isinstance(body, list):
@@ -521,7 +521,7 @@ class RemoteIngress:
             try:
                 routers = {str(r.get("name")): r for r in self._get(api + "/api/http/routers")}
                 services = {str(x.get("name")): x for x in self._get(api + "/api/http/services")}
-            except Exception:  # noqa: BLE001 -- keep waiting until the deadline
+            except Exception:  # noqa: BLE001, S112 -- keep waiting until the deadline
                 continue
             bad = {n for n in gone if f"{n}@file" in routers}
             bad |= {n for n, r in want["routers"].items()

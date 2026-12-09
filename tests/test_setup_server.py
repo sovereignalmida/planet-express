@@ -348,7 +348,7 @@ def test_the_hard_cap_closes_the_listener_while_a_run_is_in_progress_and_the_run
             return True
 
     class Run:
-        waited = []
+        waited = []  # noqa: RUF012 -- shared across instances on purpose
 
         def busy(self):
             return True

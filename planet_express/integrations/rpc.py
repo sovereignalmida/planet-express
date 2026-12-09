@@ -968,17 +968,17 @@ def build_core_handlers(
                                "truncated": False}
         try:
             out["plans"] = len(store.list_pending())
-        except Exception:  # noqa: BLE001 -- one unreadable part leaves the others standing
+        except Exception:  # one unreadable part leaves the others standing
             log.warning("NEEDS YOU: pending plans unreadable", exc_info=True)
         try:
             out["held_windows"] = sum(1 for row in store.open_rollback_candidates(time.time()) if window_held(row))
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("NEEDS YOU: rollback windows unreadable", exc_info=True)
         if missions is not None and missions.enabled():
             try:
                 waiting = missions.needs_missions()
                 out["missions"], out["truncated"] = waiting["missions"], waiting["truncated"]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.warning("NEEDS YOU: missions unreadable", exc_info=True)
                 out["missions_readable"] = False
         # Missions that could not be read leave out only themselves (the page says so); unknown plans or windows make the count unknown.

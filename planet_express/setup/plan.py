@@ -536,7 +536,10 @@ def _launcher_steps(b: _Builder, p: dict, *, depends_on: tuple[str, ...]) -> Non
         HELPER_PATH,
         SUDOERS_PATH,
     )
-    from planet_express.missions.launcher.setup_steps import LauncherSudoers, SessionAccess
+    from planet_express.missions.launcher.setup_steps import (
+        LauncherSudoers,
+        SessionAccess,
+    )
     params = _launcher_params(b, p)
     paths = _launcher_paths(params)
     mos = paths.flavour == "mos"

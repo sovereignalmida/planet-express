@@ -51,7 +51,7 @@ from planet_express.memory import store as memory_store
 from planet_express.memory.models import Card
 from planet_express.memory.retrieval import render_card, retrieve
 
-from . import approvals, artifacts, leases, recovery
+from . import approvals, artifacts, holds, leases, recovery
 from .brief import DEFAULT_MAX_BYTES, EvidenceItem, build_brief
 from .containment import ContainedSession, ContainmentError, SessionContainment
 from .events import insert_event
@@ -73,7 +73,6 @@ from .runtime import (
     RunContext,
 )
 from .sessions import SessionRow, issue_session, set_leader_pid
-from . import holds
 from .state import (
     CONSOLE_PLAN_RETRY,
     TERMINAL,
@@ -251,7 +250,7 @@ def default_memory_cards(store: Store, mission: Mission) -> list[Card]:
     try:
         with store._connect() as conn:
             return list(retrieve(conn, tags, mission.goal).cards)
-    except Exception:
+    except Exception:  # noqa: BLE001 -- recall is advisory: an unreadable store gives no cards
         return []
 
 
@@ -439,7 +438,7 @@ class Supervisor:
                     or now - self._preflight_full_at >= PREFLIGHT_FULL_S)
             try:
                 report = self._run_preflight(full)
-            except Exception as exc:       # a preflight that cannot run is a failed preflight
+            except Exception as exc:       # noqa: BLE001 -- a preflight that cannot run is a failed preflight
                 from .launcher.preflight import failed_report
                 report = failed_report("unknown", "preflight could not run", type(exc).__name__)
             self.preflight_report, self._preflight_at = report, now
@@ -713,7 +712,7 @@ class Supervisor:
             os.close(write_fd)
             write_fd = None
             self._start_runtime(mission, run, read_fd, token)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- any start failure kills the session and moves the mission on
             self._note(mission.id, {"start_failed": type(exc).__name__})
             self._kill_and_advance(run, "start_failed")
         finally:
@@ -862,7 +861,7 @@ class Supervisor:
         try:
             raw = run.runtime.status(run.handle)
             update = AgentUpdate.model_validate(raw.model_dump() if isinstance(raw, AgentUpdate) else raw)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- an adapter may raise anything: classified as crash or runtime error below
             self._note(run.mission_id, {"runtime_status_error": type(exc).__name__})
             # An adapter whose process vanished may raise instead of reporting: that is a crash, not a bug.
             return self._kill_and_advance(run, "crash" if self.containment.is_empty(run.cs) else "runtime_error")
@@ -1033,7 +1032,7 @@ class Supervisor:
         try:
             raw = run.submitted if run.submitted is not None else run.runtime.collect(run.handle)
             result = AgentResult.model_validate(raw.model_dump() if isinstance(raw, AgentResult) else raw)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- a result that cannot be read is an invalid result
             self._note(run.mission_id, {"result_invalid": type(exc).__name__})
             return self._kill_and_advance(run, "result_invalid")
         run.output_bytes += len(json.dumps(result.model_dump(mode="json")))
@@ -1042,7 +1041,7 @@ class Supervisor:
         try:
             artifacts.store_json(self.store, self.artifact_dir, run.mission_id, "result.json",
                                  result.model_dump(mode="json"), ACTOR)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- a result that cannot be stored is not accepted
             self._note(run.mission_id, {"result_store_failed": type(exc).__name__})
             return self._kill_and_advance(run, "result_invalid")
         run.result = result
@@ -1065,7 +1064,7 @@ class Supervisor:
                     memory_store.upsert_candidate(conn, card, f"runtime:{mission_id}",
                                                   now=datetime.fromtimestamp(float(self.clock()), UTC))
                 stored += 1
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 -- one bad candidate is dropped and counted, never fatal
                 dropped += 1
                 self._note(mission_id, {"candidate_dropped": index, "why": type(exc).__name__})
         self._note(mission_id, {"memory_candidates": {"stored": stored, "dropped": dropped}})
@@ -1334,7 +1333,7 @@ class Supervisor:
         if not undo:
             try:
                 self.checkpoint.capture_post(mission.checkpoint_id)
-            except Exception as exc:                  # noqa: BLE001 - nothing has changed yet: the operator can try again
+            except Exception as exc:                  # nothing has changed yet: the operator can try again
                 log.warning("mission %s: the post-change capture failed", mission_id, exc_info=exc)
                 raise ResumeRefused(f"the post-change capture failed ({type(exc).__name__}); nothing was restored") from None
         if mission.status != "rollback_pending":
@@ -1393,7 +1392,7 @@ class Supervisor:
     def _roll_back_job(self, mission_id: str, actor: str, ack_drift: bool) -> Any:
         try:
             return self._roll_back(mission_id, actor, ack_drift=ack_drift)     # its own future is the in-flight entry
-        except Exception as exc:                  # noqa: BLE001 - nobody is waiting on this thread: the outcome must be on record
+        except Exception as exc:                  # nobody is waiting on this thread: the outcome must be on record
             log.warning("mission %s: the rollback could not run", mission_id, exc_info=exc)
             why = str(exc)[:200] if isinstance(exc, (ResumeRefused, IllegalTransition)) else type(exc).__name__
             with contextlib.suppress(Exception):
@@ -1534,7 +1533,7 @@ class Supervisor:
             self._note(mission_id, {"capture_post_failed": type(exc).__name__})
         try:
             self._record_not_covered(mission)
-        except Exception:                              # noqa: BLE001 - advisory: never costs the run its end
+        except Exception:                              # advisory: never costs the run its end
             log.warning("mission %s: could not work out what Undo does not cover", mission_id, exc_info=True)
 
     def _record_not_covered(self, mission: Mission) -> None:
@@ -1619,7 +1618,7 @@ class Supervisor:
             # sessions' leases waits behind it (Codex, rc14.7.7: reproduced as a healthy Repair held for `lease_lost`).
             with self._heartbeating():
                 purged = self.checkpoint.purge_expired(limit=PURGE_BATCH)
-        except Exception:                                   # noqa: BLE001 - housekeeping never stops the tick; tried again tomorrow
+        except Exception:                                   # housekeeping never stops the tick; tried again tomorrow
             log.exception("the daily checkpoint purge failed")
             purged = []
         if len(purged) < PURGE_BATCH:
@@ -1645,7 +1644,7 @@ class Supervisor:
                 if not self._clear_workspace(row["id"], cs.session_uid):
                     continue
                 freed += int(self.ms.release_session_uid(cs.session_id))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 -- one session that cannot be reaped never stops the others
                 log.warning("could not reap session %s: %s", row["id"], type(exc).__name__)
         return freed
 
@@ -1686,7 +1685,7 @@ class Supervisor:
                 self.containment.kill(cleaner)
                 self.containment.cleanup(cleaner)
                 self._cleanup_leftovers_reaped.add(session_id)       # only once it worked: a failure is retried, and nothing launches over it
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- retried on the next pass
             log.warning("cleanup session %s could not be stopped or removed yet: %s", cleaner_id, type(exc).__name__)
             return False
         if scratch.exists():
@@ -1717,7 +1716,7 @@ class Supervisor:
                                   env={"PATH": "/usr/bin:/bin"}, token=secrets.token_urlsafe(32), sock_dir=False)
                 self.containment.launch(cleaner_id, spec)
                 self._cleaners[cleaner_id] = (now, uid)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 -- a cleaner that fails to launch is retried later
                 self._cleanup_retry_at[session_id] = now + CLEANUP_RETRY_S
                 self._cleanup_leftovers_reaped.discard(session_id)    # a failed launch may have left its cgroup: reap it before the retry
                 shutil.rmtree(scratch, ignore_errors=True)
@@ -1758,7 +1757,7 @@ class Supervisor:
                 self._note(mission.id, {"restart_after": reason})
                 try:
                     return self._launch(mission)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 -- a failed restart is recorded and its session handled below
                     self._note(mission.id, {"restart_failed": type(exc).__name__})
                     if mission.id in self._runs:
                         # The new session was registered and its kill could not be completed: it may still be
@@ -1914,9 +1913,8 @@ class Supervisor:
                 # stall the poll thread, and every other mission with it. The cancel is settled on a later tick (review, rc14.1).
                 if (mission.tier == "repair" and mission.cancel_requested_at is not None and mission.id not in self._runs
                         and self.ms.live_session(mission.id) is None and not self.rollback_in_flight(mission.id)):
-                    with contextlib.suppress(Exception):
-                        with self._lock_for(mission.id):
-                            self._settle_repair_cancel(self.ms.get_mission(mission.id))
+                    with contextlib.suppress(Exception), self._lock_for(mission.id):
+                        self._settle_repair_cancel(self.ms.get_mission(mission.id))
 
     def _classify_and_apply(self, mission: Mission, reason: str) -> None:
         manifest = host = post = None
@@ -1999,7 +1997,7 @@ class Supervisor:
                     if (mission.grant().on_verify_fail == "rollback" and mission.checkpoint_id
                             and not rechecking):                            # a "Check again" that fails holds it again, never rolls back
                         target = "rollback_pending"
-            except Exception as exc:                      # noqa: BLE001 - a verifier that breaks is a failed verification
+            except Exception as exc:                      # a verifier that breaks is a failed verification
                 log.exception("verifier for %s raised", mission_id)
                 summary = {"event": "verify.error", "error": type(exc).__name__}
                 flags = "partially_applied"
@@ -2133,7 +2131,7 @@ class Supervisor:
                 self._clear_waiting(mission.id)
             except (StartDeferred, ProposalOnly) as exc:
                 self._start_waits(mission.id, exc)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 -- any start failure is recorded on the mission
                 self._start_failed(mission.id, exc)
         if self.mutating_ready:
             self._start_approved_repairs(ready)
@@ -2323,7 +2321,7 @@ class Supervisor:
                 with self._lock_for(mission.id):
                     if self._adopt(mission, reason, only_if_live=mission.status != "investigating"):
                         acted.append(mission.id)
-            except Exception as exc:  # one mission whose session cannot be proven dead must not block the others
+            except Exception as exc:  # noqa: BLE001 -- one mission whose session cannot be proven dead must not block the others
                 # `_adopt` registered the run before killing, so it stays tracked in `killing`: the poll loop keeps
                 # retrying, and the mission is not moved on until containment says the session is empty.
                 log.warning("recovering mission %s failed: %s", mission.id, type(exc).__name__)
@@ -2341,7 +2339,7 @@ class Supervisor:
         try:
             if self._attempts(mission.id) == 0:
                 leases.release_after_proven_dead(self.store, mission.id, "no session was ever issued: the leases were a pre-start reservation")
-        except Exception:                                  # noqa: BLE001 - recovery of one mission never blocks the others
+        except Exception:                                  # recovery of one mission never blocks the others
             log.exception("could not release the pre-start leases of %s", mission.id)
 
     def _recover_repair(self, mission: Mission) -> None:

@@ -28,7 +28,11 @@ from planet_express.missions.containment_cgroup import (
     CgroupContainment,
     cgroup2_mountpoint,
 )
-from planet_express.missions.hooks import claude_code_argv, install_claude_code, policy_for
+from planet_express.missions.hooks import (
+    claude_code_argv,
+    install_claude_code,
+    policy_for,
+)
 from planet_express.missions.launcher.cgroup_tree import ensure_tree
 from planet_express.missions.launcher.config import HELPER_PATH
 from planet_express.missions.launcher.preflight import PreflightReport, run_preflight
@@ -66,7 +70,7 @@ class MissionRunner:
         if self.prepare is not None:
             try:
                 log.info("Mission cgroup tree: %s", self.prepare() or "already in place")
-            except Exception as exc:         # the preflight reports what is then missing and the host is proposal-only
+            except Exception as exc:         # noqa: BLE001 -- the preflight reports what is then missing and the host is proposal-only
                 log.warning("Could not prepare the mission cgroup tree: %s", exc)
         # The socket first: a session restarted by recover() may call it straight away.
         if self.worker_server is not None:
@@ -79,7 +83,7 @@ class MissionRunner:
             try:
                 broker.start_core()
                 log.info("PE's own model calls go through the model broker")
-            except Exception:                  # noqa: BLE001 -- v3 then uses its direct provider (LLM_PROVIDER); missions are unaffected
+            except Exception:                  # v3 then uses its direct provider (LLM_PROVIDER); missions are unaffected
                 log.exception("the model broker's Core channel did not start; PE's own model calls use LLM_PROVIDER directly")
         for step in self.startup:
             try:
@@ -95,7 +99,7 @@ class MissionRunner:
             if broker is not None:              # no runner will be left to stop it: v3 must fall back, not use an orphan (review)
                 try:
                     broker.shutdown()
-                except Exception:               # noqa: BLE001
+                except Exception:
                     log.exception("the model broker did not shut down after a failed start")
             raise
         self._thread = threading.Thread(target=self._loop, daemon=True, name="mission-runner")
@@ -131,7 +135,7 @@ class MissionRunner:
             if broker_shutdown is not None:
                 try:
                     broker_shutdown()
-                except Exception:                                # noqa: BLE001
+                except Exception:
                     log.exception("the model broker did not shut down cleanly")
 
 
@@ -338,7 +342,7 @@ def build_mission_runner(
             controls = build_repair_controls(store, cfg, repair_wiring, containment=containment, broker=tool_broker,
                                              stacks_root=stacks_root, enabled=enabled or (lambda: cfg.enabled),
                                              model_broker=model_broker)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- repair missions are optional: the rest of mission control still runs
             log.warning("Repair missions are not available: %s: %s", type(exc).__name__, exc)
         else:
             verifier, checkpoint = controls.verifier, controls.checkpoint
@@ -405,6 +409,6 @@ def start_mission_runner(store: Store, cfg, **kwargs) -> MissionRunner | None:
         if runner is not None:
             runner.start()
         return runner
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- mission control is optional: Core runs without it
         log.warning("Mission control not started: %s", exc)
         return None

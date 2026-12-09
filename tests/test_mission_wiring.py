@@ -25,8 +25,8 @@ def cfg(**kw):
 def test_config_defaults_and_bounds():
     c = MissionsConfig()
     assert c.tool_sites == {} and not hasattr(c, "protected")
-    for bad in (dict(tool_sites={"x": {"a": "ftp://h"}}), dict(tool_sites={"x": {"a": "http://u:p@h/"}}),
-                dict(tool_secret_env={"Arr": "ARR"}), dict(tool_secret_env={"arr": "PE_TOKEN"})):
+    for bad in ({"tool_sites": {"x": {"a": "ftp://h"}}}, {"tool_sites": {"x": {"a": "http://u:p@h/"}}},
+                {"tool_secret_env": {"Arr": "ARR"}}, {"tool_secret_env": {"arr": "PE_TOKEN"}}):
         with pytest.raises(ValueError):
             MissionsConfig(**bad)
 

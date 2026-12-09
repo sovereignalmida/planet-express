@@ -743,6 +743,7 @@ def test_a_failing_adguard_update_is_rolled_back_from_the_local_image(tmp_path):
 
 def test_a_long_digest_is_cut_at_a_line_so_no_html_tag_is_left_open():
     import re
+
     import casa_zoidberg as z
     results = [{"stack": f"stack{i}", "service": "x" * 40, "status": "needs_attention", "reason": "r"} for i in range(40)]
     text = z.summarize_pass(results, limit=600)

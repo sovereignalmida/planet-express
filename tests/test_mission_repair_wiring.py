@@ -102,7 +102,7 @@ def test_missions_disabled_constructs_nothing(tmp_path):
 
 
 def test_a_control_that_cannot_be_built_leaves_the_host_without_repair_but_with_observe_and_propose(tmp_path, monkeypatch):
-    import planet_express.missions.assembly as assembly
+    from planet_express.missions import assembly
     store, _ = make_store(tmp_path)
     stacks = stacks_tree(tmp_path)
 

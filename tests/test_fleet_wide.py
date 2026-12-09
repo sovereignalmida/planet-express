@@ -12,13 +12,25 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_fleet_ssh import INFO, LINUX_METRICS, _container, _hosts_page, _inventory, _record  # noqa: E402
+from test_fleet_ssh import (
+    INFO,
+    LINUX_METRICS,
+    _container,
+    _hosts_page,
+    _inventory,
+    _record,
+)
 
-import dashboard_data  # noqa: E402
-from config_schema import HostEntry  # noqa: E402
-from planet_express.application import fleet_collector as fc  # noqa: E402
-from planet_express.application.multi_host import Fleet, local_card, remote_stacks, ssh_card  # noqa: E402
-from planet_express.integrations import ssh_hosts  # noqa: E402
+import dashboard_data
+from config_schema import HostEntry
+from planet_express.application import fleet_collector as fc
+from planet_express.application.multi_host import (
+    Fleet,
+    local_card,
+    remote_stacks,
+    ssh_card,
+)
+from planet_express.integrations import ssh_hosts
 
 
 def test_a_host_without_docker_says_what_it_is_from_the_metrics_read():

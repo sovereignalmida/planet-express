@@ -115,7 +115,9 @@ class FleetCollector:
         self._local: str | None = None
 
     def previous(self) -> dict[str, dict]:
-        from planet_express.application.multi_host import load_hosts_file      # one reader for the format, the page's
+        from planet_express.application.multi_host import (
+            load_hosts_file,  # one reader for the format, the page's
+        )
         return load_hosts_file(self.path)
 
     def collect(self) -> dict:
@@ -132,7 +134,7 @@ class FleetCollector:
             try:
                 results[entry.ssh] = read_host(entry.ssh, local_id=self._local, read=self._read, now=self._clock,
                                                docker=entry.docker)
-            except Exception as exc:  # noqa: BLE001 -- one host's surprise must not stop the others
+            except Exception as exc:  # one host's surprise must not stop the others
                 log.exception("fleet read of %s failed", entry.ssh)
                 results[entry.ssh] = {"error": f"the read failed unexpectedly ({type(exc).__name__})", "cause": "no_contact"}
 
@@ -170,13 +172,13 @@ class FleetCollector:
         engine = None
         try:
             engine = ssh_hosts.parse_info(self._run_local(ssh_hosts.READ_COMMANDS["info"])).__dict__
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 -- the engine reading is optional: the metrics still go out
             pass
         return {"read_at": now, "attempted_at": now, "metrics": metrics, "engine": engine, "error": None, "cause": None}
 
     def _run_local(self, command: str) -> str:
         proc = subprocess.run(["sh", "-c", command], capture_output=True, timeout=ssh_hosts.TIMEOUT_S, stdin=subprocess.DEVNULL,
-                              env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/"), "LANG": "C"})
+                              env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/"), "LANG": "C"}, check=False)
         if proc.returncode != 0:
             raise RuntimeError(f"exit {proc.returncode}")
         return (proc.stdout or b"")[: ssh_hosts.MAX_OUTPUT].decode("utf-8", "replace")
@@ -190,7 +192,7 @@ class FleetCollector:
                 data = self.collect()
                 if self.after is not None:
                     self.after(data)
-            except Exception:  # noqa: BLE001 -- the loop must outlive any one pass
+            except Exception:  # the loop must outlive any one pass
                 log.exception("fleet collection pass failed")
             # Every COLLECT_INTERVAL_S from the start of a pass, not from its end: a slow host must not stretch every other host's
             # interval past the two minutes after which a reading reads as stale (Codex, release A).

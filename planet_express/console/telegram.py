@@ -12,8 +12,7 @@ import re
 import threading
 from collections.abc import Callable
 
-from planet_express.console import execution as execution_mod
-from planet_express.console import plan as plan_mod
+from planet_express.console import execution as execution_mod, plan as plan_mod
 from planet_express.console.api import ConsoleApi, ConsoleApiError
 from planet_express.console.store import ConsoleStore, Conversation
 

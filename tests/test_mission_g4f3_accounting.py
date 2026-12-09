@@ -18,11 +18,10 @@ from planet_express.integrations.rpc import RpcError
 from planet_express.missions.sessions import SessionRow
 from planet_express.missions.tools import ToolBroker
 
-
 # ── tools ────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_concurrent_calls_cannot_overshoot_the_tool_call_budget(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path, budgets={"tool_calls": 2})
+    ms, m, broker, sess, _http, _ = setup(tmp_path, budgets={"tool_calls": 2})
     real = broker.http
 
     def slow(method, url, headers, timeout):
@@ -57,14 +56,14 @@ def test_a_second_broker_reads_the_same_tally_from_the_log(tmp_path):
 
 
 def test_an_event_a_session_could_write_never_counts_toward_the_budget(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path, budgets={"tool_calls": 2})
+    ms, m, broker, sess, _http, _ = setup(tmp_path, budgets={"tool_calls": 2})
     for _ in range(5):                                      # the worker's own tool notes, shaped like the broker's
         ms.append_event(m.id, "tool", "worker", {"event": "tool.invoke", "bytes": 10**9, "session": sess.id})
     assert broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})["ok"]
 
 
 def test_the_budget_check_does_not_scan_the_log_on_every_call(tmp_path):
-    ms, m, broker, sess, http, _ = setup(tmp_path)
+    ms, m, broker, sess, _http, _ = setup(tmp_path)
     broker.invoke(sess, "arr.queue_item", {"app": "sonarr", "id": 1})                  # the tally is loaded once
     statements = []
     real = ms.store._connect

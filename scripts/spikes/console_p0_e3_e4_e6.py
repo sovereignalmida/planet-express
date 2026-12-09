@@ -4,8 +4,18 @@ Throwaway spike; stand-in model, no cost. Reuses the stand-in server of console_
 
     python3 scripts/spikes/console_p0_e3_e4_e6.py --claude /usr/local/bin/claude
 """
-import argparse, json, os, signal, subprocess, sys, tempfile, threading, time, uuid
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
 from http.server import ThreadingHTTPServer
+
 sys.path.insert(0, os.path.dirname(__file__))
 import console_p0_e1_e2 as base
 
@@ -130,8 +140,8 @@ def e4(claude, url, home, work):
 def e6(claude, url, home, work):
     """A PreToolUse hook that denies Bash must still deny it on a resumed turn."""
     hook = os.path.join(home, "hook.py"); log = os.path.join(home, "hook.log")
-    open(hook, "w").write("import json,sys\nd=json.load(sys.stdin)\nopen(%r,'a').write(d.get('tool_name','?')+'\\n')\n"
-                          "print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'deny' if d.get('tool_name')=='Bash' else 'allow','permissionDecisionReason':'spike'}}))\n" % log)
+    open(hook, "w").write(f"import json,sys\nd=json.load(sys.stdin)\nopen({log!r},'a').write(d.get('tool_name','?')+'\\n')\n"
+                          "print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'deny' if d.get('tool_name')=='Bash' else 'allow','permissionDecisionReason':'spike'}}))\n")
     settings = json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{sys.executable} {hook}"}]}]}})
     sid = str(uuid.uuid4())
     common = ["--settings", settings, "--output-format", "stream-json", "--verbose", "--max-turns", "3", "--permission-mode", "bypassPermissions"]

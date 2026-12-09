@@ -15,7 +15,14 @@ from ..canonical import CanonicalError, loads_strict
 from ..models import Mission, VerificationPlan
 from ..resources import BadResource, canon
 from ..store import MissionStore, grant_resources
-from .baseline import Finding, TooManyFindings, host_wide, in_scope, new_findings, normalize
+from .baseline import (
+    Finding,
+    TooManyFindings,
+    host_wide,
+    in_scope,
+    new_findings,
+    normalize,
+)
 from .checks import CheckEnv, run_check
 from .plan import (
     CheckResult,

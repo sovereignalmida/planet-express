@@ -12,8 +12,8 @@ helper = load_helper()
 
 
 def conf(**over):
-    body = dict(uid_min=61000, uid_max=61999, core_uid=1000, core_gid=1000, cgroup_root="/sys/fs/cgroup/pe/sessions",
-                workspace_root="/var/lib/pe/ws", sock_root="/run/pe-socks", pids_max=512)
+    body = {"uid_min": 61000, "uid_max": 61999, "core_uid": 1000, "core_gid": 1000, "cgroup_root": "/sys/fs/cgroup/pe/sessions",
+                "workspace_root": "/var/lib/pe/ws", "sock_root": "/run/pe-socks", "pids_max": 512}
     body.update(over)
     return LaunchConf(**body)
 
@@ -28,9 +28,9 @@ def test_what_core_side_setup_renders_is_what_the_helper_accepts(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    dict(uid_min=0), dict(uid_max=500), dict(core_uid=61500), dict(uid_min=True), dict(pids_max=-1),
-    dict(cgroup_root="rel"), dict(workspace_root="/a/../b"), dict(sock_root="/"), dict(sock_root="/var/lib/pe/ws"),
-    dict(cgroup_root="/a\0b"), dict(uid_max=2**31),
+    {"uid_min": 0}, {"uid_max": 500}, {"core_uid": 61500}, {"uid_min": True}, {"pids_max": -1},
+    {"cgroup_root": "rel"}, {"workspace_root": "/a/../b"}, {"sock_root": "/"}, {"sock_root": "/var/lib/pe/ws"},
+    {"cgroup_root": "/a\0b"}, {"uid_max": 2**31},
 ])
 def test_the_core_side_model_and_the_helper_refuse_the_same_bad_configs(tmp_path, bad):
     with pytest.raises(ConfError):
@@ -258,7 +258,7 @@ def test_drop_privileges_still_refuses_when_root_can_be_regained(monkeypatch):
     monkeypatch.setattr(helper.os, "setresuid", lambda *a: None)
     monkeypatch.setattr(helper.os, "getresuid", lambda: (61001,) * 3)
     monkeypatch.setattr(helper.os, "getresgid", lambda: (61001,) * 3)
-    monkeypatch.setattr(helper.os, "getgroups", lambda: [])
+    monkeypatch.setattr(helper.os, "getgroups", list)
     monkeypatch.setattr(helper.os, "setuid", lambda uid: None)          # setuid(0) "worked": root was not dropped
     with pytest.raises(helper.Refused, match="root regained"):
         helper.drop_privileges(61001, 61001)

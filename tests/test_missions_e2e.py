@@ -5,7 +5,6 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from missions_helpers import make_store
@@ -247,7 +246,7 @@ def test_an_injected_containment_is_trusted_and_gets_no_gate_unless_one_is_passe
     store, _ = make_store(tmp_path)
     runner = build_mission_runner(store, cfg(), containment=FakeContainment())
     assert runner.supervisor.preflight_fn is None and runner.supervisor.socket_provider is None
-    gate = lambda: None                                   # noqa: E731 -- stands in for the preflight
+    gate = lambda: None                                   # stands in for the preflight
     assert build_mission_runner(store, cfg(), containment=FakeContainment(),
                                 preflight=gate).supervisor.preflight_fn is gate
 

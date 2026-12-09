@@ -19,6 +19,7 @@ never 0, the T48 rule.
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 from dataclasses import dataclass
@@ -228,7 +229,7 @@ def _num(s: str) -> float | None:
         v = float(s)
     except ValueError:
         return None
-    return v if v == v and v not in (float("inf"), float("-inf")) else None
+    return v if math.isfinite(v) else None                       # not NaN, not infinite
 
 
 def parse_metrics(text: str) -> dict:

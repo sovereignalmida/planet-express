@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Console phase 0: can a turn plant settings that govern the NEXT turn? A hook in the state dir's settings.json is the probe. (throwaway)"""
-import json, os, subprocess, sys, tempfile, uuid
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
 sys.path.insert(0, os.path.dirname(__file__))
 import console_p0_e3_e4_e6 as e
 

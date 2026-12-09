@@ -248,7 +248,7 @@ def test_what_an_option_will_not_touch_must_fit_the_grant_it_becomes_part_of():
 
 
 # ── only the checks this host can run (rc14.1, live M-19: an exec_probe on a host with an empty exec allowlist) ──────
-from planet_express.missions.verify.checks import Availability, CheckEnv, availability  # noqa: E402
+from planet_express.missions.verify.checks import Availability, CheckEnv, availability
 
 EXEC = {"id": "prowlarr-responds", "check": "exec_probe", "params": {"container": "CASA_PROWLARR", "argv": ["curl", "-sf", "http://localhost:9696/ping"]}}
 

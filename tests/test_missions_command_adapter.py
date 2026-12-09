@@ -8,7 +8,6 @@ import sys
 import time
 from types import SimpleNamespace
 
-import missions_helpers
 import pytest
 
 from planet_express.missions.adapters.command import (
@@ -115,10 +114,10 @@ def parts(tmp_path):
     cont.tmp = tmp_path
 
     def build(mode="ok", **kw):
-        opts = dict(argv=[sys.executable, str(script), mode],
-                    worker_socket="/run/test/worker.sock", max_output_bytes=64 * 1024,
-                    environ={"PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "sk-should-not-leak",
-                             "KEEP_ME": "yes"})
+        opts = {"argv": [sys.executable, str(script), mode],
+                    "worker_socket": "/run/test/worker.sock", "max_output_bytes": 64 * 1024,
+                    "environ": {"PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "sk-should-not-leak",
+                             "KEEP_ME": "yes"}}
         opts.update(kw)
         return CommandRuntime(cont, **opts)
 
@@ -199,7 +198,7 @@ def test_token_is_on_an_inherited_fd_only(parts):
     rt = parts.build()
     cs, h = start(rt, parts.cont)
     run_to_exit(rt, h, parts.cont, cs)
-    argv, env, cwd, delivered = parts.cont.spawned[0]
+    argv, env, _cwd, delivered = parts.cont.spawned[0]
     assert TOKEN not in " ".join(argv) and TOKEN not in json.dumps(env)
     assert env["PE_SESSION_TOKEN_FD"] == "3" and TOKEN not in env.values()     # the launcher's fixed fd map
     assert delivered == TOKEN                                                  # handed over in the spec, not the env
@@ -265,7 +264,7 @@ def test_missing_result_is_an_error(parts):
 
 def test_collect_refuses_while_the_session_is_not_provably_empty(parts):
     rt = parts.build("hang")
-    cs, h = start(rt, parts.cont)
+    _cs, h = start(rt, parts.cont)
     try:
         with pytest.raises(RuntimeError):
             rt.collect(h)

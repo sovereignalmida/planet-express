@@ -10,7 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
 import pytest
-from test_missions_dashboard import detail, mission, token, web  # noqa: F401  (the fixture and its helpers)
+from test_missions_dashboard import (  # noqa: F401  (the fixture and its helpers)
+    detail,
+    mission,
+    token,
+    web,
+)
 from test_scruffy_routes import PASSPHRASE
 
 H = "a" * 64
@@ -65,7 +70,7 @@ def test_no_card_for_an_observe_mission_or_when_the_card_is_unavailable(web):
 
 @pytest.mark.parametrize("status", ["needs_operator", "recovery_required", "rollback_pending"])
 def test_a_mission_that_needs_the_operator_offers_rollback_and_cancel_and_nothing_else(web, status):
-    client, core, _ = repair(web, status=status, warnings=[], required=[])
+    client, _core, _ = repair(web, status=status, warnings=[], required=[])
     page = client.get("/missions/M-2").get_data(as_text=True)
     assert 'action="/missions/M-2/rollback"' in page and 'name="ack_drift"' in page and 'action="/missions/M-2/cancel"' in page
     assert "/resume" not in page and "/takeover" not in page and "TRIPWIRE" not in page
@@ -80,7 +85,7 @@ def test_the_resume_and_takeover_routes_are_gone(web):
 
 @pytest.mark.parametrize("action", ["approve", "deny", "rollback"])
 def test_every_action_needs_csrf_and_a_signed_in_session(web, action):
-    client, core, now = web
+    client, core, _now = web
     assert client.post(f"/missions/M-2/{action}").status_code == 400
     assert client.post(f"/missions/M-2/{action}", data={"csrf_token": "wrong"}).status_code == 400
     assert core.methods() == []
@@ -155,8 +160,8 @@ def test_a_completed_repair_with_a_checkpoint_offers_undo_and_one_without_does_n
     assert 'action="/missions/M-2/rollback"' not in page
 
 
-def test_the_standing_grants_page_is_gone(web):  # noqa: F811
+def test_the_standing_grants_page_is_gone(web):
     """4.2 removed standing grants (they never had an effect: nothing attached one to a mission)."""
-    client, core, _ = web
+    client, _core, _ = web
     assert client.get("/missions/standing").status_code == 404
     assert "STANDING GRANTS" not in client.get("/missions").get_data(as_text=True)

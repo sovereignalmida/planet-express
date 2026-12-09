@@ -137,4 +137,4 @@ def load(path: str = CONF_PATH) -> LaunchConf:
         os.close(fd)
 
 
-__all__ = ["CONF_PATH", "DEFAULT_UID_RANGE", "SESSION_GROUP", "SESSION_SUDOERS_PATH", "SYSTEMD_DYNAMIC_UIDS", "HELPER_PATH", "SUDOERS_PATH", "mos_conf_path", "mos_helper_store_path", "mos_launcher_paths", "ancestor_problem", "ConfError", "LaunchConf", "load"]
+__all__ = ["CONF_PATH", "DEFAULT_UID_RANGE", "HELPER_PATH", "SESSION_GROUP", "SESSION_SUDOERS_PATH", "SUDOERS_PATH", "SYSTEMD_DYNAMIC_UIDS", "ConfError", "LaunchConf", "ancestor_problem", "load", "mos_conf_path", "mos_helper_store_path", "mos_launcher_paths"]

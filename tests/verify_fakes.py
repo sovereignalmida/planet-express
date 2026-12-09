@@ -81,8 +81,8 @@ def http_ok(body=b"hello"):
 
 
 def check_env(run=None, **over):
-    kw = dict(run=run or FakeRun(), http=http_ok(), exec_allowlist=frozenset(), sleep=lambda s: None,
-              backstop_grace_s=0.5, regex_deadline_s=2.0)
+    kw = {"run": run or FakeRun(), "http": http_ok(), "exec_allowlist": frozenset(), "sleep": lambda s: None,
+              "backstop_grace_s": 0.5, "regex_deadline_s": 2.0}
     kw.update(over)
     return CheckEnv(**kw)
 

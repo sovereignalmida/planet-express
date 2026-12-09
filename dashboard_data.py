@@ -192,7 +192,7 @@ def settling_reason() -> str | None:
     if now - _settling_cache[0] >= _SETTLING_TTL_SECONDS:
         try:
             _settling_cache = (now, boot_settle.settling_reason())
-        except Exception:
+        except Exception:  # noqa: BLE001 -- a broken settling probe never shows a banner
             _settling_cache = (now, None)          # a broken probe never shows a banner
     return _settling_cache[1]
 
@@ -224,7 +224,7 @@ def summarize_pipeline_status(core=None) -> dict:
             if isinstance(live, dict) and isinstance(live.get("state"), str):
                 return {"state": live["state"], "changing": live.get("changing"), "maintenance": live.get("maintenance"),
                         "pending_plan_id": None, "updated_at": None, "settling": settling}
-        except Exception:  # noqa: BLE001 -- Core down: the file still says something
+        except Exception:  # noqa: BLE001, S110 -- Core down: the file still says something
             pass
     status = load_status()
     if not status:
@@ -375,7 +375,7 @@ def summarize_remote_hosts() -> dict | None:
     try:
         from planet_express.application.multi_host import remote_summary
         return remote_summary(config.MULTI_HOST, config.STATE_HOSTS)
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("could not summarise the other hosts", exc_info=True)
         return None
 
@@ -385,7 +385,7 @@ def summarize_remote_stacks() -> list:
     try:
         from planet_express.application.multi_host import remote_stacks
         return remote_stacks(config.MULTI_HOST, config.STATE_HOSTS)
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("could not summarise the other hosts' stacks", exc_info=True)
         return []
 

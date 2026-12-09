@@ -115,7 +115,7 @@ def test_http_connection_errors_and_timeouts_fail():
 
 
 class _Echo(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):                                                 # noqa: N802
+    def do_GET(self):
         body = json.dumps({"host": self.headers.get("Host"), "path": self.path}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -132,7 +132,7 @@ def test_http_resolve_override_connects_to_the_address_but_sends_the_real_host()
     try:
         port = server.server_address[1]
         r = run_check(chk("http", url=f"http://app.example.test:{port}/p?q=1", resolve_to="127.0.0.1", consecutive=2,
-                          interval_s=0, expect_body='"host": "app.example.test:%d"' % port), check_env(http=default_http))
+                          interval_s=0, expect_body=f'"host": "app.example.test:{port}"'), check_env(http=default_http))
         assert r.ok, r.detail
         resp = default_http(SimpleNamespace(scheme="http", host="app.example.test", port=port, target="/p",
                                             resolve_to="127.0.0.1", timeout_s=3.0, max_body=10))
@@ -470,7 +470,7 @@ def test_ipv6_url_is_probed_with_a_bracketed_host_header():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         port = server.server_address[1]
-        r = run_check(chk("http", url=f"http://[::1]:{port}/", consecutive=1, expect_body='"host": "[::1]:%d"' % port),
+        r = run_check(chk("http", url=f"http://[::1]:{port}/", consecutive=1, expect_body=f'"host": "[::1]:{port}"'),
                       check_env(http=default_http))
         assert r.ok, r.detail
     finally:

@@ -90,7 +90,7 @@ def test_every_edge_matches_table(tmp_path, frm, to):
         transition(store, m.id, to, "operator:me")
         assert ms.get_mission(m.id).status == to
         last = ms.events(m.id)[-1]
-        assert last.kind == "state" and '"to": "%s"' % to in last.body_json
+        assert last.kind == "state" and f'"to": "{to}"' in last.body_json
         assert (ms.get_mission(m.id).closed_at is not None) == (to in TERMINAL)
     else:
         with pytest.raises(IllegalTransition):

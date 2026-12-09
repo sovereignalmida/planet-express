@@ -7,7 +7,15 @@ A stand-in Messages API (no model, no cost) records every request the real `clau
 
     python3 scripts/spikes/console_p0_e1_e2.py --claude /usr/local/bin/claude
 """
-import argparse, json, os, subprocess, sys, tempfile, threading, time, uuid
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -104,10 +112,10 @@ def main():
 
     # ---- E1: resume across processes, different key each turn
     FAKE.requests.clear()
-    c1, l1, e1 = run_turn(args.claude, base, home, work, "access-code-ONE", "Remember the word PINEAPPLE. Say ok.",
+    c1, l1, _e1 = run_turn(args.claude, base, home, work, "access-code-ONE", "Remember the word PINEAPPLE. Say ok.",
                           ["--session-id", sid, "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
     n1 = len(FAKE.requests)
-    c2, l2, e2 = run_turn(args.claude, base, home, work, "access-code-TWO", "What word did I ask you to remember?",
+    c2, _l2, e2 = run_turn(args.claude, base, home, work, "access-code-TWO", "What word did I ask you to remember?",
                           ["--resume", sid, "--output-format", "stream-json", "--verbose"])
     turn2 = [b for (_, p, k, b) in FAKE.requests[n1:] if b.get("messages") and "count_tokens" not in p]
     keys_t1 = {k for (_, _, k, _) in FAKE.requests[:n1]}; keys_t2 = {k for (_, _, k, _) in FAKE.requests[n1:]}
@@ -121,7 +129,7 @@ def main():
     # a resume from a different working directory (what happens if the workspace moves)
     other = tempfile.mkdtemp(prefix="pe-p0-other-")
     n2 = len(FAKE.requests)
-    c3, l3, e3 = run_turn(args.claude, base, home, other, "access-code-THREE", "again", ["--resume", sid])
+    c3, _l3, e3 = run_turn(args.claude, base, home, other, "access-code-THREE", "again", ["--resume", sid])
     results["E1"]["resume_from_other_cwd_kept_context"] = any(
         "PINEAPPLE" in messages_text(b) for (_, p, k, b) in FAKE.requests[n2:] if "count_tokens" not in p)
     results["E1"]["resume_from_other_cwd_exit"] = c3

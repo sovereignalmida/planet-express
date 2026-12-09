@@ -11,8 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from repair_fakes import build
 
-from planet_express.missions import leases
-from planet_express.missions import supervisor as sup_mod
+from planet_express.missions import leases, supervisor as sup_mod
 from planet_express.missions.store import NoFreeUid
 
 

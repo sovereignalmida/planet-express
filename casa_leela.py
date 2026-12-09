@@ -1309,7 +1309,7 @@ def check_other_hosts() -> list[OtherHost]:
     try:
         from planet_express.application import remote_health
         return [OtherHost(**host) for host in remote_health.assess(config.MULTI_HOST, config.STATE_HOSTS)]
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.exception("could not assess the other hosts")
         return []
 

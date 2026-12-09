@@ -10,7 +10,17 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from verify_fakes import CLEAN, HTTP, FakeRun, build, http_ok, media_down, photos_down, result_events, snapshot
+from verify_fakes import (
+    CLEAN,
+    HTTP,
+    FakeRun,
+    build,
+    http_ok,
+    media_down,
+    photos_down,
+    result_events,
+    snapshot,
+)
 
 from planet_express.missions.checkpoint import CheckpointCorrupt, CheckpointError
 from planet_express.missions.supervisor import Supervisor
@@ -252,11 +262,11 @@ def test_disabled_and_wrong_state_run_nothing(tmp_path):
     rig = build(tmp_path / "b", status="executing")
     with pytest.raises(VerifyRefused):
         verified(rig)
-    assert Verifier(missions=rig.ms, checkpoint=rig.svc, scan=lambda: {}, env=rig.check_env).enabled is False
+    assert Verifier(missions=rig.ms, checkpoint=rig.svc, scan=dict, env=rig.check_env).enabled is False
 
 
 def test_results_are_events_redacted_and_bounded(tmp_path):
-    secret_http = lambda req: HttpResponse(200, b"API_KEY=sk-live-HUNTER2 token")       # noqa: E731
+    secret_http = lambda req: HttpResponse(200, b"API_KEY=sk-live-HUNTER2 token")
     rig = build(tmp_path, env_over={"http": secret_http})
     verified(rig)
     events = result_events(rig)

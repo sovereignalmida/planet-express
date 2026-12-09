@@ -187,7 +187,7 @@ class ConfigService:
         draft_data, errors = _draft_bytes(text)
         if errors:
             return self._refused(operator, "invalid", errors=errors)
-        draft, errors = validate_config_text(text)
+        _draft, errors = validate_config_text(text)
         if errors:
             return self._refused(operator, "invalid", errors=errors)
         if not self._state.try_begin_mutation(_MUTATION_OWNER, require_idle=True):

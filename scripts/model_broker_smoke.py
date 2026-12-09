@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-from planet_express.missions.model_broker import BrokerLimits, ModelBroker  # noqa: E402
+from planet_express.missions.model_broker import BrokerLimits, ModelBroker
 
 
 class _Store:
@@ -94,7 +94,7 @@ def main() -> int:
     try:
         run = subprocess.run([args.claude, "-p", "Reply with the single word: ok", "--model", args.model, "--max-turns", "1",
                               "--disallowedTools", "WebFetch,WebSearch"],
-                             env=env, capture_output=True, text=True, timeout=180, cwd=workspace, stdin=subprocess.DEVNULL)
+                             env=env, capture_output=True, text=True, timeout=180, cwd=workspace, stdin=subprocess.DEVNULL, check=False)
     finally:
         usage = broker.usage("S-smoke")
         stop()

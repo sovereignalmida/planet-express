@@ -110,8 +110,8 @@ def test_the_store_refuses_a_plan_the_grant_does_not_name(tmp_path):
 # ── the completion gate ─────────────────────────────────────────────────────
 def passing_result(rig, **over):
     mission = rig.ms.get_mission(rig.mid)
-    body = dict(status="passed", grant_hash=mission.grant_hash, checkpoint_id=mission.checkpoint_id,
-                plan_sha256=rig.plan.hash(), at=1)
+    body = {"status": "passed", "grant_hash": mission.grant_hash, "checkpoint_id": mission.checkpoint_id,
+                "plan_sha256": rig.plan.hash(), "at": 1}
     body.update(over)
     return VerificationResult(**body)
 

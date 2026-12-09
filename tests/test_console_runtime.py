@@ -72,7 +72,7 @@ class Rig:
 
 def test_the_first_turn_is_launched_as_the_agent_with_a_new_session_id_in_its_state_directory(tmp_path):
     rig = Rig(tmp_path, broker=Broker())
-    _handle, workspace, cs = rig.start()
+    _handle, workspace, _cs = rig.start()
     spawned = rig.spawned[0]
     argv, env = spawned["argv"], spawned["env"]
     assert argv[0] == "/usr/local/bin/claude" and argv[1] == "-p" and argv[-2:] == ["--", "why is the media stack slow?"]    # the message is last, after `--`
@@ -314,7 +314,7 @@ def test_a_very_large_stream_still_ends_with_its_result_line(tmp_path):
 
 def test_a_killed_turns_plan_is_not_offered_and_a_start_that_fails_leaves_the_message_waiting(tmp_path):
     rig = Rig(tmp_path, broker=Broker(tokens=500))
-    handle, workspace, cs = rig.start()
+    handle, workspace, _cs = rig.start()
     (workspace / "plan.json").write_text(json.dumps(GOOD_PLAN))
     rig.runtime.cancel(handle)                                                      # killed (a tamper, a crash, a budget)
     assert rig.console.current_plan(rig.conv.id) is None
@@ -418,7 +418,7 @@ def test_plan_format_lists_only_this_hosts_checks_and_a_plan_using_another_is_re
 
 
 # ── rc14.2: a refused plan goes back to the planner, at most twice per operator message ─────────────────────────────────────
-from planet_express.missions.state import CONSOLE_PLAN_RETRY  # noqa: E402
+from planet_express.missions.state import CONSOLE_PLAN_RETRY
 
 
 def _refused_turn(rig, plan=None):
@@ -444,7 +444,7 @@ def test_a_refused_plan_is_handed_back_to_the_agent_by_pe_with_the_reason_then_s
     _refused_turn(rig)                                                           # the retry turn takes it, and is refused again
     msgs = rig.console.messages(rig.conv.id)
     assert msgs[-2].text.startswith("PE refused the corrected plan (") and msgs[-1].role == "core"
-    workspace = _refused_turn(rig)                                               # the second retry: no third
+    _refused_turn(rig)                                                           # the second retry: no third
     last = rig.console.messages(rig.conv.id)[-1]
     assert last.role == "system" and last.text.startswith("The agent's plan was refused (after 2 automatic attempts to have it fixed): option 1")
     assert rig.console.pending(rig.conv.id) is None                              # nothing more is queued: it cannot loop
@@ -457,7 +457,7 @@ def test_the_retry_turns_prompt_is_pes_refusal_and_never_counts_as_the_operator(
     rig = Rig(tmp_path, broker=Broker(tokens=1))
     _refused_turn(rig)
     before = rig.console.get(rig.conv.id).last_activity_at
-    handle, workspace, cs = rig.start()
+    _handle, _workspace, _cs = rig.start()
     assert rig.spawned[-1]["argv"][-1].startswith("PE refused your plan.json: option 1, check 1 (container_state)")
     assert rig.console.get(rig.conv.id).last_activity_at == before
 
