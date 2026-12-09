@@ -23,11 +23,13 @@ from state_models import MonitorSnapshot
 def main() -> None:
     golden = {}
     for name, scan in scans().items():
-        leela_dict = MonitorSnapshot.model_validate(scan).model_dump(mode="json")   # validates the fixture, as Farnsworth does
+        # What 4.5's Leela handed the consumers: each row flattened by model_dump (as_saved), so rows are in model field order
+        # and dict sections (services, backups) keep their order. Checked equal to the fixture, so it is a scan Leela writes.
+        leela_dict = MonitorSnapshot.model_validate(scan).model_dump(mode="json")
         assert leela_dict == scan, f"{name}: the fixture is not a scan Leela writes"
-        golden[name] = {"scan": scan, "outputs": outputs(json.loads(json.dumps(scan)))}
+        golden[name] = {"scan": leela_dict, "outputs": outputs(json.loads(json.dumps(leela_dict)))}
     target = HERE / "data" / "v4_6_parity" / "golden.json"
-    target.write_text(json.dumps(golden, indent=1, sort_keys=True) + "\n")
+    target.write_text(json.dumps(golden, indent=1) + "\n")       # key order kept: Hermes's JSON depends on it
     print(f"wrote {target} ({len(golden)} scans)")
 
 
