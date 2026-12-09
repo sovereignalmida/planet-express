@@ -320,8 +320,9 @@ def test_toctou_file_replaced_by_another_file(tmp_path):
     class Swap(_Hooks):
         def before_capture(self, planned):
             target = Path(next(p.real for p in planned if p.real.endswith(".env")))
-            target.unlink()
-            target.write_text("a different file\n")
+            fresh = target.with_name(target.name + ".new")      # renamed over it: a new inode for certain (unlink-then-write
+            fresh.write_text("a different file\n")              # can reuse the old inode number, as ext4 on CI did)
+            os.replace(fresh, target)
     env = make_env(tmp_path, hooks=Swap())
     with pytest.raises(ScopeRefused, match="not the file that was validated"):
         env.svc.create(env.mission.id, env.scope)

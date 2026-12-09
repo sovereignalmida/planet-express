@@ -441,8 +441,11 @@ def test_an_outside_env_file_that_changes_before_capture_is_not_covered_not_refu
 
     class Swap(_Hooks):
         def before_capture(self, planned):
-            holder["p"].unlink()
-            holder["p"].write_text("B=2\n")                  # a different file (new inode) by the time it is captured
+            # A different file by the time it is captured. Made beside it and renamed over it, so both exist at once and the
+            # inode must differ: unlink-then-write can be handed the same inode number back (ext4 on the CI runner did).
+            fresh = holder["p"].with_name(".env.new")
+            fresh.write_text("B=2\n")
+            os.replace(fresh, holder["p"])
 
     env = make_env(tmp_path, hooks=Swap())
     holder["p"] = tmp_path / "apps" / "homelink" / ".env"
