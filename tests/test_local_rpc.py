@@ -607,7 +607,7 @@ def test_slow_proposals_cannot_take_the_reserved_decision_worker(server, socket_
         try:
             assert entered.wait(1)
             assert call(socket_path, "proposal.create")["error"]["code"] == "busy"
-            assert call(socket_path, "approval.decide")["result"] == "decided"
+            assert _until_not_busy(socket_path, "approval.decide")["result"] == "decided"   # the slot frees just after its reply
         finally:
             release.set()
         assert first.result()["result"] == "proposed"
@@ -630,15 +630,19 @@ def test_idle_overflow_connection_releases_reserved_slot_quickly(server, socket_
             with connect(socket_path) as idle:  # takes the reserved slot, sends nothing
                 started = time.monotonic()
                 assert_closed(idle)
-                assert time.monotonic() - started < 1.5, "reserved slot must use the short deadline"
+                took = time.monotonic() - started
+                assert took < 1.5, f"reserved slot must use the short deadline (closed after {took:.2f}s)"
             deadline = time.monotonic() + 2
-            result = None
-            while time.monotonic() < deadline:
-                result = call(socket_path, "approval.decide")
+            result, error = {}, None
+            while (left := deadline - time.monotonic()) > 0:
+                try:
+                    result, error = call(socket_path, "approval.decide", timeout=max(left, 0.05)), None
+                except RpcError as exc:     # the slot is being released: the accept loop's "busy" can close mid-send
+                    result, error = {}, exc
                 if result.get("ok"):
                     break
                 time.sleep(0.05)
-            assert result["result"] == "decided"
+            assert result.get("result") == "decided", (result, error)
         finally:
             release.set()
         assert first.result()["ok"]

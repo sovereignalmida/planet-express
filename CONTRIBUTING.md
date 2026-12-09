@@ -7,7 +7,7 @@ python3 -m venv venv
 venv/bin/pip install -r requirements-dev.txt
 ```
 
-`requirements-dev.txt` pulls in `requirements.txt` plus `ruff`. Python 3.11+ is required — the
+`requirements-dev.txt` pulls in `requirements.txt` plus `ruff` and `pytest-xdist`. Python 3.11+ is required — the
 codebase uses newer syntax that older interpreters can't parse (see `deploy.sh`'s own preflight
 check).
 
@@ -17,6 +17,10 @@ check).
 venv/bin/ruff check .
 venv/bin/pytest
 ```
+
+`venv/bin/pytest -n auto` runs the suite across every core: about 4 minutes on four cores, against 11-12 serially.
+A test that writes shared state, such as a file in the source tree or a fixed socket path, must keep it per test
+(`tmp_path`, or the `isolated_widgets` fixture for widget files): parallel workers share the checkout.
 
 Both run in CI (`.github/workflows/ci.yml`) on every push/PR. The test suite is pure-logic only —
 state-schema round-trips, safety-check allow/deny rules, notifier/dashboard/template rendering

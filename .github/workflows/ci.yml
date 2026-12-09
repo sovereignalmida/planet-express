@@ -44,4 +44,4 @@ jobs:
       - name: Test (pytest)
         env:
           CASA_CONFIG: ${{ github.workspace }}/config.example.yaml
-        run: pytest
+        run: pytest -n auto

@@ -16,6 +16,9 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 
 from planet_express.widgets import fetcher, registry
 
+# Tests here write widget files into the package directory: each gets its own copy (conftest).
+pytestmark = pytest.mark.usefixtures("isolated_widgets")
+
 FAKE = {
     "sonarr": {"name": "sonarr", "match": ["linuxserver/sonarr", "hotio/sonarr"]},
     "immich": {"name": "immich", "match": ["immich-app/immich-server"]},

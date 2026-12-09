@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -278,6 +279,18 @@ class ProbeLauncher:
                                "cgroup": str(path)})
 
 
+_SHORT_ROOT = None
+
+
+@pytest.fixture(autouse=True)
+def _short_socket_root(monkeypatch):
+    """Where tree() puts its socket roots: one short directory per test, removed when the test ends."""
+    root = tempfile.mkdtemp(prefix="pe-t-")
+    monkeypatch.setattr(sys.modules[__name__], "_SHORT_ROOT", root)
+    yield
+    shutil.rmtree(root, ignore_errors=True)
+
+
 def tree(tmp_path, **launcher_kw):
     helper, conf = installed(tmp_path)
     root = tmp_path / "cgroot"
@@ -288,8 +301,9 @@ def tree(tmp_path, **launcher_kw):
     ws.mkdir()
     proc = tmp_path / "proc"
     proc.mkdir()
-    socks = tmp_path / "socks"
-    socks.mkdir()
+    # A short root, not under tmp_path: a socket path is capped at 108 bytes (sun_path), and pytest-xdist's
+    # `popen-gwN/` in tmp_path pushed `<socks>/<session>/worker.sock` past it.
+    socks = Path(tempfile.mkdtemp(prefix="pe-socks-", dir=_SHORT_ROOT))
     launcher = ProbeLauncher(root, proc=proc, socks=socks, **launcher_kw)
     c = FsCgroup(root, launcher=launcher, uid_range=(61000, 61999), require_cgroup2=False, sleep=lambda s: None,
                  proc=str(proc), sock_root=str(socks))
@@ -523,6 +537,17 @@ def test_a_socket_root_core_cannot_write_fails_the_host(tmp_path):
     c, launcher, helper, conf, ws = tree(tmp_path)
     report = preflight_with_socks(tmp_path, c, helper, conf, ws, str(tmp_path / "no" / "such"))
     assert not report.ok and launcher.specs == []
+
+
+def test_a_socket_root_too_long_to_bind_says_so(tmp_path):
+    """sun_path holds 108 bytes. The bind error carries no strerror, so the check printed "<root>: None"."""
+    c, _launcher, helper, conf, ws = tree(tmp_path)
+    deep = tmp_path / ("s" * 120)
+    deep.mkdir()
+    report = preflight_with_socks(tmp_path, c, helper, conf, ws, str(deep))
+    detail = next(ch.detail for ch in report.checks if ch.name == "Core can make and bind a per-session socket")
+    assert not report.ok and "None" not in detail and "too long" in detail, detail
+    assert list(deep.iterdir()) == []                          # the half-made session directory is removed
 
 
 def test_the_probe_script_connects_to_the_socket_in_its_directory(tmp_path):

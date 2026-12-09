@@ -289,8 +289,15 @@ class _ProbeSocket:
         self.directory = os.path.join(sock_root, sid)
         os.mkdir(self.directory, 0o700)
         self.server = socket.socket(socket.AF_UNIX)
-        self.server.bind(os.path.join(self.directory, "worker.sock"))
-        self.server.listen(4)
+        try:
+            self.server.bind(os.path.join(self.directory, "worker.sock"))
+            self.server.listen(4)
+        except OSError:
+            # The caller never gets an object to clean up, so a failed bind must not leave the fd or the directory behind
+            # (each preflight run would add another <sock_root>/PREFLIGHT-*/).
+            self.server.close()
+            shutil.rmtree(self.directory, ignore_errors=True)
+            raise
 
     def close(self) -> None:
         self.server.close()
@@ -348,7 +355,7 @@ def run_probe(report: PreflightReport, containment, *, workspace_root: str, sock
             try:
                 sock = _ProbeSocket(sock_root, sid)
             except OSError as exc:
-                detail = f"{sock_root}: {exc.strerror}"
+                detail = f"{sock_root}: {exc.strerror or exc}"     # "AF_UNIX path too long" has no strerror
                 if exc.errno == errno.ENOENT and not os.path.lexists(sock_root):
                     # Gone after a reboot (/run is a tmpfs) on a host set up before setup made it again at every boot.
                     detail += (" (the launcher setup makes it, and remakes it at every boot; run the launcher setup "
