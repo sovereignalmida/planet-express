@@ -19,7 +19,8 @@ venv/bin/pytest
 ```
 
 Use the pinned ruff (`venv/bin/ruff`, from requirements-dev.txt). The rule set is that version's defaults, so another ruff
-version reports different rules, and its `--fix` rewrites files that have nothing to do with your change.
+version would report different rules. pyproject.toml's `required-version` makes any other version refuse to run, so a
+`uvx ruff` or a system ruff tells you so instead of rewriting files that have nothing to do with your change.
 
 `venv/bin/pytest -n auto` runs the suite across every core: about 4 minutes on four cores, against 11-12 serially.
 A test that writes shared state, such as a file in the source tree or a fixed socket path, must keep it per test

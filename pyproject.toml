@@ -1,3 +1,8 @@
+[tool.ruff]
+# The lint rule set is the pinned ruff's own defaults (413 rules in 0.16.0), and another version enables a different set, so
+# any other ruff refuses to run here instead of reporting different findings. Bump this with the pin in requirements-dev.txt.
+required-version = "==0.16.0"
+
 [tool.ruff.lint.isort]
 # This codebase groups multiple names from one module into a single parenthesized
 # import (including PEP 484 explicit re-exports like `X as X`, see per-file-ignores
