@@ -294,7 +294,7 @@ class SetupSession:
         a code from the person's authenticator proves they enrolled it."""
         import segno
 
-        import web_auth
+        from planet_express.application import web_auth
         if not web_auth.OPERATOR_PATTERN.fullmatch(name or ""):
             return {"ok": False, "message": "Use 1-32 lowercase letters, digits, _, . or -."}
         secret = web_auth.new_totp_secret()
@@ -305,7 +305,7 @@ class SetupSession:
         return {"ok": True, "qr": qr, "manual": " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))}
 
     def totp_verify(self, name: str, passphrase: str, code: str) -> dict:
-        import web_auth
+        from planet_express.application import web_auth
         with self._lock:
             pending = self._pending_totp
             if pending is None or pending["name"] != name:

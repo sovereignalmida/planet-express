@@ -250,7 +250,7 @@ def _check_preconditions(b: _Builder) -> None:
 
 
 def _config_content(b: _Builder) -> str:
-    from config_schema import (
+    from planet_express.core.config_schema import (
         AutonomyConfig,
         PlanetExpressConfig,
         SudoAllowlist,

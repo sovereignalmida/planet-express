@@ -6,7 +6,12 @@ import re
 from dataclasses import asdict, dataclass
 
 from planet_express.core.redact import redact
-from state_models import CertError, CertNote, MonitorSnapshot, NfsDiscoveryFailure
+from planet_express.core.state_models import (
+    CertError,
+    CertNote,
+    MonitorSnapshot,
+    NfsDiscoveryFailure,
+)
 
 FINGERPRINT_VERSION = 1
 MAX_IDENTITY_CHARS = 512

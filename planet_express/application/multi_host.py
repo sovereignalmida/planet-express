@@ -9,7 +9,7 @@ import json
 import time
 from dataclasses import dataclass
 
-from config_schema import MultiHostConfig
+from planet_express.core.config_schema import MultiHostConfig
 from planet_express.core.hosts import (
     NOT_PERMITTED,
     HostDetails,
@@ -236,7 +236,7 @@ def other_hosts_text(inventory=None, hosts_file=None, *, wall=time.time) -> str:
     """The other hosts for a Console turn's INVENTORY.md (release C): what Core last read, read-only. PE does not change other
     hosts, so the text says a plan cannot name them (and a plan's scope is checked against this host's stacks only)."""
     if inventory is None or hosts_file is None:
-        import config
+        from planet_express.core import config
         inventory, hosts_file = config.MULTI_HOST, config.STATE_HOSTS
     entries = [e for e in inventory.hosts if e.ssh]
     if not entries:

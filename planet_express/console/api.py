@@ -15,7 +15,6 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from config_schema import MissionConsoleConfig
 from planet_express.console import (
     execution as execution_mod,
     lessons as lessons_mod,
@@ -30,6 +29,7 @@ from planet_express.console.store import (
     clean_text,
     is_closed,
 )
+from planet_express.core.config_schema import MissionConsoleConfig
 from planet_express.memory import store as memory_store
 from planet_express.memory.models import parse_actor
 from planet_express.missions import holds

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-import config
+from planet_express.core import config
 from planet_express.execution import actions, compose_files, runbook as runbooks
 
 log = logging.getLogger("planetexpress.compose_plans")

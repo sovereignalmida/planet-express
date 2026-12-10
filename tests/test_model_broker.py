@@ -694,7 +694,13 @@ def test_an_upstream_timeout_is_recorded_as_the_504_the_client_got(rig):
     broker.start(CS())
     try:
         assert ask(broker)[0].status == 504
-        assert broker.usage("S-1")["tokens"] >= 40      # sent, never answered: the vendor may have billed it, so the worst case is charged
+        # Sent, never answered: the vendor may have billed it, so the worst case is charged. The handler charges just after its
+        # reply is sent (until then the promise sits in `reserved`, which admission counts), so the charge can land a moment
+        # after the client has its 504: wait for it, bounded.
+        deadline = time.monotonic() + 2
+        while broker.usage("S-1")["tokens"] < 40 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert broker.usage("S-1")["tokens"] >= 40
     finally:
         broker.shutdown()
         silent.close()

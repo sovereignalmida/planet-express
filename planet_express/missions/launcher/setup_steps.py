@@ -34,7 +34,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from config_schema import MissionsConfig
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.missions.launcher import pe_launch
 from planet_express.missions.launcher.config import (
     CONF_PATH,

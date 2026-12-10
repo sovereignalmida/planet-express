@@ -19,7 +19,7 @@ from pydantic import (
     model_validator,
 )
 
-from config_schema import MissionsConfig, uid_range_problem
+from planet_express.core.config_schema import MissionsConfig, uid_range_problem
 from planet_express.setup.steps import AbsPath, Name
 
 _MISSIONS_DEFAULTS = MissionsConfig()      # the one source of the defaults, so config, Core and setup cannot drift

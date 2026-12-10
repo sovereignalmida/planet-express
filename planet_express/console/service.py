@@ -14,13 +14,13 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from config_schema import MissionConsoleConfig
 from planet_express.console.store import (
     ConsoleStore,
     Conversation,
     clean_text,
     is_closed,
 )
+from planet_express.core.config_schema import MissionConsoleConfig
 from planet_express.missions import holds
 from planet_express.missions.events import insert_event
 from planet_express.missions.models import Grant

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from state_models import MonitorSnapshot
+from planet_express.core.state_models import MonitorSnapshot
 
 from ..canonical import CanonicalError, loads_strict
 from ..models import Mission, VerificationPlan

@@ -85,7 +85,7 @@ class MosStackOrchestrator:
 
         if stacks_root is None:
             # Import here to avoid circular dependency
-            import config
+            from planet_express.core import config
             stacks_root = config.STACKS_ROOT
 
         self.stacks_root = Path(stacks_root)

@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from planet_express.core.state_models import MonitorSnapshot
 from planet_express.core.store import Store
-from state_models import MonitorSnapshot
 
 from .approval_flow import ApprovalFlow
 from .checkpoint import CheckpointService, CheckpointSettings

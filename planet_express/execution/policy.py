@@ -8,8 +8,8 @@ unknown risk classes and refused targets fail closed.
 
 from dataclasses import dataclass
 
-import config
-from config_schema import AutonomyConfig
+from planet_express.core import config
+from planet_express.core.config_schema import AutonomyConfig
 from planet_express.execution import actions, runbook as runbooks
 
 RISK_LEVELS = ("R0", "R1", "R2", "R3", "R4")

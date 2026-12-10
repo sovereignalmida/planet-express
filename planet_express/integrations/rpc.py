@@ -19,11 +19,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import config
 from planet_express.application.command_service import CommandService, row_summary
+from planet_express.core import config
 from planet_express.core.store import Store, approval_outcome, window_held
 from planet_express.execution import actions
-from telegram_client import TelegramClient
+from planet_express.integrations.telegram_client import TelegramClient
 
 MAX_FRAME = 1024 * 1024
 # After a containers.routers read fails, answer at once for this long rather than tie up another
@@ -993,7 +993,7 @@ def build_core_handlers(
         """The record (4.1): everything changed or looked into, newest first, filtered and paged. Works with missions off
         (approvals, executions, Zoidberg's history); with them on, conversations and missions join it."""
         from planet_express.application import record as record_mod
-        from state_models import UpdateHistory
+        from planet_express.core.state_models import UpdateHistory
         if not isinstance(params, dict) or not {"limit", "offset"} <= set(params) <= {"limit", "offset", "outcome", "nature", "origin"}:
             raise RpcError("Invalid params", "bad_request")
         limit, offset = params["limit"], params["offset"]

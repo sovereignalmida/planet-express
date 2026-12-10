@@ -548,7 +548,7 @@ class DashboardInit(_AtomicFile):
 
     def _modules(self):
         try:
-            import web_auth
+            from planet_express.application import web_auth
             from scripts import dashboard_operators
         except (ImportError, SystemExit) as exc:
             # SystemExit too: an older checkout's dashboard_operators imports `config`, which exits when no config

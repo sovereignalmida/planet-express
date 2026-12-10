@@ -20,7 +20,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from state_models import CertError, MonitorSnapshot
+from planet_express.core.state_models import CertError, MonitorSnapshot
 
 from ..canonical import canonical_json, sha256_hex
 from ..resources import DEFAULT_HOST, BadResource, canon, contains, split

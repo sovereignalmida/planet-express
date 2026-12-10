@@ -27,7 +27,7 @@ import stat
 from collections import deque
 from pathlib import Path
 
-from config_schema import MissionRuntimeConfig
+from planet_express.core.config_schema import MissionRuntimeConfig
 from planet_express.core.redact import redact
 from planet_express.missions.runtime import (
     AgentEvent,

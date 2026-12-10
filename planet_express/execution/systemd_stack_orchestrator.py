@@ -43,7 +43,7 @@ class SystemdStackOrchestrator:
         """
         if stacks_root is None:
             # Import here to avoid circular dependency
-            import config
+            from planet_express.core import config
             stacks_root = config.STACKS_ROOT
 
         self.stacks_root = Path(stacks_root)
@@ -74,8 +74,7 @@ class SystemdStackOrchestrator:
         if not compose_file.exists():
             return False, f"Compose file not found: {compose_file}"
 
-        import config
-
+        from planet_express.core import config
         cmd = [*config.compose_argv(), "-f", str(compose_file), *args]
 
         try:

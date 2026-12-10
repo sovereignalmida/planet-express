@@ -42,7 +42,7 @@ sequential order of those passes leaked in review (see _redact_line).
 import bisect
 import re
 
-import config
+from planet_express.core import config
 
 REDACTED = "[REDACTED]"
 MAX_REDACT_CHARS = 256 * 1024

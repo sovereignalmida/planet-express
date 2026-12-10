@@ -1,5 +1,6 @@
 """Secret patterns and the immutable configuration snapshot, without host I/O."""
 import importlib.util
+import os
 import re
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))  # run alone, too
 
 import config
 from planet_express.core.redact import MAX_REDACT_CHARS, REDACTED, redact
@@ -367,7 +369,9 @@ def test_no_superlinear_path(build):
     import time
 
     text = build()
-    start = time.perf_counter()
+    # CPU time of this thread, not wall time: under a loaded parallel run, wall time counts waiting for a core, and a
+    # superlinear path would be far past the bound in CPU time anyway.
+    start = time.thread_time()
     redact(text)
-    elapsed = time.perf_counter() - start
-    assert elapsed < 5.0, f"{elapsed:.2f}s -- an unbounded regex repetition is back"
+    elapsed = time.thread_time() - start
+    assert elapsed < 5.0, f"{elapsed:.2f}s of CPU -- an unbounded regex repetition is back"

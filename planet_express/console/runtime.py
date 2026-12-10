@@ -17,10 +17,10 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from config_schema import MissionConsoleConfig
 from planet_express.console import lessons as lessons_mod, plan as plan_mod
 from planet_express.console.store import ConsoleStore, clean_text
 from planet_express.console.stream import StreamParser
+from planet_express.core.config_schema import MissionConsoleConfig
 from planet_express.memory import store as memory_store
 from planet_express.missions.runtime import (
     AgentEvent,

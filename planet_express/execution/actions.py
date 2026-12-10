@@ -23,8 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import casa_bender as bender
-import config
-from planet_express.core import docker_state
+from planet_express.core import config, docker_state
 from planet_express.core.redact import redact
 from planet_express.execution.runbook import (
     IMAGE_REFERENCE_MAX,

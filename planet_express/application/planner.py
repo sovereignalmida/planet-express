@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import pydantic
 
 import casa_bender as bender
-import config
+from planet_express.core import config
 from planet_express.execution import actions, runbook as runbooks
 
 log = logging.getLogger("planetexpress.planner")

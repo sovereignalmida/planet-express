@@ -262,7 +262,11 @@ def test_fallback_redact_import_leaves_os_environ_unchanged_and_flags_itself(mon
     monkeypatch.delitem(sys.modules, "planet_express.core.redact", raising=False)
     import planet_express.core as core_pkg
     monkeypatch.setattr(core_pkg, "redact", core_pkg.redact)  # importing rebinds the package attribute; undo it
+    # Forget the loaded config under both of its names (4.7: `config` is an alias of planet_express.core.config), and the
+    # package attribute, so the next import really loads it again.
     monkeypatch.delitem(sys.modules, "config", raising=False)
+    monkeypatch.delitem(sys.modules, "planet_express.core.config", raising=False)
+    monkeypatch.delattr(core_pkg, "config", raising=False)
     monkeypatch.setattr(store, "_redact_fn", None)
     monkeypatch.setattr(store, "_redact_fallback", False)
     assert store._redact("hello") == "hello"
@@ -278,7 +282,11 @@ def test_wrong_explicit_casa_config_is_an_error_and_is_left_alone(monkeypatch, t
     monkeypatch.delitem(sys.modules, "planet_express.core.redact", raising=False)
     import planet_express.core as core_pkg
     monkeypatch.setattr(core_pkg, "redact", core_pkg.redact)  # importing rebinds the package attribute; undo it
+    # Forget the loaded config under both of its names (4.7: `config` is an alias of planet_express.core.config), and the
+    # package attribute, so the next import really loads it again.
     monkeypatch.delitem(sys.modules, "config", raising=False)
+    monkeypatch.delitem(sys.modules, "planet_express.core.config", raising=False)
+    monkeypatch.delattr(core_pkg, "config", raising=False)
     monkeypatch.setattr(store, "_redact_fn", None)
     with pytest.raises((Exception, SystemExit)):
         store._redact("x")

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The shared modules moved into the package (internal; no operator action).** `state_models`, `config`, `config_io`,
+  `config_schema`, `notifier`, `telegram_client`, `casa_llm` (now `llm`) and `web_auth` moved into `planet_express/`
+  (`core/`, `integrations/` and `application/`), and the package imports them from there. Their old top-level names still
+  work until v5 as aliases of the moved modules: `import config` gives `planet_express.core.config` itself. Systemd units,
+  `deploy.sh`, scripts and `casa_leela.py --status` are unchanged, and so are the default state, log and data directories.
+  The package no longer imports any top-level module except the `casa_bender` and `casa_leela` agents, which move in 4.8.
+  Spec: `docs/designs/v4.7-package-the-shared-modules.md`.
+
 ## [4.6.0] - 2026-12-10
 
 The fifth refactor slice: everything that reads Leela's scan in memory now reads the typed scan. Also fixes how the verify baseline counts cert errors, runs the test suite in parallel, and gets CI green again.

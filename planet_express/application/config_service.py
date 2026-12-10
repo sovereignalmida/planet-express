@@ -7,7 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from config_io import ConfigConflict, validate_config_text, write_config_text
+from planet_express.core.config_io import (
+    ConfigConflict,
+    validate_config_text,
+    write_config_text,
+)
 
 log = logging.getLogger("planetexpress.config")
 

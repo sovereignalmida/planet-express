@@ -24,7 +24,7 @@ from planet_express.core.crash_loop import (
     CRASH_LOOP_RESTART_THRESHOLD as CRASH_LOOP_RESTARTS,  # noqa: F401
     crash_loop_reason,
 )
-from state_models import OtherHost
+from planet_express.core.state_models import OtherHost
 
 # Leela's local default (DEFAULT_STARTING_GRACE_SECONDS) reads each container's own start period; the remote read does not carry
 # it, so the remote rule waits longer before calling a starting healthcheck stuck.

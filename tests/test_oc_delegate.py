@@ -856,11 +856,20 @@ def test_failing_acceptance_blocks_the_commit(repo, env, tmp_path):
 # ── the isolation self-test, and proof that it can fail ─────────────────────────────────────────────────────────────
 
 @needs_sandbox
-def test_selftest_passes_on_the_real_repo():
+def test_selftest_passes_on_the_real_repo(monkeypatch):
+    made = []                                         # this run's own probe branches
+    enter = oc_selftest.TempWorktree.__enter__
+
+    def recording_enter(self):
+        made.append(self.branch)
+        return enter(self)
+    monkeypatch.setattr(oc_selftest.TempWorktree, "__enter__", recording_enter)
     result = oc_selftest.run_selftest(oc.Repo(REAL_REPO))
     assert result["status"] == "ok", result["failed"]
     assert result["checks_total"] > 100
-    assert sh(REAL_REPO, "git", "branch", "--list", "oc/selftest-*") == ""            # it cleaned up after itself
+    # It cleaned up after itself. Only its own branches: other tests run the selftest on this same repo, and under pytest-xdist
+    # one of theirs can be mid-run, so "no oc/selftest-* branch at all" failed for a reason that was not this test's.
+    assert made and sh(REAL_REPO, "git", "branch", "--list", *made) == ""
 
 
 def weaken(monkeypatch, tmp_path, transform):
