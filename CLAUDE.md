@@ -2,8 +2,9 @@
 
 ## Second-review gate (standing process, applies to every spec — not just releases)
 
-Before treating any spec's work as done — and especially anything touching `casa_bender.py`'s
-safety checks, sudo/execution scope, or `casa_farnsworth.py`'s planning/approval logic — run an
+Before treating any spec's work as done — and especially anything touching `planet_express/agents/bender.py`'s
+(formerly `casa_bender.py`) safety checks, sudo/execution scope, or `planet_express/agents/farnsworth.py`'s (formerly
+`casa_farnsworth.py`) planning/approval logic — run an
 independent review with the Codex CLI in addition to Claude's own `/code-review`. Don't wait to be
 asked; this is a standing part of the workflow, same convention as the Billarr project. Codex is
 installed and authenticated on this host (`codex login status`).
@@ -40,7 +41,7 @@ What a second reviewer should attend to, v3 and v4 together:
   `compose.write` (`planet_express/execution/compose_files.py`) and the unattended-origin list
   (only `zoidberg`/`update.canary` and `system`/`prune.safe`).
 - **Host-mutation lock and network-guard exceptions (v3, still load-bearing):** the `PipelineState`
-  lock in `casa_farnsworth.py` (it serialises every mutation against every scan, and now fires the
+  lock in `planet_express/agents/farnsworth.py` (formerly `casa_farnsworth.py`; it serialises every mutation against every scan, and now fires the
   quiet re-scan from `end_mutation`/`transition`), and the AdGuard exception to the network guard
   (`allow_guarded_update`, `resolve_target`, and the automatic-run exclusion in `policy.py`). Any
   change to either gets the second review.
@@ -56,13 +57,18 @@ What a second reviewer should attend to, v3 and v4 together:
 - **Still as built:** `missions/grants.py` (validation, grant-to-env builder: secrets out of the session env) and
   `missions/tools.py`. Brokered tools (`tool.invoke`, each addition gets the second review): `traefik.read`,
   `compose.dry_run`, `app.health_get`, `arr.queue_item` (read); `dns.rewrite` (write).
-- **Model broker:** `missions/model_broker.py` (the real model API key lives in Core only; a session holds a per-session access code and a loopback base URL; path, model, size, request and token limits; revocation; no body is logged), `missions.model_broker` in `config_schema.py` and its wiring in `missions/runner.py` (`SessionSockets`, the env policy's secret scan). The one place a credential is handled on behalf of a session: any change gets the second review.
+- **Model broker:** `missions/model_broker.py` (the real model API key lives in Core only; a session holds a per-session access code and a loopback base URL; path, model, size, request and token limits; revocation; no body is logged), `missions.model_broker` in `core/config_schema.py` and its wiring in `missions/runner.py` (`SessionSockets`, the env policy's secret scan). The one place a credential is handled on behalf of a session: any change gets the second review.
 - **Independent verification:** a mission completes only when PE's own pre-agreed checks pass,
   never on an agent's assertion.
 
 None of these fails safe by accident. They fail safe because someone checked.
 
 ## Project shape
+
+Since 4.8 every module lives in `planet_express/`: the agents in `agents/`, the dashboard in `web/`, the shared modules in
+`core/`, `integrations/` and `application/`. The top-level `casa_*.py`, `config.py`, `state_models.py` and the rest are
+compatibility shims until v5 (each is the moved module itself, and the eight entry points run its `main()`). Review and edit
+the files under `planet_express/`, not the shims.
 
 This is being reworked from a single-host bespoke agent into an installable, config-driven project,
 in small independent specs rather than one big rewrite. See the project's plan history for the

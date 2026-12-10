@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core import config
 from planet_express.execution import actions
 

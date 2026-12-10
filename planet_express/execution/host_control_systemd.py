@@ -18,7 +18,7 @@ non-goals) -- this type exists, is tested, and nothing calls it yet.
 
 import re
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core.host_control import ServiceActionResult
 from planet_express.core.hosts import HostMetrics
 from planet_express.core.redact import redact

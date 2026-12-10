@@ -189,12 +189,12 @@ class CheckpointProvider(Protocol):
 
 
 def default_runner(argv: list[str], timeout: int) -> tuple[int, str, str]:
-    import casa_bender as bender
+    from planet_express.agents import bender
     return bender.run_argv(argv, timeout)
 
 
 def default_bounded_runner(argv: list[str], timeout: int, max_bytes: int) -> tuple[int, str, str, bool]:
-    import casa_bender as bender
+    from planet_express.agents import bender
     return bender.run_argv_bounded(argv, timeout, max_bytes)
 
 

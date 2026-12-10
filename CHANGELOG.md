@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `deploy.sh`, scripts and `casa_leela.py --status` are unchanged, and so are the default state, log and data directories.
   The package no longer imports any top-level module except the `casa_bender` and `casa_leela` agents, which move in 4.8.
   Spec: `docs/designs/v4.7-package-the-shared-modules.md`.
+- **The agents and the dashboard moved into the package (internal; no operator action).** Farnsworth, Leela, Bender,
+  Zoidberg, Hermes, Amy, Fry, stackctl and boot are in `planet_express/agents/`, and the dashboard (Scruffy, its network
+  helpers and `dashboard_data`) is in `planet_express/web/`. Every module now lives in the package, and the package imports
+  nothing from the repo root. The top-level files are compatibility names until v5. Run, the eight entry points
+  (`casa_farnsworth.py`, `casa_boot.py`, `casa_scruffy:create_app()`, `casa_leela.py` and the rest) run the moved module's
+  `main()`; imported, each is the moved module itself. Units, `deploy.sh` and commands are unchanged. The dashboard still
+  serves the repo's `templates/` and `static/`. The OpenCode delegation guard covers the new locations, and a test pins its
+  coverage. Spec: `docs/designs/v4.8-package-the-agents.md`.
 
 ## [4.6.0] - 2026-12-10
 

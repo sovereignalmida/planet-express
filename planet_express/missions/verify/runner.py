@@ -227,7 +227,7 @@ def verifier_from_config(cfg: Any, *, missions: MissionStore, checkpoint: Any, p
     """A Verifier over the `missions` config block. `scan` defaults to Leela's full scan; `enabled` to `cfg.enabled`."""
     from .checks import env_from_config
     if scan is None:
-        import casa_leela
+        from planet_express.agents import leela as casa_leela
         scan = casa_leela.run_full
     return Verifier(missions=missions, checkpoint=checkpoint, scan=scan,
                     env=env_from_config(cfg.verify, provider=provider, broker=broker), stacks_root=stacks_root,

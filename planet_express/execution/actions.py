@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core import config, docker_state
 from planet_express.core.redact import redact
 from planet_express.execution.runbook import (

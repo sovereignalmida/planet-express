@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import pydantic
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core import config
 from planet_express.execution import actions, runbook as runbooks
 

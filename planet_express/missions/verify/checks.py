@@ -343,7 +343,7 @@ def host_readable(path: str) -> bool:
 
 
 def default_run(argv: list[str], timeout: int, max_bytes: int) -> tuple[int, str, str, bool]:
-    import casa_bender as bender
+    from planet_express.agents import bender
     return bender.run_argv_bounded(argv, timeout, max_bytes)
 
 

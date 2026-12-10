@@ -20,7 +20,7 @@ import os
 import re
 import shutil
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core.host_control import ServiceActionResult
 from planet_express.core.hosts import HostMetrics
 from planet_express.core.redact import redact

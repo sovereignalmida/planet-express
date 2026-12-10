@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core import config
 from planet_express.core.redact import redact
 from planet_express.execution import actions, compose_files, policy, runbook as runbooks

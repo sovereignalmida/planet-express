@@ -70,7 +70,10 @@ def test_no_product_module_passes_shell_true_to_subprocess():
 def test_only_the_argv_runners_touch_subprocess():
     """Every `subprocess` call in Bender lives in a runner that takes a list. A call built from a
     string would be a shell command in all but name."""
-    tree = ast.parse((ROOT / "casa_bender.py").read_text())
+    # The moved module, not the top-level shim (4.8): parsing the shim would pass while checking nothing.
+    real = ROOT / "planet_express" / "agents" / "bender.py"
+    assert "sys.modules[__name__] = _module" in (ROOT / "casa_bender.py").read_text()
+    tree = ast.parse(real.read_text())
     callers = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef):

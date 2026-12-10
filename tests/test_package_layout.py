@@ -23,7 +23,23 @@ MOVED = {
     "telegram_client": "planet_express.integrations.telegram_client",
     "casa_llm": "planet_express.integrations.llm",
     "web_auth": "planet_express.application.web_auth",
+    # 4.8 (docs/designs/v4.8-package-the-agents.md)
+    "casa_farnsworth": "planet_express.agents.farnsworth",
+    "casa_leela": "planet_express.agents.leela",
+    "casa_bender": "planet_express.agents.bender",
+    "casa_zoidberg": "planet_express.agents.zoidberg",
+    "casa_hermes": "planet_express.agents.hermes",
+    "casa_amy": "planet_express.agents.amy",
+    "casa_fry": "planet_express.agents.fry",
+    "casa_stackctl": "planet_express.agents.stackctl",
+    "casa_boot": "planet_express.agents.boot",
+    "casa_scruffy": "planet_express.web.scruffy",
+    "casa_scruffy_net": "planet_express.web.scruffy_net",
+    "dashboard_data": "planet_express.web.dashboard_data",
 }
+# The names units, deploy.sh and operators RUN: their shim also dispatches to the moved module's main().
+ENTRY_POINTS = ("casa_farnsworth", "casa_leela", "casa_bender", "casa_zoidberg", "casa_hermes", "casa_stackctl", "casa_boot",
+                "casa_scruffy")
 
 
 def _fresh(code: str, **env) -> dict:
@@ -94,11 +110,6 @@ def _top_level_modules() -> set[str]:
     return {p.stem for p in ROOT.glob("*.py")}
 
 
-# The agents the package still imports. They move in 4.8 (casa_bender: the executor, run_argv and the sudo allowlist, with its
-# own second review; casa_leela: the verify runner's lazy run_full), which empties this set.
-STILL_AT_THE_ROOT_UNTIL_4_8 = frozenset({"casa_bender", "casa_leela"})
-
-
 def _root_imports_in_the_package() -> dict[str, list[str]]:
     root_names = _top_level_modules()
     found: dict[str, list[str]] = {}
@@ -116,12 +127,57 @@ def _root_imports_in_the_package() -> dict[str, list[str]]:
     return found
 
 
-def test_the_package_imports_nothing_from_the_repo_root_but_the_agents_4_8_moves():
-    """Criterion 5: no module under planet_express/ imports a top-level repo module, at the top or inside a function, except
-    the two agents that move in 4.8. The set must name exactly what is still imported, so it can only shrink."""
-    found = _root_imports_in_the_package()
-    assert {name: where for name, where in found.items() if name not in STILL_AT_THE_ROOT_UNTIL_4_8} == {}
-    assert set(found) == STILL_AT_THE_ROOT_UNTIL_4_8
+def test_the_package_imports_nothing_from_the_repo_root():
+    """Criterion 5 (4.7), now with no exceptions (4.8 moved casa_bender and casa_leela): no module under planet_express/
+    imports a top-level repo module, at the top or inside a function."""
+    assert _root_imports_in_the_package() == {}
+
+
+def test_every_top_level_module_is_a_shim():
+    """After 4.8 the repo root holds compatibility names only."""
+    assert _top_level_modules() == set(MOVED)
+
+
+@pytest.mark.parametrize("name", ["casa_leela", "casa_bender", "casa_stackctl", "casa_zoidberg"])
+def test_a_cli_still_answers_by_its_old_name(name):
+    """4.8 criterion 4: the commands operators type. --help is answered by argparse before anything is read or run."""
+    out = subprocess.run([sys.executable, f"{name}.py", "--help"], cwd=ROOT, capture_output=True, text=True, timeout=60,
+                         check=False, env={**os.environ, "CASA_CONFIG": str(ROOT / "config.example.yaml")})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.startswith(f"usage: {name}.py")
+
+
+@pytest.mark.parametrize("name", ENTRY_POINTS)
+def test_a_moved_entry_modules_main_block_only_calls_main(name):
+    """The shim calls main() and never runs the moved module's own `if __name__ == "__main__":` block. Anything else there would
+    be skipped when run through the old name: Zoidberg's logging setup was (4.8 review), so its INFO lines went nowhere. The
+    block may only be `main()` or `sys.exit(main())`; set-up belongs inside main()."""
+    path = ROOT / (MOVED[name].replace(".", "/") + ".py")
+    blocks = [n for n in ast.parse(path.read_text()).body if isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__'"]
+    assert len(blocks) == 1 and len(blocks[0].body) == 1 and not blocks[0].orelse
+    assert ast.unparse(blocks[0].body[0]) in ("main()", "sys.exit(main())"), ast.unparse(blocks[0].body[0])
+
+
+@pytest.mark.parametrize("name", ENTRY_POINTS)
+def test_running_a_shim_runs_the_moved_module_once(name):
+    """4.8 criterion 4: run as a script (what systemd, gunicorn's units and deploy.sh do), the shim calls the moved module's
+    main() exactly once, and the module is loaded once, under its package name: no second copy as __main__ or by the old
+    name. main() is replaced by a recorder, so nothing real runs (Boot would bring every stack up)."""
+    new = MOVED[name]
+    result = _fresh(f"""
+import json, runpy, sys
+import {new} as moved
+calls = []
+moved.main = lambda: calls.append(sys.argv[1:]) or 0
+try:
+    runpy.run_path("{name}.py", run_name="__main__")
+    code = None
+except SystemExit as exc:
+    code = exc.code
+copies = sorted(k for k, v in sys.modules.items() if getattr(v, "__file__", None) == moved.__file__)
+print(json.dumps({{"calls": calls, "exit": code, "copies": copies}}))
+""")
+    assert result == {"calls": [[]], "exit": 0, "copies": [new]}
 
 
 def test_every_moved_module_has_its_alias_and_nothing_else_is_at_the_old_path():
@@ -129,7 +185,9 @@ def test_every_moved_module_has_its_alias_and_nothing_else_is_at_the_old_path():
         source = (ROOT / f"{old}.py").read_text()
         tree = ast.parse(source)
         body = [n for n in tree.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
-        assert len(body) == 3, f"{old}.py should be a shim and nothing more"
+        assert len(body) == (4 if old in ENTRY_POINTS else 3), f"{old}.py should be a shim and nothing more"
+        if old in ENTRY_POINTS:
+            assert 'if __name__ == "__main__":\n    sys.exit(_module.main())' in source
         assert f"from {new.rsplit('.', 1)[0]} import {new.rsplit('.', 1)[1]} as _module" in source
         assert "sys.modules[__name__] = _module" in source
 

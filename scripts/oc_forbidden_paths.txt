@@ -11,8 +11,12 @@
 # must keep a high-capability author and the Codex + Claude second review. When in doubt, add a line here.
 
 # --- execution safety surface (CLAUDE.md "Second-review gate") ---
+# The agents and the dashboard moved into the package in 4.8: Bender (execution, sudo allowlist) and Farnsworth (planning,
+# approvals, the mutation lock) are planet_express/agents/. The top-level names are shims, still covered by /*.py below.
 casa_bender.py
 casa_farnsworth.py
+planet_express/agents/**
+planet_express/web/**
 planet_express/execution/**
 planet_express/missions/**
 planet_express/core/**

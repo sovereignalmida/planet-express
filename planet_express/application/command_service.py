@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core import config
 from planet_express.core.incidents import scan_id
 from planet_express.core.redact import redact

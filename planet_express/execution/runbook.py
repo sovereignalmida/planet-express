@@ -48,7 +48,7 @@ def _unit_name_for_provider(value: str) -> str:
     `casa_bender._check_sudo_allowlist()` uses -- never of the document, so a plan cannot pick the
     laxer shape for itself. Imported lazily: this module is a pure schema and must not load config
     at import time."""
-    import casa_bender
+    from planet_express.agents import bender as casa_bender
 
     if casa_bender.HOST_CONTROL_PROVIDER == "mos":
         pattern, what = _INITD_UNIT_RE, "an init.d script name (letters, digits, '-' and '_')"

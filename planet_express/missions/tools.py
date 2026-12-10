@@ -449,7 +449,7 @@ class _BadParams(Exception):
 
 
 def _default_runner(argv: list[str], timeout: int) -> tuple[int, str, str]:
-    import casa_bender as bender
+    from planet_express.agents import bender
     return bender.run_argv(argv, timeout)
 
 
