@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-10
+
+The refactor's packaging step: every module now lives in the `planet_express` package (4.7 moved the shared modules, 4.8 the agents and the dashboard; 4.7 was not released on its own). The old top-level names keep working until v5. Nothing an operator runs or sees changes.
+
 ### Changed
 - **The shared modules moved into the package (internal; no operator action).** `state_models`, `config`, `config_io`,
   `config_schema`, `notifier`, `telegram_client`, `casa_llm` (now `llm`) and `web_auth` moved into `planet_express/`
