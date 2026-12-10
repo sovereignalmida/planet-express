@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-10
+
+The fifth refactor slice: everything that reads Leela's scan in memory now reads the typed scan. Also fixes how the verify baseline counts cert errors, runs the test suite in parallel, and gets CI green again.
+
 ### Changed
 - **The scan's in-memory readers use the typed scan (internal; no operator action).** Leela now hands Farnsworth a
   `MonitorSnapshot`, and every reader of it uses the typed rows: safe-prune, the status and updates reports, the other-hosts
