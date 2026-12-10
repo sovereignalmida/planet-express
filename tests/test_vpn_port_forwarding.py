@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
 from docker_fakes import ps_line
+from scan_helpers import as_scan, saved
 
 import casa_leela as leela
 from planet_express.core.incidents import observations_from_snapshot
@@ -81,7 +82,7 @@ def host(monkeypatch):
 
 
 def check(_host_state):
-    return leela.as_saved(leela.check_vpn_port_forwarding())
+    return saved(leela.check_vpn_port_forwarding())
 
 
 # ── the healthy host ────────────────────────────────────────────────────────────
@@ -253,7 +254,7 @@ def test_a_missing_api_key_still_alerts(host, monkeypatch):
 # ── what the incident layer makes of it ─────────────────────────────────────────
 
 def _observation(vpn):
-    return next(o for o in observations_from_snapshot({"vpn_port_forwarding": vpn})
+    return next(o for o in observations_from_snapshot(as_scan(vpn_port_forwarding=vpn))
                 if o.kind == "vpn_port_forwarding")
 
 
@@ -290,12 +291,12 @@ def test_hermes_is_only_told_about_a_confirmed_fault():
     Hermes's findings -- so the grace is also what stops the no-op plan being proposed."""
     import casa_hermes as hermes
 
-    within = hermes._slim_snapshot({"vpn_port_forwarding": {
-        "reachable": True, "gluetun_port": 0, "within_renewal_grace": True}})
+    within = hermes._slim_snapshot(as_scan(vpn_port_forwarding={
+        "reachable": True, "gluetun_port": 0, "within_renewal_grace": True}))
     assert within["vpn_port_forwarding"] == {}
 
-    confirmed = hermes._slim_snapshot({"vpn_port_forwarding": {
-        "reachable": True, "gluetun_port": 0, "alert": "HIGH"}})
+    confirmed = hermes._slim_snapshot(as_scan(vpn_port_forwarding={
+        "reachable": True, "gluetun_port": 0, "alert": "HIGH"}))
     assert confirmed["vpn_port_forwarding"]["alert"] == "HIGH"
 
 
@@ -343,7 +344,7 @@ def test_a_port_that_arrives_mid_check_is_not_an_alert(host):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(leela.requests, "get", recovering)
-        result = leela.as_saved(leela.check_vpn_port_forwarding())
+        result = saved(leela.check_vpn_port_forwarding())
 
     assert "alert" not in result
     assert result["grace_evidence"] == "recovered during the check"
@@ -373,4 +374,4 @@ def test_a_control_server_that_dies_mid_check_still_alerts(host):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(leela.requests, "get", then_unreachable)
-        assert leela.as_saved(leela.check_vpn_port_forwarding())["alert"] == "HIGH"
+        assert saved(leela.check_vpn_port_forwarding())["alert"] == "HIGH"

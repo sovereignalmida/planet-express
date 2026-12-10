@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from scan_helpers import as_scan
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -45,10 +46,10 @@ MEDIA = ["host:local/stack:media"]
 
 # ── the normaliser ──────────────────────────────────────────────────────────
 def test_same_host_state_gives_identical_records():
-    a, b = normalize(snapshot()), normalize(copy.deepcopy(snapshot()))
-    assert a == b and a == normalize(snapshot(timestamp="later"))
+    a, b = normalize(as_scan(snapshot())), normalize(as_scan(copy.deepcopy(snapshot())))
+    assert a == b and a == normalize(as_scan(snapshot(timestamp="later")))
     assert baseline_document(a) == baseline_document(b)
-    assert normalize(CLEAN) == []
+    assert normalize(as_scan(CLEAN)) == []
 
 
 def test_findings_are_keyed_by_what_and_where_not_by_volatile_numbers():
@@ -56,20 +57,22 @@ def test_findings_are_keyed_by_what_and_where_not_by_volatile_numbers():
                                 "issue": "healthcheck failing", "restart_count": 1}])
     two = snapshot(containers=[{"name": "media-web-1", "status": "Up 9 minutes", "health": "unhealthy",
                                 "issue": "healthcheck failing", "restart_count": 7}])
-    assert normalize(one) == normalize(two)
-    assert normalize(one)[0].resource_id == "host:local/service:media/web"        # via the stack's service/container map
+    assert normalize(as_scan(one)) == normalize(as_scan(two))
+    assert normalize(as_scan(one))[0].resource_id == "host:local/service:media/web"        # via the stack's service/container map
 
 
 def test_sections_map_to_canonical_resources_or_unscoped():
     snap = snapshot(
         disk=[{"mount": "/mnt/data", "used_pct": 95, "alert": "CRITICAL"}],
-        mounts={"missing": ["/mnt/nas"]},
-        nfs_mount_health=[{"container": "c", "path": "/mnt/nfs", "status": "stale", "alert": "HIGH"}],
-        vpn_port_forwarding={"alert": "HIGH"}, unraid_exports={"duplicate_fsids": ["12"]},
+        mounts={"active_count": 0, "missing": ["/mnt/nas"], "unarmed_automounts": []},
+        nfs_mount_health=[{"container": "c", "path": "/mnt/nfs", "mount": "/mnt/nfs", "nfs": "/mnt", "status": "stale",
+                           "error": "Stale file handle", "alert": "HIGH"}],
+        vpn_port_forwarding={"reachable": True, "gluetun_port": 0, "alert": "HIGH", "issue": "no forwarded port"},
+        unraid_exports={"reachable": True, "duplicate_fsids": ["12"], "alert": "HIGH"},
         services={"casa-stacks": "inactive"}, backups={"daily": {"result": "failed"}},
-        certs=[{"kind": "error", "domain": "x"}],
+        certs=[{"error": "x.crt: declared but missing on disk", "resolver": "x", "kind": "error"}],
         containers=[{"name": "orphan", "status": "Exited", "issue": "not running (Exited (1))"}])
-    found = {(f.kind, f.resource_id) for f in normalize(snap)}
+    found = {(f.kind, f.resource_id) for f in normalize(as_scan(snap))}
     assert ("disk_alert", "host:local/path:/mnt/data") in found
     assert ("mount_missing", "host:local/path:/mnt/nas") in found
     assert ("nfs_mount", "host:local/path:/mnt/nfs") in found
@@ -78,48 +81,61 @@ def test_sections_map_to_canonical_resources_or_unscoped():
         assert (kind, UNSCOPED) in found, kind                                       # cannot be mapped: unscoped
 
 
-def test_unknown_sections_are_scanned_generically_and_informational_ones_skipped():
-    assert normalize(snapshot(brand_new={"rows": [{"alert": "HIGH"}]}))[0].resource_id == UNSCOPED
-    assert normalize(snapshot(brand_new={"rows": [{"fine": 1}]})) == []
-    assert normalize(snapshot(system={"alert": "x"}, image_candidates=[{"alert": "x"}])) == []
-    deep = {"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}}
-    assert normalize(snapshot(brand_new=deep))                                       # too deep to read: a finding, not a skip
+def test_other_hosts_problems_are_one_unscoped_finding_and_informational_sections_none():
+    """4.6: the scan is typed, so a section the normaliser does not know cannot reach it (MonitorSnapshot forbids extra
+    keys). The generic scan that read unknown sections went with them; other_hosts, the one section it actually read, is
+    judged by name and gives what it gave: one unscoped finding when any host has a problem."""
+    problem = {"name": "b", "image": "img", "state": "exited", "health": "", "restart_count": 0,
+               "issue": "not running (exited)", "crash_looping": False}
+    host = {"host": "NAS", "ssh": "nas", "link": None, "reading": True, "reason": None, "total": 1, "names": ["b"],
+            "starting": [], "problems": [problem]}
+    [found] = normalize(as_scan(snapshot(other_hosts=[host])))
+    assert (found.kind, found.resource_id) == ("section:other_hosts", UNSCOPED)
+    assert normalize(as_scan(snapshot(other_hosts=[{**host, "problems": []}]))) == []
+    assert normalize(as_scan(snapshot(
+        system={"memory_summary": "m", "uptime": "u", "recent_errors": ["e"], "recent_error_count": 1},
+        image_candidates=[{"repo": "r", "tag": "latest", "created": "x", "id": "i", "stale_days": 99}],
+        docker_disk={"rows": [{"type": "Images", "reclaimable": "9GB (90%)"}]}))) == []
+    with pytest.raises(ValueError):
+        as_scan(snapshot(brand_new={"rows": [{"alert": "HIGH"}]}))
 
 
 def test_records_are_redacted_and_bounded():
     snap = snapshot(containers=[{"name": "web", "status": "Exited",
                                  "issue": "not running (API_KEY=sk-live-SECRET-9 exited)"}])
-    dump = json.dumps([f.model_dump() for f in normalize(snap)])
+    dump = json.dumps([f.model_dump() for f in normalize(as_scan(snap))])
     assert "SECRET-9" not in dump and "API_KEY" not in dump
-    many = snapshot(disk=[{"mount": f"/m{i}", "alert": "HIGH"} for i in range(MAX_FINDINGS + 50)])
+    many = snapshot(disk=[{"mount": f"/m{i}", "used_pct": 90, "alert": "HIGH"} for i in range(MAX_FINDINGS + 50)])
     with pytest.raises(TooManyFindings, match="too many findings to compare"):
-        normalize(many)                                                               # never truncated silently
+        normalize(as_scan(many))                                                               # never truncated silently
 
 
 def test_baseline_vs_fresh_and_scope():
-    base = normalize(media_down())
-    assert new_findings(base, normalize(media_down())) == []                         # fault present at baseline: ignored
-    assert in_scope(normalize(media_down())[0], MEDIA)
-    new = new_findings(normalize(snapshot()), normalize(photos_down()))
+    base = normalize(as_scan(media_down()))
+    assert new_findings(base, normalize(as_scan(media_down()))) == []                         # fault present at baseline: ignored
+    assert in_scope(normalize(as_scan(media_down()))[0], MEDIA)
+    new = new_findings(normalize(as_scan(snapshot())), normalize(as_scan(photos_down())))
     assert new and not any(in_scope(f, MEDIA) for f in new)                          # out of scope: ignored
-    unscoped = new_findings([], normalize(snapshot(vpn_port_forwarding={"alert": "HIGH"})))
+    unscoped = new_findings([], normalize(as_scan(snapshot(vpn_port_forwarding={"reachable": True, "gluetun_port": 0, "alert": "HIGH", "issue": "no forwarded port"}))))
     assert unscoped[0].resource_id == UNSCOPED and in_scope(unscoped[0], MEDIA)
     assert in_scope(unscoped[0], [])                                                 # in scope for ANY mission
 
 
-def test_a_scan_that_is_not_a_mapping_refuses():
+def test_a_scan_that_is_not_a_monitor_snapshot_refuses():
     with pytest.raises(TypeError):
         normalize([])
+    with pytest.raises(TypeError):
+        normalize(copy.deepcopy(CLEAN))                                              # Leela's dict: no longer a scan
 
 
 # ── the checkpoint's baseline ───────────────────────────────────────────────
 def test_checkpoint_persists_an_immutable_baseline_and_records_its_hash(tmp_path):
     rig = build(tmp_path, snap=media_down())
     manifest = rig.svc.manifest(rig.cid)
-    text, sha = baseline_document(normalize(media_down()))
-    assert manifest["baseline"] == {"sha256": sha, "findings": len(normalize(media_down()))}
+    text, sha = baseline_document(normalize(as_scan(media_down())))
+    assert manifest["baseline"] == {"sha256": sha, "findings": len(normalize(as_scan(media_down())))}
     assert rig.svc.store.read_baseline(rig.cid).decode() == text
-    assert rig.svc.baseline(rig.cid) == normalize(media_down())
+    assert rig.svc.baseline(rig.cid) == normalize(as_scan(media_down()))
     path = rig.svc.store.dir_for(rig.cid) / "baseline.json"
     path.chmod(0o600)
     path.write_text(text.replace("HIGH", "LOW"))
@@ -214,7 +230,7 @@ def test_a_baseline_finding_is_ignored(tmp_path):
 
 def test_a_new_unscoped_finding_fails_every_mission(tmp_path):
     rig = build(tmp_path)
-    rig.fresh = snapshot(vpn_port_forwarding={"alert": "HIGH"})
+    rig.fresh = snapshot(vpn_port_forwarding={"reachable": True, "gluetun_port": 0, "alert": "HIGH", "issue": "no forwarded port"})
     result = verified(rig)
     assert result.status == "failed" and result.scan.new_in_scope[0].resource_id == UNSCOPED
 
@@ -358,7 +374,7 @@ def test_missions_disabled_means_nothing_runs(tmp_path):
 
 def test_too_many_findings_in_the_fresh_scan_fails_verification(tmp_path):
     rig = build(tmp_path)
-    rig.fresh = snapshot(disk=[{"mount": f"/m{i}", "alert": "HIGH"} for i in range(MAX_FINDINGS + 5)])
+    rig.fresh = snapshot(disk=[{"mount": f"/m{i}", "used_pct": 90, "alert": "HIGH"} for i in range(MAX_FINDINGS + 5)])
     result = verified(rig)
     assert result.status == "failed" and result.scan.ok is False
     assert "too many findings to compare" in result.reason and result.scan.error == "too many findings to compare"
@@ -366,11 +382,11 @@ def test_too_many_findings_in_the_fresh_scan_fails_verification(tmp_path):
 
 def test_a_parent_finding_caused_by_a_narrow_mission_is_in_scope():
     narrow = ["host:local/service:media/web"]
-    parent = normalize(snapshot(stack_completeness=[{"stack": "media", "status": "unknown", "alert": "MEDIUM",
-                                                     "missing_services": [], "services": {}}]))[0]
+    parent = normalize(as_scan(snapshot(stack_completeness=[{"stack": "media", "status": "unknown", "alert": "MEDIUM",
+                                                     "missing_services": [], "services": {}}])))[0]
     assert parent.resource_id == "host:local/stack:media" and in_scope(parent, narrow)
     assert not in_scope(parent, ["host:local/service:photos/app"])
-    disk = normalize(snapshot(disk=[{"mount": "/mnt", "alert": "HIGH"}]))[0]
+    disk = normalize(as_scan(snapshot(disk=[{"mount": "/mnt", "used_pct": 90, "alert": "HIGH"}])))[0]
     assert in_scope(disk, ["host:local/path:/mnt/data/app"]) and not in_scope(disk, ["host:local/path:/srv/x"])
 
 
@@ -436,11 +452,11 @@ def test_a_scope_changed_retry_takes_a_fresh_baseline_that_matches_the_committed
 
     def provider():
         taken.append(1)
-        return normalize(scans[min(len(taken), 2) - 1])
+        return normalize(as_scan(scans[min(len(taken), 2) - 1]))
 
     from checkpoint_fakes import COMPOSE
     env = make_env(tmp_path, hooks=Edit())
     env.svc.baseline_provider = provider
     cid = env.svc.create(env.mission.id, env.scope)
     assert Edit.calls == 2 and len(taken) == 2
-    assert env.svc.baseline(cid) == normalize(media_down())  # the second attempt's scan, not the first
+    assert env.svc.baseline(cid) == normalize(as_scan(media_down()))  # the second attempt's scan, not the first

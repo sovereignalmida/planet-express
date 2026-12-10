@@ -8,16 +8,18 @@ os.environ.setdefault(
     "CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml")
 )
 
+from scan_helpers import as_scan
+
 import casa_farnsworth as fw
 from notifier import FakeNotifier
 
 
 def _snapshot(mode="full"):
-    return {
+    return as_scan({
         "timestamp": "2026-09-18T10:00:00+00:00",
         "mode": mode,
         "containers": [{"name": "CASA_APP", "status": "Up", "image": "app"}],
-    }
+    })
 
 
 class RecordingStore:

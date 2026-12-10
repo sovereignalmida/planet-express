@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from scan_helpers import as_scan
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_scruffy_routes import _hosts_page
@@ -384,6 +385,7 @@ def test_an_oversized_answer_is_refused_not_cut_short_into_a_partial_list():
 # ── release B: the other hosts in the health picture, never in a plan ─────────────────────────────────────────────────────────
 from planet_express.application import remote_health
 from planet_express.core.incidents import observations_from_snapshot
+from state_models import OtherHost
 
 
 def _health_file(tmp_path, containers, read_at=990.0, alias="casalab", name="CASALAB"):
@@ -428,10 +430,10 @@ def test_assess_judges_a_fresh_reading_only_and_names_the_host(tmp_path):
     (h,) = remote_health.assess(inv, path, now=1000.0)
     assert h["reading"] and h["total"] == 2 and h["names"] == ["radarr", "sab"]
     assert [(p["name"], p["issue"]) for p in h["problems"]] == [("radarr", "healthcheck failing")]
-    assert remote_health.report_lines([h]) == ["CASALAB · radarr: healthcheck failing"]
+    assert remote_health.report_lines([OtherHost(**h)]) == ["CASALAB · radarr: healthcheck failing"]
     (old,) = remote_health.assess(inv, path, now=990.0 + 20 * 60)
     assert not old["reading"] and old["problems"] == [] and "is Core running?" in old["reason"]
-    assert remote_health.report_lines([old])[0].startswith("CASALAB: not reading")
+    assert remote_health.report_lines([OtherHost(**old)])[0].startswith("CASALAB: not reading")
 
 
 def test_leela_never_fails_a_scan_because_of_another_host(monkeypatch):
@@ -445,20 +447,21 @@ def test_incidents_for_other_hosts_have_their_own_kinds_never_container_health(t
     snap = {"other_hosts": remote_health.assess(inv, _health_file(tmp_path, [_container("radarr", health="unhealthy",
                                                                                          image="lscr.io/postgres:16"),
                                                                               _container("sab")]), now=1000.0)}
-    obs = {(o.kind, o.resource): o for o in observations_from_snapshot(snap)}
+    obs = {(o.kind, o.resource): o for o in observations_from_snapshot(as_scan(snap))}
     assert set(obs) == {("remote_host", "casalab"), ("remote_container", "casalab/radarr"), ("remote_container", "casalab/sab")}
     assert obs[("remote_container", "casalab/radarr")].condition == "failing"
     assert obs[("remote_container", "casalab/radarr")].severity == "HIGH"                 # a database image, as locally
     assert obs[("remote_container", "casalab/sab")].condition == "healthy"
     assert not any(o.kind == "container_health" for o in obs.values())
     gone = {"other_hosts": remote_health.assess(inv, _health_file(tmp_path, [_container("radarr")], read_at=0.0), now=1000.0)}
-    (only,) = observations_from_snapshot(gone)                       # a host not reading: its containers are not judged
+    (only,) = observations_from_snapshot(as_scan(gone))                       # a host not reading: its containers are not judged
     assert (only.kind, only.condition, only.severity) == ("remote_host", "failing", "MEDIUM")
 
 
 def test_hermes_and_so_the_planner_never_see_the_other_hosts():
     import casa_hermes
-    slim = casa_hermes._slim_snapshot({"containers": [], "other_hosts": [{"host": "CASALAB", "problems": [{"name": "radarr"}]}]})
+    slim = casa_hermes._slim_snapshot(as_scan({"containers": [], "other_hosts": [
+        {"host": "CASALAB", "ssh": "casalab", "reading": True, "problems": [{"name": "radarr", "issue": "not running"}]}]}))
     assert "other_hosts" not in slim and "radarr" not in json.dumps(slim) and "CASALAB" not in json.dumps(slim)
 
 
@@ -466,15 +469,17 @@ def test_the_scan_report_says_other_hosts_problems_itself_and_a_quiet_rescan_doe
     import casa_farnsworth
     sent = []
     notifier = SimpleNamespace(notify=sent.append)
-    snap = {"other_hosts": [{"host": "CASALAB <x>", "ssh": "casalab", "reading": True, "problems": [
-        {"name": "radarr", "issue": "healthcheck failing"}]}, {"host": "UNRAID", "reading": False, "reason": "no SSH contact"}]}
+    snap = as_scan({"other_hosts": [{"host": "CASALAB <x>", "ssh": "casalab", "reading": True, "problems": [
+        {"name": "radarr", "issue": "healthcheck failing"}]},
+        {"host": "UNRAID", "ssh": "unraid", "reading": False, "reason": "no SSH contact"}]})
     casa_farnsworth._report_other_hosts(notifier, snap, quiet=True)
     assert sent == []
     casa_farnsworth._report_other_hosts(notifier, snap, quiet=False)
     assert "CASALAB &lt;x&gt; · radarr: healthcheck failing" in sent[0] and "UNRAID: not reading (no SSH contact)" in sent[0]
     assert "does not change them" in sent[0]
     sent.clear()
-    casa_farnsworth._report_other_hosts(notifier, {"other_hosts": [{"host": "A", "reading": True, "problems": []}]}, quiet=False)
+    casa_farnsworth._report_other_hosts(notifier, as_scan(other_hosts=[{"host": "A", "ssh": "a", "reading": True, "problems": []}]),
+                                        quiet=False)
     assert sent == []
 
 
@@ -519,7 +524,7 @@ def test_beszel_is_gone_and_its_config_keys_still_load():
 def test_a_remote_healthcheck_still_starting_is_unknown_not_healthy(tmp_path):
     inv = _inventory({"name": "CASALAB", "ssh": "casalab"})
     snap = {"other_hosts": remote_health.assess(inv, _health_file(tmp_path, [_container("radarr", health="starting")]), now=1000.0)}
-    obs = {o.resource: o for o in observations_from_snapshot(snap)}
+    obs = {o.resource: o for o in observations_from_snapshot(as_scan(snap))}
     assert (obs["casalab/radarr"].condition, obs["casalab/radarr"].severity) == ("unknown", None)
 
 
@@ -541,7 +546,7 @@ def test_one_missed_read_raises_no_host_alert_and_old_values_are_still_judged(tm
     path.write_text(json.dumps({"hosts": [rec]}))
     (h,) = remote_health.assess(inv, path, now=1000.0)                    # 300 s old: stale, not unknown
     assert h["reading"] and [p["name"] for p in h["problems"]] == ["radarr"]
-    assert not any(o.kind == "remote_host" and o.condition == "failing" for o in observations_from_snapshot({"other_hosts": [h]}))
+    assert not any(o.kind == "remote_host" and o.condition == "failing" for o in observations_from_snapshot(as_scan({"other_hosts": [h]})))
 
 
 def test_a_stuck_start_and_a_never_started_container_are_problems_like_locally():

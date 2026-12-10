@@ -11,6 +11,7 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 
 from checkpoint_fakes import FakeDocker
 from missions_helpers import make_store
+from scan_helpers import as_scan
 from verify_fakes import snapshot
 
 from config_schema import MissionsConfig
@@ -29,7 +30,7 @@ def wiring(stacks, scan=None):
     docker = FakeDocker()
     provider = SystemdCheckpointProvider(SimpleNamespace(stacks_root=stacks), run=docker, run_bounded=docker.bounded,
                                          read_text=lambda path: (_ for _ in ()).throw(OSError(path)))
-    return RepairWiring(provider=provider, scan=scan or (lambda: snapshot()))
+    return RepairWiring(provider=provider, scan=scan or (lambda: as_scan(snapshot())))
 
 
 def stacks_tree(tmp_path):

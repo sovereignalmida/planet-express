@@ -9,15 +9,18 @@ so the two are comparable by construction. A finding is `{kind, resource_id, key
   fault in two scans compares equal and a new fault of the same kind elsewhere does not;
 * nothing free-form (container output, error text, paths beyond the resource id) is kept.
 
-Sections the normaliser does not know are scanned generically: any row carrying an `alert`, `issue` or `error` becomes
-one `unscoped` finding for the section. Only the sections named in `INFORMATIONAL` are skipped.
+Every section of the typed scan is read by name (4.6, docs/designs/v4.6-typed-consumers.md). The sections in
+`INFORMATIONAL` report facts, not faults, and are skipped. `other_hosts` gives one `unscoped` finding when any host has a
+problem: that is what the generic scan of unknown sections gave it before the scan was typed.
 """
 
 import hashlib
-from collections.abc import Iterable, Mapping
-from typing import Annotated, Any
+from collections.abc import Iterable
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
+
+from state_models import CertError, MonitorSnapshot
 
 from ..canonical import canonical_json, sha256_hex
 from ..resources import DEFAULT_HOST, BadResource, canon, contains, split
@@ -26,7 +29,10 @@ UNSCOPED = "unscoped"
 MAX_FINDINGS = 2000
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 # Sections that report facts, not faults (an update list, a disk-usage table, uptime and journal lines).
-INFORMATIONAL = frozenset({"timestamp", "agent", "mode", "docker_disk", "image_candidates", "system"})
+INFORMATIONAL = frozenset({"schema_version", "timestamp", "agent", "mode", "docker_disk", "image_candidates", "system"})
+# The sections normalize() judges. With INFORMATIONAL, every field of MonitorSnapshot (pinned by a test).
+JUDGED = frozenset({"stack_completeness", "containers", "disk", "mounts", "nfs_mount_health", "vpn_port_forwarding",
+                    "unraid_exports", "services", "backups", "certs", "other_hosts"})
 
 
 class TooManyFindings(ValueError):
@@ -50,8 +56,8 @@ def _key(*parts: str) -> str:
     return hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()
 
 
-def _sev(row: Mapping[str, Any], default: str = "MEDIUM") -> str:
-    value = str(row.get("alert") or default).upper()
+def _sev(alert: str | None, default: str = "MEDIUM") -> str:
+    value = str(alert or default).upper()
     return value if value in SEVERITIES else default
 
 
@@ -70,107 +76,79 @@ def _category(issue: str) -> str:
     return "issue"
 
 
-def _rows(value: Any) -> list[Mapping[str, Any]]:
-    return [r for r in value if isinstance(r, Mapping)] if isinstance(value, list) else []
-
-
-def normalize(snapshot: Mapping[str, Any], *, host: str = DEFAULT_HOST) -> list[Finding]:
+def normalize(monitor: MonitorSnapshot, *, host: str = DEFAULT_HOST) -> list[Finding]:
     """The findings of one snapshot, deduplicated and sorted. Deterministic: the same host state gives identical records."""
-    if not isinstance(snapshot, Mapping):
-        raise TypeError("a scan snapshot is a mapping")
+    if not isinstance(monitor, MonitorSnapshot):
+        raise TypeError("a scan snapshot is a MonitorSnapshot")
     out: dict[tuple[str, str, str], Finding] = {}
 
     def add(kind: str, resource: str, identity: str, severity: str) -> None:
         f = Finding(kind=kind, resource_id=resource, key_hash=_key(kind, resource, identity), severity=severity)
         out.setdefault(f.key, f)
 
-    stacks = _rows(snapshot.get("stack_completeness"))
     container_service: dict[str, str] = {}
-    for row in stacks:
-        stack = str(row.get("stack") or "")
-        services = row.get("services") if isinstance(row.get("services"), Mapping) else {}
-        for name, info in services.items():
-            if isinstance(info, Mapping) and isinstance(info.get("container"), str):
-                container_service[info["container"]] = _resource(f"service:{stack}/{name}", host)
+    for row in monitor.stack_completeness:
+        for name, info in row.services.items():
+            if info.container is not None:
+                container_service[info.container] = _resource(f"service:{row.stack}/{name}", host)
 
-    for row in stacks:
-        stack = str(row.get("stack") or "")
-        if row.get("status") == "unknown":
-            add("stack_unreadable", _resource(f"stack:{stack}", host), "unknown", _sev(row))
-        for service in row.get("missing_services") or []:
-            add("service_missing", _resource(f"service:{stack}/{service}", host), "missing", _sev(row, "HIGH"))
+    for row in monitor.stack_completeness:
+        if row.status == "unknown":
+            add("stack_unreadable", _resource(f"stack:{row.stack}", host), "unknown", _sev(row.alert))
+        for service in row.missing_services:
+            add("service_missing", _resource(f"service:{row.stack}/{service}", host), "missing", _sev(row.alert, "HIGH"))
 
-    for row in _rows(snapshot.get("containers")):
-        issue = row.get("issue")
-        if not issue and not row.get("crash_looping"):
+    for row in monitor.containers:
+        if not row.issue and not row.crash_looping:
             continue
-        name = str(row.get("name") or "")
-        category = _category(str(issue or "crash-looping"))
-        add("container_issue", container_service.get(name, UNSCOPED), f"{name}\0{category}",
-            "HIGH" if row.get("crash_looping") or category == "not_running" else "MEDIUM")
+        category = _category(row.issue or "crash-looping")
+        add("container_issue", container_service.get(row.name, UNSCOPED), f"{row.name}\0{category}",
+            "HIGH" if row.crash_looping or category == "not_running" else "MEDIUM")
 
-    for row in _rows(snapshot.get("disk")):
-        if row.get("alert"):
-            add("disk_alert", _resource(f"path:{row.get('mount')}", host), "alert", _sev(row))
+    for row in monitor.disk:
+        if row.alert:
+            add("disk_alert", _resource(f"path:{row.mount}", host), "alert", _sev(row.alert))
 
-    mounts = snapshot.get("mounts")
-    for path in (mounts.get("missing") if isinstance(mounts, Mapping) else None) or []:
-        add("mount_missing", _resource(f"path:{path}", host) if isinstance(path, str) else UNSCOPED, "missing", "HIGH")
+    for path in monitor.mounts.missing if monitor.mounts is not None else []:
+        add("mount_missing", _resource(f"path:{path}", host), "missing", "HIGH")
 
-    for row in _rows(snapshot.get("nfs_mount_health")):
-        if row.get("alert"):
-            path = row.get("path")
-            add("nfs_mount", _resource(f"path:{path}", host) if isinstance(path, str) else UNSCOPED,
-                f"{row.get('container')}\0{row.get('status')}", _sev(row))
+    for row in monitor.nfs_mount_health:
+        if row.alert:
+            add("nfs_mount", _resource(f"path:{row.path}", host) if row.path is not None else UNSCOPED,
+                f"{row.container}\0{row.status}", _sev(row.alert))
 
-    vpn = snapshot.get("vpn_port_forwarding")
-    if isinstance(vpn, Mapping) and vpn.get("alert"):
-        add("vpn_port", UNSCOPED, "alert", _sev(vpn))
+    vpn = monitor.vpn_port_forwarding
+    if vpn is not None and vpn.alert:
+        add("vpn_port", UNSCOPED, "alert", _sev(vpn.alert))
 
-    exports = snapshot.get("unraid_exports")
-    if isinstance(exports, Mapping):
-        for fsid in exports.get("duplicate_fsids") or []:
-            add("duplicate_fsid", UNSCOPED, str(fsid), "MEDIUM")
+    for fsid in monitor.unraid_exports.duplicate_fsids if monitor.unraid_exports is not None else []:
+        add("duplicate_fsid", UNSCOPED, fsid, "MEDIUM")
 
-    services = snapshot.get("services")
-    if isinstance(services, Mapping):
-        for unit, state in services.items():
-            if state != "active":
-                add("unit_not_active", _resource(f"unit:{unit}", host), str(state), "HIGH")
+    for unit, state in monitor.services.items():
+        if state != "active":
+            add("unit_not_active", _resource(f"unit:{unit}", host), state, "HIGH")
 
-    backups = snapshot.get("backups")
-    if isinstance(backups, Mapping):
-        for label, info in backups.items():
-            if isinstance(info, Mapping) and info.get("result") not in ("success", "unknown", None):
-                add("backup_failed", UNSCOPED, str(label), "MEDIUM")
+    for label, job in monitor.backups.items():
+        if job.result not in ("success", "unknown"):
+            add("backup_failed", UNSCOPED, label, "MEDIUM")
 
-    for row in _rows(snapshot.get("certs")):
-        if row.get("kind") == "error":
-            add("cert_error", UNSCOPED, str(row.get("domain") or row.get("path") or ""), "MEDIUM")
+    for row in monitor.certs:
+        # kind == "error": a bare pre-redesign {"error": ...} row was never a finding here, and still is not (4.5 parity).
+        if isinstance(row, CertError) and row.kind == "error":
+            # Keyed on which cert (4.6): `resolver` is the cert file's stem, one cert per file. Never the error text, which
+            # is free-form and can change wording between two scans of the same fault. Before 4.6 the key read
+            # `domain`/`path`, which an error row never has, so every cert error was one finding and a second one that
+            # appeared during a run was not seen as new.
+            add("cert_error", UNSCOPED, str(row.resolver), "MEDIUM")
 
-    known = {"stack_completeness", "containers", "disk", "mounts", "nfs_mount_health", "vpn_port_forwarding",
-             "unraid_exports", "services", "backups", "certs"}
-    for section, value in snapshot.items():
-        if section in known or section in INFORMATIONAL:
-            continue
-        if _has_fault(value, 0):
-            add(f"section:{section}"[:64], UNSCOPED, section, "MEDIUM")
+    # Another host's problems: one finding for the section, as the generic scan of an unknown section gave before 4.6
+    # (any row with an issue, the first 200 hosts and the first 200 problems of each).
+    if any(p.issue for h in monitor.other_hosts[:200] for p in h.problems[:200]):
+        add("section:other_hosts", UNSCOPED, "other_hosts", "MEDIUM")
 
     if len(out) > MAX_FINDINGS:
         raise TooManyFindings("too many findings to compare")
     return sorted(out.values(), key=lambda f: f.key)
-
-
-def _has_fault(value: Any, depth: int) -> bool:
-    if depth > 4:
-        return True                                  # too deep to read: treat as a fault rather than skip it
-    if isinstance(value, Mapping):
-        if any(value.get(k) for k in ("alert", "issue", "error")):
-            return True
-        return any(_has_fault(v, depth + 1) for v in value.values() if isinstance(v, Mapping | list))
-    if isinstance(value, list):
-        return any(_has_fault(v, depth + 1) for v in value[:200])
-    return False
 
 
 def baseline_document(findings: Iterable[Finding]) -> tuple[str, str]:
@@ -221,7 +199,16 @@ def host_wide(finding: Finding, scope_ids: Iterable[str], *, stacks_root: str | 
     return not any(contains(s, rid, stacks_root=stacks_root) for s in scope)
 
 
+# The one key every cert error had before 4.6 (identity ""). v5: remove with the other compatibility shims.
+_PRE_4_6_CERT_ERROR_KEY = ("cert_error", UNSCOPED, _key("cert_error", UNSCOPED, ""))
+
+
 def new_findings(baseline: Iterable[Finding], fresh: Iterable[Finding]) -> list[Finding]:
-    """Findings in `fresh` that the baseline did not have."""
+    """Findings in `fresh` that the baseline did not have.
+
+    A baseline saved before 4.6 holds every cert error under one key, so it cannot say which cert was broken. Against such
+    a baseline every fresh cert error counts as already there, which is exactly how 4.5 compared them. Without this, a
+    mission checkpointed before the upgrade and verified after it would fail on a cert error it found already broken."""
     seen = {f.key for f in baseline}
-    return [f for f in fresh if f.key not in seen]
+    legacy_cert_errors = _PRE_4_6_CERT_ERROR_KEY in seen
+    return [f for f in fresh if f.key not in seen and not (legacy_cert_errors and f.kind == "cert_error")]

@@ -18,7 +18,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
+import scan_helpers
 from docker_fakes import inspect_line
+from scan_helpers import as_scan
 
 import casa_leela
 import config
@@ -29,7 +31,7 @@ from state_models import ContainerRow
 def saved(rows):
     """Typed scan rows as the snapshot saves them (docs/designs/v4.4-scan-records.md, v4.5-scan-sections.md): the dicts these
     tests always pinned."""
-    return casa_leela.as_saved(rows)
+    return scan_helpers.saved(rows)
 
 
 def _make_cert(dir_: Path, name: str, cn: str, sans: list[str], days: int = 1) -> Path:
@@ -599,12 +601,15 @@ def test_nfs_concurrency_and_stable_order(monkeypatch):
 def test_nfs_hermes_forwards_only_alerts():
     import casa_hermes
 
-    entries = [{"status": "ok"}, {"status": "unavailable"},
-               {"status": "stale", "alert": "HIGH"},
-               {"status": "unknown", "alert": "MEDIUM"},
-               {"status": "timeout", "alert": "MEDIUM"},
-               {"status": "error", "alert": "MEDIUM"}]
-    assert casa_hermes._slim_snapshot({"nfs_mount_health": entries})["stale_nfs_mounts"] == entries[2:]
+    def probe(status, **more):
+        return {"container": "CASA_APP", "path": f"/{status}", "mount": "/mnt/x", "nfs": "/mnt", "status": status, **more}
+
+    entries = [probe("ok"), probe("unavailable", error="no stat"),
+               probe("stale", error="Stale file handle", alert="HIGH"),
+               {"container": None, "path": None, "status": "unknown", "error": "discovery failed", "alert": "MEDIUM"},
+               probe("timeout", error="timed out", alert="MEDIUM"),
+               probe("error", error="boom", alert="MEDIUM")]
+    assert casa_hermes._slim_snapshot(as_scan(nfs_mount_health=entries))["stale_nfs_mounts"] == entries[2:]
 
 
 # ── check_stack_completeness() ────────────────────────────────────────────────────
@@ -1143,7 +1148,7 @@ def test_a_healthy_container_with_a_high_lifetime_count_is_online_and_never_bloc
     c = _scan_one(tmp_path, monkeypatch, restarts=92, uptime_s=1800, status="Up 30 minutes (healthy)",
                   previous=[{"name": "CASA_APP", "id": "abc123", "restart_count": 92}])
     assert dashboard_data._container_state(ContainerRow(**c), None) == "online"     # the dashboard reads the saved row
-    assert not casa_farnsworth._container_blocks_prune(c)
+    assert not casa_farnsworth._container_blocks_prune(ContainerRow(**c))
 
 
 def test_a_journalctl_offset_without_a_colon_is_read(monkeypatch):

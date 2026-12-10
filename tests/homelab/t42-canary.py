@@ -27,6 +27,7 @@ from notifier import FakeNotifier
 from planet_express.application.command_service import CommandService
 from planet_express.core.store import Store
 from planet_express.execution import engine, runbook as runbooks
+from state_models import DiskRow, MonitorSnapshot
 
 STACK, SERVICE, CONTAINER = "canary", "app", "fixture-canary"
 SETUP = Path(__file__).resolve().parent / "t42-canary.sh"
@@ -199,7 +200,7 @@ def case_prune():
     svc.run_automatic = lambda *a, **k: ran.append(a)      # must never be reached
     state = fw.PipelineState()
     state.transition(fw.PipelineState.RUNNING)
-    fw.maybe_run_safe_prune({"disk": [{"mount": "/", "used_pct": 99, "alert": "critical"}]},
+    fw.maybe_run_safe_prune(MonitorSnapshot(timestamp="t", disk=[DiskRow(mount="/", used_pct=99, alert="CRITICAL")]),
                             FakeNotifier(), state, svc)
     print(f"  prune ran: {bool(ran)} (want False)")
     store.close_rollback_candidate(execution["id"], 1)

@@ -16,12 +16,13 @@ would be a Repair mission without a checkpoint or a verifier, so the caller fall
 
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from planet_express.core.store import Store
+from state_models import MonitorSnapshot
 
 from .approval_flow import ApprovalFlow
 from .checkpoint import CheckpointService, CheckpointSettings
@@ -44,7 +45,7 @@ MAX_COMPOSE_BYTES = 1 << 20
 class RepairWiring:
     """What the daemon supplies and Core code cannot derive: the host's checkpoint provider and its scan."""
     provider: Any                                   # a `CheckpointProvider` (Systemd or Mos) over the stacks root
-    scan: Callable[[], Mapping[str, Any]]           # `casa_leela.run_full`
+    scan: Callable[[], MonitorSnapshot]             # `casa_leela.run_full`
 
 
 @dataclass

@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from scan_helpers import as_scan
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
@@ -100,7 +101,8 @@ def test_the_starter_runs_after_the_lock_is_gone_so_it_cannot_block_the_next_act
 
 # -- the quiet scan -----------------------------------------------------------------------------------------------------
 def snapshot(disk=60):
-    return {"timestamp": "2026-10-11T10:00:00+00:00", "mode": "full", "containers": [], "disk": [{"mount": "/", "used_pct": disk}]}
+    return as_scan({"timestamp": "2026-10-11T10:00:00+00:00", "mode": "full", "containers": [],
+                    "disk": [{"mount": "/", "used_pct": disk}]})
 
 
 def stub_pipeline(monkeypatch, findings, snap=None):
@@ -194,7 +196,7 @@ def test_after_a_prune_that_passed_the_disk_is_measured_again_before_anyone_repo
     monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot(81))
     monkeypatch.setattr(fw, "maybe_run_safe_prune", lambda *a: True)
     monkeypatch.setattr(fw.leela, "check_disk", lambda: [DiskRow(mount="/", used_pct=69)])
-    monkeypatch.setattr(fw.hermes, "analyze", lambda s: seen.update(hermes=s["disk"][0]["used_pct"]) or {"findings": []})
+    monkeypatch.setattr(fw.hermes, "analyze", lambda s: seen.update(hermes=s.disk[0].used_pct) or {"findings": []})
     monkeypatch.setattr(fw.hermes, "save_findings", lambda f: None)
     fw.run_pipeline(FakeNotifier(), fw.PipelineState())
     assert seen["hermes"] == 69                                                       # Hermes saw the post-prune reading
@@ -218,7 +220,7 @@ def test_a_prune_that_raises_never_stops_the_scan(monkeypatch):
         raise RuntimeError("docker is gone")
     monkeypatch.setattr(fw, "maybe_run_safe_prune", boom)
     seen = []
-    monkeypatch.setattr(fw.hermes, "analyze", lambda s: seen.append(s["disk"][0]["used_pct"]) or {"findings": []})
+    monkeypatch.setattr(fw.hermes, "analyze", lambda s: seen.append(s.disk[0].used_pct) or {"findings": []})
     monkeypatch.setattr(fw.hermes, "save_findings", lambda f: None)
     fw.run_pipeline(FakeNotifier(), fw.PipelineState())
     assert seen == [81]

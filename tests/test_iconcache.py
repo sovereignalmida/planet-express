@@ -18,6 +18,7 @@ os.environ.setdefault("CASA_CONFIG",
 
 from planet_express.core import iconcache
 from planet_express.core.iconcache import PNG_MAGIC, IconCache
+from state_models import ContainerRow
 
 PNG = PNG_MAGIC + b"rest of a perfectly good png"
 
@@ -290,10 +291,7 @@ def test_an_updates_only_scan_leaves_the_resolved_map_alone(tmp_path, monkeypatc
     cache.warm(["sonarr"])
     cache.write_index({"CASA_SONARR": "sonarr"})
 
-    casa_farnsworth._warm_container_icons({"containers": []})
-    assert cache.read_index() == {"CASA_SONARR": "sonarr"}
-
-    casa_farnsworth._warm_container_icons({})
+    casa_farnsworth._warm_container_icons([])                           # an updates-only scan: no containers collected
     assert cache.read_index() == {"CASA_SONARR": "sonarr"}
 
 
@@ -317,7 +315,7 @@ def _farnsworth(tmp_path, monkeypatch, *, listing, owners):
 
 OK_LISTING = {"ok": True, "containers": [["a" * 64, "CASA_X", "running"]]}
 OK_OWNERS = {"ok": True, "icons": {}, "containers": [["a" * 64, "CASA_X", "running"]]}
-SNAPSHOT = {"containers": [{"name": "CASA_X", "image": "linuxserver/sonarr"}]}
+SNAPSHOT = [ContainerRow(name="CASA_X", image="linuxserver/sonarr")]           # the scan's containers, as icon warm takes them
 
 
 def test_an_unreadable_label_set_leaves_the_previous_overrides_standing(tmp_path, monkeypatch):
@@ -465,8 +463,7 @@ def test_a_container_the_inspect_could_not_see_keeps_its_icon(tmp_path, monkeypa
                         lambda ids, **k: {"ok": True, "icons": {},
                                           "containers": [["b" * 64, "CASA_OTHER", "running"]]})
 
-    casa_farnsworth._warm_container_icons(
-        {"containers": [{"name": "CASA_X", "image": "linuxserver/sonarr"}]})
+    casa_farnsworth._warm_container_icons([ContainerRow(name="CASA_X", image="linuxserver/sonarr")])
     assert cache.read_index() == {"CASA_X": "plex"}, "an unseen container lost its override"
 
 

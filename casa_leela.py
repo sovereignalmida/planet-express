@@ -26,7 +26,6 @@ from pathlib import Path
 
 import requests
 import yaml
-from pydantic import BaseModel
 
 import casa_stackctl as stackctl
 import config
@@ -49,6 +48,7 @@ from state_models import (
     DockerDisk,
     DockerDiskRow,
     ImageCandidate,
+    MonitorSnapshot,
     Mounts,
     NfsDiscoveryFailure,
     NfsProbe,
@@ -1315,19 +1315,7 @@ def check_other_hosts() -> list[OtherHost]:
 
 
 # ── Entry points ──────────────────────────────────────────────────────────────
-def as_saved(value):
-    """A typed row, or a list or dict of them, as the plain JSON dicts the scan carries. Typed rows end here: every in-memory
-    consumer gets the same dicts as before (docs/designs/v4.4-scan-records.md, v4.5-scan-sections.md)."""
-    if isinstance(value, BaseModel):
-        return value.model_dump(mode="json")
-    if isinstance(value, list):
-        return [as_saved(item) for item in value]
-    if isinstance(value, dict):
-        return {key: as_saved(item) for key, item in value.items()}
-    return value
-
-
-def run_full() -> dict:
+def run_full() -> MonitorSnapshot:
     """Captain's full scan — all checks, returns complete snapshot."""
     log.info("Leela starting full system scan...")
     timestamp = datetime.now(timezone.utc).isoformat()
@@ -1336,25 +1324,10 @@ def run_full() -> dict:
     nfs, vpn = check_nfs_mount_health(), check_vpn_port_forwarding()
     system, backups, services, images = check_system(), check_backups(), check_services(), check_images()
     certs, other_hosts = check_certs(), check_other_hosts()
-    snapshot = {
-        "timestamp": timestamp,
-        "agent": "casa_leela",
-        "mode": "full",
-        "containers": as_saved(containers),
-        "stack_completeness": as_saved(stacks),
-        "disk": as_saved(disk),
-        "docker_disk": as_saved(docker_disk),
-        "mounts": as_saved(mounts),
-        "unraid_exports": as_saved(unraid),
-        "nfs_mount_health": as_saved(nfs),
-        "vpn_port_forwarding": as_saved(vpn),
-        "system": as_saved(system),
-        "backups": as_saved(backups),
-        "services": as_saved(services),
-        "image_candidates": as_saved(images),
-        "certs": as_saved(certs),
-        "other_hosts": as_saved(other_hosts),
-    }
+    snapshot = MonitorSnapshot(
+        timestamp=timestamp, agent="casa_leela", mode="full", containers=containers, stack_completeness=stacks, disk=disk,
+        docker_disk=docker_disk, mounts=mounts, unraid_exports=unraid, nfs_mount_health=nfs, vpn_port_forwarding=vpn,
+        system=system, backups=backups, services=services, image_candidates=images, certs=certs, other_hosts=other_hosts)
     n_issues = sum(1 for c in containers if c.issue)
     n_crash  = sum(1 for c in containers if c.crash_looping)
     n_disk   = sum(1 for d in disk if d.alert)
@@ -1375,26 +1348,16 @@ def run_full() -> dict:
     return snapshot
 
 
-def run_status() -> dict:
+def run_status() -> MonitorSnapshot:
     """Quick status — containers + disk only. For /status command."""
-    return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "agent": "casa_leela",
-        "mode": "status",
-        "containers": as_saved(check_containers()),
-        "disk": as_saved(check_disk()),
-        "services": check_services(),
-    }
+    return MonitorSnapshot(timestamp=datetime.now(timezone.utc).isoformat(), agent="casa_leela", mode="status",
+                           containers=check_containers(), disk=check_disk(), services=check_services())
 
 
-def run_updates() -> dict:
+def run_updates() -> MonitorSnapshot:
     """Image update candidates only. For /updates command."""
-    return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "agent": "casa_leela",
-        "mode": "updates",
-        "image_candidates": as_saved(check_images()),
-    }
+    return MonitorSnapshot(timestamp=datetime.now(timezone.utc).isoformat(), agent="casa_leela", mode="updates",
+                           image_candidates=check_images())
 
 
 if __name__ == "__main__":
@@ -1411,4 +1374,6 @@ if __name__ == "__main__":
     else:
         result = run_full()
 
-    print(json.dumps(result, indent=2))
+    # Only the sections this mode collected, as before 4.6: a status scan must not read as "containers scanned, none found".
+    saved = result.model_dump(mode="json")
+    print(json.dumps({key: saved[key] for key in saved if key in result.model_fields_set}, indent=2))

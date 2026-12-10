@@ -24,6 +24,7 @@ from planet_express.core.crash_loop import (
     CRASH_LOOP_RESTART_THRESHOLD as CRASH_LOOP_RESTARTS,  # noqa: F401
     crash_loop_reason,
 )
+from state_models import OtherHost
 
 # Leela's local default (DEFAULT_STARTING_GRACE_SECONDS) reads each container's own start period; the remote read does not carry
 # it, so the remote rule waits longer before calling a starting healthcheck stuck.
@@ -119,13 +120,13 @@ def assess(inventory, hosts_file, *, now: float | None = None) -> list[dict]:
     return out
 
 
-def report_lines(other_hosts: list[dict]) -> list[str]:
+def report_lines(other_hosts: list[OtherHost]) -> list[str]:
     """Plain lines for Telegram: one per problem, one per host that is not reading. Empty when all is well."""
     lines = []
-    for h in other_hosts or []:
-        if not h.get("reading"):
-            lines.append(f"{h['host']}: not reading ({h.get('reason') or 'no fresh reading'})")
+    for h in other_hosts:
+        if not h.reading:
+            lines.append(f"{h.host}: not reading ({h.reason or 'no fresh reading'})")
             continue
-        for p in h.get("problems", []):
-            lines.append(f"{h['host']} · {p['name']}: {p['issue']}")
+        for p in h.problems:
+            lines.append(f"{h.host} · {p.name}: {p.issue}")
     return lines

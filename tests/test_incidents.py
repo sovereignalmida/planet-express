@@ -12,6 +12,8 @@ os.environ.setdefault(
     "CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml")
 )
 
+from scan_helpers import as_scan
+
 from planet_express.core.incidents import (
     Observation,
     fingerprint,
@@ -57,11 +59,11 @@ def test_extracts_every_incident_family_with_stable_identity():
             {"name": "CASA_DB_DONE", "status": "Exited (0)", "image": "postgres:17", "issue": "not running"},
         ],
         "stack_completeness": [
-            {"stack": "media", "alert": "CRITICAL", "missing_services": ["radarr"], "services": {}},
+            {"stack": "media", "status": "incomplete", "alert": "CRITICAL", "missing_services": ["radarr"], "services": {}},
             {"stack": "boot", "status": "unknown", "alert": "MEDIUM", "error": "unreadable"},
         ],
         "disk": [{"mount": "/", "used_pct": 96, "alert": "CRITICAL"}],
-        "mounts": {"missing": ["/mnt/media"]},
+        "mounts": {"missing": ["/mnt/media"], "unarmed_automounts": []},     # Leela always writes both lists
         "unraid_exports": {"reachable": False, "error": "timeout", "duplicate_fsids": []},
         "nfs_mount_health": [
             {"container": "CASA_TA", "path": "/youtube", "status": "stale", "alert": "HIGH"},
@@ -72,13 +74,13 @@ def test_extracts_every_incident_family_with_stable_identity():
         "backups": {"daily": {"result": "failed", "last_run": "today"}},
         "services": {"casa-stacks": "inactive"},
         "certs": [
-            {"resolver": "internal", "status": "expired", "days_remaining": -1},
+            {"domain": "media.example", "resolver": "internal", "status": "expired", "days_remaining": -1},
             {"resolver": "missing", "error": "cannot read"},
             {"note": "no configured certificates"},
         ],
     }
 
-    rows = {(row.kind, row.resource): row for row in observations_from_snapshot(snapshot)}
+    rows = {(row.kind, row.resource): row for row in observations_from_snapshot(as_scan(snapshot))}
     expected = {
         ("container_health", "CASA_DB"): ("failing", "HIGH"),
         ("container_health", "CASA_BOOT"): ("unknown", None),
@@ -88,6 +90,7 @@ def test_extracts_every_incident_family_with_stable_identity():
         ("stack_completeness", "boot"): ("unknown", "MEDIUM"),
         ("disk_usage", "/"): ("failing", "CRITICAL"),
         ("configured_mounts", "host-mounts"): ("failing", "HIGH"),
+        ("automounts_armed", "host-automounts"): ("healthy", None),
         ("unraid_exports", "unraid"): ("unknown", "MEDIUM"),
         ("nfs_mount", "CASA_TA:/youtube"): ("failing", "HIGH"),
         ("nfs_discovery", "mount-discovery"): ("unknown", "MEDIUM"),
@@ -114,8 +117,8 @@ def test_extraction_is_sorted_redacted_bounded_and_fingerprint_ignores_details()
             {"name": "z", "status": "different", "image": "app", "issue": "different"},
         ]
     }
-    left = observations_from_snapshot(first)
-    right = observations_from_snapshot(second)
+    left = observations_from_snapshot(as_scan(first))
+    right = observations_from_snapshot(as_scan(second))
     assert [(row.kind, row.resource) for row in left] == sorted(
         (row.kind, row.resource) for row in left
     )
@@ -128,7 +131,7 @@ def test_extraction_is_sorted_redacted_bounded_and_fingerprint_ignores_details()
 
 
 def test_malformed_subjects_are_omitted_and_identity_is_rejected():
-    rows = observations_from_snapshot({"containers": [{"name": "", "issue": "bad"}], "disk": [{}]})
+    rows = observations_from_snapshot(as_scan({"containers": [{"name": "", "issue": "bad"}], "disk": [{"mount": "", "used_pct": 1}]}))
     assert all(row.kind not in {"container_health", "disk_usage"} for row in rows)
     with pytest.raises(ValueError):
         fingerprint("container_health", "")
@@ -137,28 +140,28 @@ def test_malformed_subjects_are_omitted_and_identity_is_rejected():
 
 
 def test_absent_global_checks_never_emit_false_healthy_observations():
-    assert observations_from_snapshot({}) == []
-    assert observations_from_snapshot(
+    assert observations_from_snapshot(as_scan({})) == []
+    assert observations_from_snapshot(as_scan(
         {"mounts": None, "unraid_exports": {}, "vpn_port_forwarding": {}}
-    ) == []
+    )) == []
     kinds = {
         row.kind
-        for row in observations_from_snapshot(
+        for row in observations_from_snapshot(as_scan(
             {
-                "mounts": {"missing": []},
+                "mounts": {"missing": [], "unarmed_automounts": []},
                 "unraid_exports": {"reachable": True, "duplicate_fsids": []},
                 "vpn_port_forwarding": {"reachable": True},
             }
-        )
+        ))
     }
-    assert kinds == {"configured_mounts", "unraid_exports", "vpn_port_forwarding"}
+    assert kinds == {"configured_mounts", "automounts_armed", "unraid_exports", "vpn_port_forwarding"}
 
 
 def test_unarmed_automounts_are_a_medium_observation():
     def rows(unarmed):
         snapshot = {"mounts": {"missing": [], "unarmed_automounts": unarmed}}
         return {(r.kind, r.resource): (r.condition, r.severity, r.details)
-                for r in observations_from_snapshot(snapshot)}
+                for r in observations_from_snapshot(as_scan(snapshot))}
 
     assert rows(["mnt-casabu.automount"])[("automounts_armed", "host-automounts")] == (
         "failing", "MEDIUM", {"unarmed": ["mnt-casabu.automount"]})

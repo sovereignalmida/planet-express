@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 import casa_llm as llm
 import config
-from state_models import Findings
+from state_models import Findings, MonitorSnapshot
 
 log = logging.getLogger("planetexpress.hermes")
 
@@ -113,58 +113,54 @@ If no issues found, return findings as an empty array."""
 MAX_TOKENS = 8192  # 4096 truncates mid-JSON with 7+ problem containers
 
 
-def _slim_snapshot(snapshot: dict) -> dict:
+def _slim_snapshot(monitor: MonitorSnapshot) -> dict:
     """Reduce snapshot to only what Hermes needs — keeps token count low.
-    Healthy running containers are noise; only problems and summary matter."""
-    containers = snapshot.get("containers", [])
-    problem_containers = [c for c in containers if c.get("issue")]
-    healthy_count = len(containers) - len(problem_containers)
+    Healthy running containers are noise; only problems and summary matter.
+    The dict is what the model is sent, so its keys, order and values are exactly those of the dict snapshot it replaced
+    (docs/designs/v4.6-typed-consumers.md)."""
+    def saved(rows):
+        return [row.model_dump(mode="json") for row in rows]
 
-    stack_completeness = snapshot.get("stack_completeness", [])
-    incomplete_stacks = [s for s in stack_completeness if s.get("alert")]
-
+    problem_containers = [c for c in monitor.containers if c.issue]
+    vpn, system = monitor.vpn_port_forwarding, monitor.system
     return {
-        "timestamp": snapshot.get("timestamp"),
+        "timestamp": monitor.timestamp,
         "containers": {
-            "total": len(containers),
-            "healthy_running": healthy_count,
-            "problems": problem_containers,  # only the ones with issues
+            "total": len(monitor.containers),
+            "healthy_running": len(monitor.containers) - len(problem_containers),
+            "problems": saved(problem_containers),  # only the ones with issues
         },
         # Only the stacks with something missing — a stack with all expected containers
         # present is not interesting to Hermes, same principle as healthy containers above.
-        "incomplete_stacks": incomplete_stacks,
-        "disk": snapshot.get("disk", []),
-        "mounts": snapshot.get("mounts", {}),
+        "incomplete_stacks": saved(s for s in monitor.stack_completeness if s.alert),
+        "disk": saved(monitor.disk),
+        "mounts": monitor.mounts.model_dump(mode="json") if monitor.mounts is not None else {},
         # Only stale mounts -- a clean probe with no "alert" key is not interesting to
         # Hermes, same principle as healthy containers/complete stacks above.
-        "stale_nfs_mounts": [m for m in snapshot.get("nfs_mount_health", []) if m.get("alert")],
+        "stale_nfs_mounts": saved(m for m in monitor.nfs_mount_health if m.alert),
         # Only forward when it has something to say -- a clean check with no
         # "alert" key is not interesting to Hermes, same principle as above.
-        "vpn_port_forwarding": (
-            snapshot.get("vpn_port_forwarding", {})
-            if snapshot.get("vpn_port_forwarding", {}).get("alert")
-            else {}
-        ),
+        "vpn_port_forwarding": vpn.model_dump(mode="json") if vpn is not None and vpn.alert else {},
         "system": {
-            "memory_summary": snapshot.get("system", {}).get("memory_summary"),
-            "uptime": snapshot.get("system", {}).get("uptime"),
-            "recent_error_count": snapshot.get("system", {}).get("recent_error_count", 0),
+            "memory_summary": system.memory_summary if system is not None else None,
+            "uptime": system.uptime if system is not None else None,
+            "recent_error_count": system.recent_error_count if system is not None else 0,
             # skip full error list — too noisy, Hermes doesn't need raw journal lines
         },
-        "backups": snapshot.get("backups", {}),
-        "services": snapshot.get("services", {}),
-        "certs": snapshot.get("certs", []),
+        "backups": {name: job.model_dump(mode="json") for name, job in monitor.backups.items()},
+        "services": dict(monitor.services),
+        "certs": saved(monitor.certs),
     }
 
 
 # ── Core analysis function ────────────────────────────────────────────────────
-def analyze(snapshot: dict) -> dict:
+def analyze(monitor: MonitorSnapshot) -> dict:
     """Feed Leela's snapshot to the configured LLM, get structured findings back."""
-    slimmed = _slim_snapshot(snapshot)
+    slimmed = _slim_snapshot(monitor)
     snapshot_json = json.dumps(slimmed, separators=(",", ":"))
 
     log.info(
-        f"Hermes filing report on snapshot from {snapshot.get('timestamp', '?')} "
+        f"Hermes filing report on snapshot from {monitor.timestamp} "
         f"({slimmed['containers']['problems'].__len__()} problem container(s), "
         f"{slimmed['containers']['healthy_running']} healthy)"
     )
@@ -221,18 +217,17 @@ def analyze(snapshot: dict) -> dict:
 
 
 # ── I/O helpers ───────────────────────────────────────────────────────────────
-def load_snapshot(source: str = "state") -> dict:
+def load_snapshot(source: str = "state") -> MonitorSnapshot:
     """Load snapshot from state file (default) or stdin ('-')."""
     if source == "-" or not sys.stdin.isatty():
-        raw = sys.stdin.read()
-        return json.loads(raw)
+        return MonitorSnapshot.model_validate_json(sys.stdin.read())
     config.ensure_dirs()
     if not config.STATE_MONITOR.exists():
         raise FileNotFoundError(
             f"No monitor snapshot found at {config.STATE_MONITOR}. "
             "Run casa_leela.py first."
         )
-    return json.loads(config.STATE_MONITOR.read_text())
+    return MonitorSnapshot.model_validate_json(config.STATE_MONITOR.read_text())
 
 
 def save_findings(findings: dict) -> None:

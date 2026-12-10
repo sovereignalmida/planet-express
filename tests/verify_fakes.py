@@ -6,6 +6,7 @@ import time
 
 from checkpoint_fakes import make_env
 from missions_helpers import repair_grant
+from scan_helpers import as_scan
 
 from planet_express.missions.approvals import record_approval
 from planet_express.missions.models import VerificationPlan
@@ -112,11 +113,11 @@ def build(tmp_path, checks=(HTTP,), *, snap=None, run=None, env_over=None, grant
     rig.base = snap or snapshot()
     rig.fresh = copy.deepcopy(rig.base)
     rig.run = run or FakeRun()
-    rig.svc.baseline_provider = lambda: normalize(rig.base)
+    rig.svc.baseline_provider = lambda: normalize(as_scan(rig.base))
     rig.ms.set_verification_plan(rig.mid, plan)
     rig.cid = rig.svc.create(rig.mid, rig.env.scope)
     rig.check_env = check_env(rig.run, **(env_over or {}))
-    rig.verifier = Verifier(missions=rig.ms, checkpoint=rig.svc, scan=lambda: rig.fresh, env=rig.check_env,
+    rig.verifier = Verifier(missions=rig.ms, checkpoint=rig.svc, scan=lambda: as_scan(rig.fresh), env=rig.check_env,
                             stacks_root=str(rig.env.stacks), enabled=True, scan_timeout_s=5)
     for state in ("queued", "investigating", "awaiting_decision"):
         transition(rig.store, rig.mid, state, "operator:me")

@@ -65,7 +65,7 @@ from planet_express.execution import actions, policy, runbook as runbooks
 from planet_express.execution.tool_loop import ToolCall, Turn, run_tool_loop
 from planet_express.integrations.rpc import RpcServer, build_core_handlers
 from planet_express.missions.runner import start_mission_runner
-from state_models import MonitorSnapshot, RunStatus
+from state_models import ContainerRow, DiskRow, MonitorSnapshot, RunStatus
 from telegram_client import TelegramClient
 
 log = logging.getLogger("planetexpress.farnsworth")
@@ -403,7 +403,7 @@ ICON_WARM_SECONDS = 30
 _icon_warm_running = threading.Lock()
 
 
-def _start_icon_warm(monitor_data: dict) -> None:
+def _start_icon_warm(containers: list[ContainerRow]) -> None:
     """Warm the icon cache without the scan waiting for it.
 
     Off the critical path on purpose, and after several attempts to make it safe on it. A
@@ -423,14 +423,14 @@ def _start_icon_warm(monitor_data: dict) -> None:
 
     def run():
         try:
-            _warm_container_icons(monitor_data)
+            _warm_container_icons(containers)
         finally:
             _icon_warm_running.release()
 
     threading.Thread(target=run, name="icon-warm", daemon=True).start()
 
 
-def _warm_container_icons(monitor_data: dict) -> None:
+def _warm_container_icons(containers: list[ContainerRow]) -> None:
     """Fill the app-icon cache for the containers a scan saw. Runs on its own thread.
 
     Here rather than in the dashboard because of who may write. `casa-dashboard.service` runs
@@ -446,8 +446,7 @@ def _warm_container_icons(monitor_data: dict) -> None:
         from planet_express.core.iconcache import IconCache
         from planet_express.execution import actions
 
-        containers = monitor_data.get("containers")
-        if not isinstance(containers, list) or not containers:
+        if not containers:
             # An updates-only scan does not collect containers, so the snapshot carries an
             # empty list -- not "this host has no containers". Writing the map from it would
             # blank every icon on the dashboard until the next full scan rebuilt it.
@@ -497,9 +496,7 @@ def _warm_container_icons(monitor_data: dict) -> None:
         previous = cache.read_index()
         resolved = {}
         for container in containers:
-            if not isinstance(container, dict):
-                continue
-            name = str(container.get("name") or "")
+            name = container.name
             if not name:
                 continue
             if name not in covered:
@@ -507,8 +504,7 @@ def _warm_container_icons(monitor_data: dict) -> None:
                 if name in previous:
                     resolved[name] = previous[name]
                 continue
-            slug = icons.slug_for(str(container.get("image") or ""),
-                                  {icons.LABEL: labels.get(name)})
+            slug = icons.slug_for(container.image, {icons.LABEL: labels.get(name)})
             if slug:
                 resolved[name] = slug
         # The other hosts' containers too (multi-host release D: their routes show on the Network tab), keyed
@@ -1179,15 +1175,15 @@ _DF_SIZE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kKMGT]?B)\b")
 _DF_UNIT = {"B": 1, "kB": 1e3, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
 
 
-def _prunable_bytes(snapshot: dict) -> float | None:
+def _prunable_bytes(monitor: MonitorSnapshot) -> float | None:
     """What a safe prune could free, from `docker system df` (images and build cache, the kinds it removes). None when the
     figures are missing or unreadable: the prune then runs as before."""
-    rows = (snapshot.get("docker_disk") or {}).get("rows") or []
+    rows = monitor.docker_disk.rows if monitor.docker_disk is not None else []
     total, seen = 0.0, False
     for row in rows:
-        if row.get("type") not in ("Images", "Build Cache"):
+        if row.type not in ("Images", "Build Cache"):
             continue
-        m = _DF_SIZE.match(str(row.get("reclaimable", "")))
+        m = _DF_SIZE.match(row.reclaimable)
         if m is None or m.group(2) not in _DF_UNIT:
             return None
         total += float(m.group(1)) * _DF_UNIT[m.group(2)]
@@ -1195,14 +1191,14 @@ def _prunable_bytes(snapshot: dict) -> float | None:
     return total if seen else None
 
 
-def _root_disk_alert(snapshot: dict) -> dict | None:
-    for d in snapshot.get("disk", []):
-        if d.get("mount") == "/" and d.get("used_pct", 0) >= DISK_PRUNE_THRESHOLD_PCT:
+def _root_disk_alert(monitor: MonitorSnapshot) -> DiskRow | None:
+    for d in monitor.disk:
+        if d.mount == "/" and d.used_pct >= DISK_PRUNE_THRESHOLD_PCT:
             return d
     return None
 
 
-def _container_blocks_prune(c: dict) -> bool:
+def _container_blocks_prune(c: ContainerRow) -> bool:
     """True if this container's state means pruning is NOT safe right now.
 
     Conservative by default: only a container that's running with no unhealthy
@@ -1210,15 +1206,14 @@ def _container_blocks_prune(c: dict) -> bool:
     airbnb-notify), counts as safe. Crash-loops, non-zero exits, Created/Restarting/Paused,
     or anything unrecognized blocks pruning until resolved — better to skip a prune cycle
     than remove an image something currently broken might still need."""
-    if c.get("crash_looping"):
+    if c.crash_looping:
         return True
-    status = c.get("status", "")
-    if status.startswith("Up"):
-        return c.get("health") == "unhealthy"
-    return not status.startswith("Exited (0)")
+    if c.status.startswith("Up"):
+        return c.health == "unhealthy"
+    return not c.status.startswith("Exited (0)")
 
 
-def _has_incomplete_stacks(snapshot: dict) -> bool:
+def _has_incomplete_stacks(monitor: MonitorSnapshot) -> bool:
     """True if any active stack is unreadable or has urgently failing services (CRITICAL/HIGH — an
     incident, not a long-known-dormant stack like an intentionally-unstarted pinepods,
     which Leela downgrades to LOW). The 2026-07-03 blind spot: a stack with ZERO
@@ -1227,19 +1222,15 @@ def _has_incomplete_stacks(snapshot: dict) -> bool:
     the situation where pruning is most dangerous: the missing containers' images may be
     the only copies left, undeletable-from-registry custom builds included (see the
     casa/lidarr:local incident)."""
-    return any(
-        s.get("status") == "unknown" or s.get("alert") in ("CRITICAL", "HIGH")
-        for s in snapshot.get("stack_completeness", [])
-    )
+    return any(s.status == "unknown" or s.alert in ("CRITICAL", "HIGH") for s in monitor.stack_completeness)
 
 
-def _safe_to_prune(snapshot: dict) -> bool:
-    containers = snapshot.get("containers", [])
-    if not containers:
+def _safe_to_prune(monitor: MonitorSnapshot) -> bool:
+    if not monitor.containers:
         return False  # no data — don't risk it
-    if _has_incomplete_stacks(snapshot):
+    if _has_incomplete_stacks(monitor):
         return False
-    return not any(_container_blocks_prune(c) for c in containers)
+    return not any(_container_blocks_prune(c) for c in monitor.containers)
 
 
 def _has_active_rollback_candidates(commands: CommandService) -> bool:
@@ -1270,7 +1261,7 @@ def _should_alert_blocked_prune(key: str) -> bool:
     return True
 
 
-def _blocked_prune_message(disk_alert: dict, commands: CommandService) -> tuple[str, str] | None:
+def _blocked_prune_message(disk_alert: DiskRow, commands: CommandService) -> tuple[str, str] | None:
     """(throttle key, text), or None. The key names the block -- which windows, or an unreadable
     table -- and not the disk percentage in the text, which drifts and must not defeat the
     throttle. Why a prune the disk needs is not happening, and the way out -- or None when the block is
@@ -1282,7 +1273,7 @@ def _blocked_prune_message(disk_alert: dict, commands: CommandService) -> tuple[
         log.exception("Could not read the rollback windows to explain a blocked prune")
         return "unreadable", (
             f"🧹 *Safe prune is blocked*\n"
-            f"Root disk is at {disk_alert['used_pct']}% and the rollback-window table could not "
+            f"Root disk is at {disk_alert.used_pct}% and the rollback-window table could not "
             f"be read, so no image is pruned. Check the Planet Express core database; the "
             f"dashboard cannot list or settle windows while it is unreadable.")
     if not any(window_held(row) for row in windows):
@@ -1291,7 +1282,7 @@ def _blocked_prune_message(disk_alert: dict, commands: CommandService) -> tuple[
         return None
     lines = [
         "🧹 *Safe prune is blocked*",
-        (f"Root disk is at {disk_alert['used_pct']}% but an update rollback window is open, "
+        (f"Root disk is at {disk_alert.used_pct}% but an update rollback window is open, "
          f"and no image is pruned while one is."),
     ]
     for row in windows[:5]:
@@ -1304,7 +1295,7 @@ def _blocked_prune_message(disk_alert: dict, commands: CommandService) -> tuple[
     return key, "\n".join(lines)
 
 
-def maybe_run_safe_prune(snapshot: dict, notifier: Notifier, state: "PipelineState",
+def maybe_run_safe_prune(monitor: MonitorSnapshot, notifier: Notifier, state: "PipelineState",
                          commands: CommandService | None = None) -> bool:
     """Returns True only if a prune ran and passed, so the caller can re-measure the disk before anyone reports it.
 
@@ -1313,16 +1304,16 @@ def maybe_run_safe_prune(snapshot: dict, notifier: Notifier, state: "PipelineSta
     fine, if anything is unhealthy/crash-looping/unrecognized, if a whole stack is
     missing containers, or if an update rollback window is open. A *held* window is the
     exception to "no Telegram noise": it never expires, so it says so."""
-    disk_alert = _root_disk_alert(snapshot)
+    disk_alert = _root_disk_alert(monitor)
     if not disk_alert:
         return False
-    if _has_incomplete_stacks(snapshot):
+    if _has_incomplete_stacks(monitor):
         log.warning(
             "Safe-prune skipped: at least one stack has urgently failing services or can't be read — "
             "this is more urgent than the disk pressure that would have triggered pruning"
         )
         return False
-    if not _safe_to_prune(snapshot):
+    if not _safe_to_prune(monitor):
         log.info("Safe-prune skipped: at least one container isn't in a known-safe state")
         return False
     if commands is None:
@@ -1340,9 +1331,8 @@ def maybe_run_safe_prune(snapshot: dict, notifier: Notifier, state: "PipelineSta
             # them on purpose and runs at the next scan after they lapse. Said here, so the wait is never silent.
             log.info("Safe prune waits: a canary update keeps the image it would roll back to for its grace period")
         return False
-    prunable = _prunable_bytes(snapshot)
-    if (prunable is not None and prunable < SAFE_PRUNE_MIN_RECLAIM_BYTES
-            and int(disk_alert.get("used_pct", 0)) < SAFE_PRUNE_ALWAYS_PCT):
+    prunable = _prunable_bytes(monitor)
+    if prunable is not None and prunable < SAFE_PRUNE_MIN_RECLAIM_BYTES and disk_alert.used_pct < SAFE_PRUNE_ALWAYS_PCT:
         # rc14.7.2 (live): under 1 GB of unused images and build cache, and each scan tried again into the 30-minute cooldown. The
         # disk pressure is real but a prune is not the answer; the disk finding tells the operator. Past SAFE_PRUNE_ALWAYS_PCT any
         # space helps (a small disk nearly full), so it runs. After the rollback-window check, so a held window is still reported.
@@ -1357,7 +1347,7 @@ def maybe_run_safe_prune(snapshot: dict, notifier: Notifier, state: "PipelineSta
         return False
     try:
         log.info(
-            f"Root disk at {disk_alert['used_pct']}% and all containers healthy — running safe prune"
+            f"Root disk at {disk_alert.used_pct}% and all containers healthy — running safe prune"
         )
         # D38: automatic, but as a typed runbook on the engine like everything else (slice 5b-3).
         runbook = runbooks.Runbook.model_validate(
@@ -1376,13 +1366,13 @@ def maybe_run_safe_prune(snapshot: dict, notifier: Notifier, state: "PipelineSta
         log.warning(f"Safe-prune did not complete: {result.reason}")
         notifier.notify(
             f"🧹 *Safe prune did not complete*\n"
-            f"Root disk is at {disk_alert['used_pct']}% ({disk_alert.get('alert', '')}).\n"
+            f"Root disk is at {disk_alert.used_pct}% ({disk_alert.alert or ''}).\n"
             f"{TelegramClient.s(result.reason)}"
         )
         return False
     notifier.notify(
         f"🧹 *Safe prune ran automatically*\n"
-        f"Root disk was at {disk_alert['used_pct']}% ({disk_alert.get('alert', '')}). "
+        f"Root disk was at {disk_alert.used_pct}% ({disk_alert.alert or ''}). "
         f"Every container was running cleanly or a known one-shot job, so this only "
         f"removed images/networks not attached to anything.\n"
         f"{TelegramClient.s(result.reason)}"
@@ -1511,31 +1501,29 @@ def run_pipeline(
         if not quiet:
             notifier.notify("👁️ *Leela scanning...*")
         if mode == "status":
-            snapshot = leela.run_status()
+            monitor = leela.run_status()
         elif mode == "updates":
-            snapshot = leela.run_updates()
+            monitor = leela.run_updates()
         else:
-            snapshot = leela.run_full()
+            monitor = leela.run_full()
         if mode == "full":
             # Safe-prune runs BEFORE the snapshot is published. It used to run after, so the dashboard, the incident
             # reconciliation and Hermes all reported the disk as it was before the prune: an alert went out ten
             # seconds after the problem was already fixed. After a prune that passed, the disk is measured again.
             try:
-                if maybe_run_safe_prune(snapshot, notifier, state, commands):
-                    snapshot["disk"] = leela.as_saved(leela.check_disk())
+                if maybe_run_safe_prune(monitor, notifier, state, commands):
+                    monitor = monitor.model_copy(update={"disk": leela.check_disk()})
             except Exception:
                 log.exception("Safe-prune check failed (non-fatal)")
         config.ensure_dirs()
-        monitor = MonitorSnapshot(**snapshot)
-        monitor_data = monitor.model_dump(mode="json")
         config.STATE_MONITOR.write_text(monitor.model_dump_json(indent=2))
-        _start_icon_warm(monitor_data)
+        _start_icon_warm(monitor.containers)
 
         if mode == "full" and incident_store is not None:
             try:
-                observations = observations_from_snapshot(monitor_data)
+                observations = observations_from_snapshot(monitor)
                 incident_store.reconcile_incidents(
-                    scan_id(monitor_data),
+                    scan_id(monitor.model_dump(mode="json")),
                     monitor.timestamp,
                     [observation.as_dict() for observation in observations],
                 )
@@ -1547,18 +1535,18 @@ def run_pipeline(
 
         if mode in ("status", "updates"):
             # Short-circuit — just report, no planning needed
-            _send_status_report(notifier, snapshot, mode)
+            _send_status_report(notifier, monitor, mode)
             state.transition(PipelineState.IDLE)
             return
 
         # The other hosts need no model: said before Hermes, so an outage there does not hide them (review, release B).
-        _report_other_hosts(notifier, snapshot, quiet=quiet)
+        _report_other_hosts(notifier, monitor, quiet=quiet)
 
         # ── Step 2: Hermes analyzes ──────────────────────────────────────────
         if not quiet:
             notifier.notify("📋 *Hermes filing the report...*")
         before = _finding_keys(_read_saved_findings()) if quiet else set()
-        findings = hermes.analyze(snapshot)
+        findings = hermes.analyze(monitor)
         hermes.save_findings(findings)
 
         if quiet:
@@ -1600,13 +1588,13 @@ def run_pipeline(
         notifier.notify(f"🛑 *Pipeline error:* `{str(e)[:200]}`")
 
 
-def _report_other_hosts(notifier: Notifier, snapshot: dict, *, quiet: bool) -> None:
+def _report_other_hosts(notifier: Notifier, monitor: MonitorSnapshot, *, quiet: bool) -> None:
     """The other Docker hosts' problems, said by PE itself (release B of docs/designs/multi-host.md). They never reach Hermes
     or the planner: PE does not change other hosts, so there is nothing to plan. A quiet re-scan after a fix says nothing here."""
     if quiet:
         return
     from planet_express.application import remote_health
-    lines = remote_health.report_lines(snapshot.get("other_hosts") or [])
+    lines = remote_health.report_lines(monitor.other_hosts)
     if lines:
         notifier.notify("🌐 <b>Other hosts</b> (PE reads these, it does not change them)\n"
                         + "\n".join("• " + TelegramClient.s(line) for line in lines[:20])
@@ -1692,28 +1680,27 @@ def _propose_typed_plans(
         notifier.notify("\n".join(lines))
 
 
-def _send_status_report(notifier: Notifier, snapshot: dict, mode: str) -> None:
+def _send_status_report(notifier: Notifier, monitor: MonitorSnapshot, mode: str) -> None:
     if mode == "status":
-        containers = snapshot.get("containers", [])
-        issues = [c for c in containers if c.get("issue")]
-        disks   = [d for d in snapshot.get("disk", []) if d.get("alert")]
-        services = snapshot.get("services", {})
-        down_svcs = [k for k, v in services.items() if v != "active"]
+        containers = monitor.containers
+        issues = [c for c in containers if c.issue]
+        disks   = [d for d in monitor.disk if d.alert]
+        down_svcs = [k for k, v in monitor.services.items() if v != "active"]
 
         s = TelegramClient.s
-        lines = [f"📊 *Quick Status — {snapshot['timestamp'][:16]}*"]
+        lines = [f"📊 *Quick Status — {monitor.timestamp[:16]}*"]
         lines.append(f"Containers: {len(containers)} total, {len(issues)} issues")
         for c in issues:
-            lines.append(f"  \u274c `{c['name']}` - {s(c.get('issue', '?'))}")
+            lines.append(f"  \u274c `{c.name}` - {s(c.issue)}")
         lines.append(f"Disk: {len(disks)} alerts")
         for d in disks:
-            lines.append(f"  {d['alert']} `{d['mount']}` {d['used_pct']}%")
+            lines.append(f"  {d.alert} `{d.mount}` {d.used_pct}%")
         if down_svcs:
             lines.append(f"Services down: {s(', '.join(down_svcs))}")
         notifier.notify("\n".join(lines))
 
     elif mode == "updates":
-        candidates = snapshot.get("image_candidates", [])
+        candidates = monitor.image_candidates
         if not candidates:
             notifier.notify("🔵 No old `:latest` images found.")
         else:
@@ -1721,7 +1708,7 @@ def _send_status_report(notifier: Notifier, snapshot: dict, mode: str) -> None:
                       f"publisher has released nothing newer. The weekly pass checks the registry, and /patchnow runs it now.)")]
             for img in candidates:
                 lines.append(
-                    f"  `{img['repo']}:{img['tag']}` — {img.get('stale_days', '?')}d old"
+                    f"  `{img.repo}:{img.tag}` — {img.stale_days}d old"
                 )
             notifier.notify("\n".join(lines))
 

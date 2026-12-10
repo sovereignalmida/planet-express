@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The scan's in-memory readers use the typed scan (internal; no operator action).** Leela now hands Farnsworth a
+  `MonitorSnapshot`, and every reader of it uses the typed rows: safe-prune, the status and updates reports, the other-hosts
+  report, Hermes's summary for the model, incident reconciliation, icon warming and the verify baseline. The saved file,
+  scan IDs, Telegram texts, incident observations and Hermes's JSON are unchanged. That was checked against outputs
+  captured from 4.5 on 22 scans, and read-only on the reference host's live scan. `casa_leela.py` run by hand now prints the
+  scan as it is saved. Spec: `docs/designs/v4.6-typed-consumers.md`.
+- **The test suite runs in parallel.** `pytest -n auto` (pytest-xdist, in requirements-dev.txt) takes about 4 minutes on four
+  cores, against 11–12 serially. CI uses it.
+- **CI is green again, and runs on `v4-next`.** Lint had failed on every push since at least 4.2.0, so CI never reached the
+  tests. The ruff 0.16 findings are fixed. Deliberate broad catches are annotated with their reasons.
+
+### Fixed
+- **The verify baseline counted every cert error as one finding.** It keyed a cert error on fields an error row does not
+  have. So if a second cert error appeared during a repair while one already existed, it was not seen as new. Each broken
+  cert file is now its own finding, keyed on the file, not the error's wording. A mission checkpointed before the upgrade is
+  still compared as 4.5 compared it, so nothing needs doing at deploy time.
+- **Launcher preflight:** a socket directory too long to bind now says why, where it used to say "None". A failed bind no
+  longer leaves the session directory and an open socket behind.
+- **Tests:** four tests that failed only in parallel, and two checkpoint tests that failed on CI's filesystem, are fixed. No
+  product change.
+
 ## [4.5.0] - 2026-12-06
 
 The fourth refactor slice: the rest of Leela's scan is typed, so every key in the saved scan has a declared type. Also two test fixes.

@@ -6,6 +6,7 @@ import re
 from dataclasses import asdict, dataclass
 
 from planet_express.core.redact import redact
+from state_models import CertError, CertNote, MonitorSnapshot, NfsDiscoveryFailure
 
 FINGERPRINT_VERSION = 1
 MAX_IDENTITY_CHARS = 512
@@ -56,154 +57,134 @@ def _observation(kind, resource, condition, severity, summary, details=None):
     )
 
 
-def observations_from_snapshot(snapshot: dict) -> list[Observation]:
+def observations_from_snapshot(monitor: MonitorSnapshot) -> list[Observation]:
+    """One observation per thing a full scan judged. Read from the typed scan: each value and default below is the one the
+    dict reader before 4.6 got from the saved form (docs/designs/v4.6-typed-consumers.md, golden-parity tested)."""
     observations = []
 
-    for item in snapshot.get("containers", []):
-        name = item.get("name")
+    for item in monitor.containers:
+        name = item.name
         if not name:
             continue
-        issue = item.get("issue")
-        if issue or item.get("crash_looping"):
+        if item.issue or item.crash_looping:
             condition = "failing"
-            image = str(item.get("image", "")).lower()
-            exit_match = re.match(r"^Exited \((-?\d+)\)", str(item.get("status", "")))
+            image = item.image.lower()
+            exit_match = re.match(r"^Exited \((-?\d+)\)", item.status)
             nonzero_exit = exit_match is not None and int(exit_match[1]) != 0
-            critical_failure = any(x in image for x in CRITICAL_IMAGES) and (
-                item.get("health") == "unhealthy" or nonzero_exit
-            )
-            severity = "HIGH" if item.get("crash_looping") or critical_failure else "MEDIUM"
-            summary = issue or "container is crash-looping"
-        elif item.get("health") == "starting":
+            critical_failure = any(x in image for x in CRITICAL_IMAGES) and (item.health == "unhealthy" or nonzero_exit)
+            severity = "HIGH" if item.crash_looping or critical_failure else "MEDIUM"
+            summary = item.issue or "container is crash-looping"
+        elif item.health == "starting":
             condition, severity, summary = "unknown", None, "healthcheck is starting"
         else:
             condition, severity, summary = "healthy", None, "container is healthy"
         observations.append(_observation("container_health", name, condition, severity, summary, {
-            "status": item.get("status", ""), "health": item.get("health", ""),
-            "image": item.get("image", ""), "restart_count": item.get("restart_count", 0),
+            "status": item.status, "health": item.health, "image": item.image, "restart_count": item.restart_count,
         }))
 
     # The other Docker hosts (release B). Their own kinds, never `container_health`: the command service acts on
     # `container_health` incidents as local containers, and a container on another host must never be one of those.
-    for host in snapshot.get("other_hosts", []):
-        alias = host.get("ssh")
+    for host in monitor.other_hosts:
+        alias = host.ssh
         if not alias:
             continue
-        reading = bool(host.get("reading"))
         observations.append(_observation(
-            "remote_host", alias, "healthy" if reading else "failing", None if reading else "MEDIUM",
-            f"{host.get('host', alias)} is reading" if reading else f"{host.get('host', alias)}: {host.get('reason') or 'no fresh reading'}",
-            {"host": host.get("host", alias)}))
-        if not reading:
+            "remote_host", alias, "healthy" if host.reading else "failing", None if host.reading else "MEDIUM",
+            f"{host.host} is reading" if host.reading else f"{host.host}: {host.reason or 'no fresh reading'}",
+            {"host": host.host}))
+        if not host.reading:
             continue                                   # its containers are not judged on old values
-        failing = {p["name"]: p for p in host.get("problems", []) if p.get("name")}
-        starting = set(host.get("starting", []))
-        for name in host.get("names", []):
+        failing = {p.name: p for p in host.problems if p.name}
+        starting = set(host.starting)
+        for name in host.names:
             p = failing.get(name)
             resource = f"{alias}/{name}"
             if p is None and name in starting:
                 observations.append(_observation("remote_container", resource, "unknown", None, "healthcheck is starting",
-                                                 {"host": host.get("host", alias)}))
+                                                 {"host": host.host}))
                 continue
             if p is None:
                 observations.append(_observation("remote_container", resource, "healthy", None, "container is healthy",
-                                                 {"host": host.get("host", alias)}))
+                                                 {"host": host.host}))
                 continue
-            image = str(p.get("image", "")).lower()
-            critical = any(x in image for x in CRITICAL_IMAGES)
-            severity = "HIGH" if p.get("crash_looping") or critical else "MEDIUM"
-            observations.append(_observation("remote_container", resource, "failing", severity, p.get("issue") or "failing", {
-                "host": host.get("host", alias), "state": p.get("state", ""), "health": p.get("health", ""),
-                "image": p.get("image", ""), "restart_count": p.get("restart_count", 0)}))
+            critical = any(x in p.image.lower() for x in CRITICAL_IMAGES)
+            severity = "HIGH" if p.crash_looping or critical else "MEDIUM"
+            observations.append(_observation("remote_container", resource, "failing", severity, p.issue or "failing", {
+                "host": host.host, "state": p.state, "health": p.health, "image": p.image,
+                "restart_count": p.restart_count}))
 
-    for item in snapshot.get("stack_completeness", []):
-        stack = item.get("stack")
+    for item in monitor.stack_completeness:
+        stack = item.stack
         if not stack:
             continue
-        services = item.get("services", {})
-        has_unknown = item.get("status") == "unknown" or any(
-            isinstance(value, dict) and value.get("status") == "unknown"
-            for value in services.values()
-        )
+        has_unknown = item.status == "unknown" or any(value.status == "unknown" for value in item.services.values())
         if has_unknown:
-            condition, severity = "unknown", item.get("alert") or "MEDIUM"
-        elif item.get("alert"):
-            condition, severity = "failing", item["alert"]
+            condition, severity = "unknown", item.alert or "MEDIUM"
+        elif item.alert:
+            condition, severity = "failing", item.alert
         else:
             condition, severity = "healthy", None
-        summary = item.get("error") or (
-            f"missing services: {', '.join(item.get('missing_services', []))}"
-            if item.get("missing_services") else f"stack is {condition}"
+        summary = item.error or (
+            f"missing services: {', '.join(item.missing_services)}" if item.missing_services else f"stack is {condition}"
         )
         observations.append(_observation("stack_completeness", stack, condition, severity, summary, {
-            "missing_services": [_text(v) for v in item.get("missing_services", [])[:100]],
-            "expected_count": item.get("expected_count"), "present_count": item.get("present_count"),
+            "missing_services": [_text(v) for v in item.missing_services[:100]],
+            "expected_count": item.expected_count, "present_count": item.present_count,
         }))
 
-    for item in snapshot.get("disk", []):
-        mount = item.get("mount")
-        if not mount:
+    for item in monitor.disk:
+        if not item.mount:
             continue
-        severity = item.get("alert")
-        observations.append(_observation("disk_usage", mount, "failing" if severity else "healthy",
-                                         severity, f"disk usage is {item.get('used_pct', '?')}%", {
-                                             "source": item.get("source", ""),
-                                             "used_pct": item.get("used_pct"),
+        observations.append(_observation("disk_usage", item.mount, "failing" if item.alert else "healthy",
+                                         item.alert, f"disk usage is {item.used_pct}%", {
+                                             "source": item.source, "used_pct": item.used_pct,
                                          }))
 
-    mounts = snapshot.get("mounts")
-    if isinstance(mounts, dict) and isinstance(mounts.get("missing"), list):
-        missing = mounts["missing"]
+    mounts = monitor.mounts
+    if mounts is not None:
+        missing = mounts.missing
         observations.append(_observation("configured_mounts", "host-mounts",
                                          "failing" if missing else "healthy",
                                          "HIGH" if missing else None,
-                                         f"missing mounts: {', '.join(map(str, missing))}"
-                                         if missing else "mounts reachable",
+                                         f"missing mounts: {', '.join(missing)}" if missing else "mounts reachable",
                                          {"missing": [_text(v) for v in missing[:100]]}))
-    if isinstance(mounts, dict) and isinstance(mounts.get("unarmed_automounts"), list):
-        unarmed = mounts["unarmed_automounts"]
+        unarmed = mounts.unarmed_automounts
         observations.append(_observation("automounts_armed", "host-automounts",
                                          "failing" if unarmed else "healthy",
                                          "MEDIUM" if unarmed else None,
-                                         f"automounts not armed: {', '.join(map(str, unarmed))}"
-                                         if unarmed else "automounts armed",
+                                         f"automounts not armed: {', '.join(unarmed)}" if unarmed else "automounts armed",
                                          {"unarmed": [_text(v) for v in unarmed[:100]]}))
 
-    unraid = snapshot.get("unraid_exports")
-    if isinstance(unraid, dict) and "reachable" in unraid:
-        if unraid.get("reachable") is False:
-            condition, severity, summary = "unknown", "MEDIUM", unraid.get("error", "Unraid unreachable")
-        elif unraid.get("duplicate_fsids") or unraid.get("alert"):
+    unraid = monitor.unraid_exports
+    if unraid is not None:
+        if unraid.reachable is False:
+            condition, severity = "unknown", "MEDIUM"
+            summary = unraid.error if unraid.error is not None else "Unraid unreachable"
+        elif unraid.duplicate_fsids or unraid.alert:
             condition, severity, summary = "failing", "HIGH", "duplicate Unraid NFS fsids"
         else:
             condition, severity, summary = "healthy", None, "Unraid exports are healthy"
         observations.append(_observation("unraid_exports", "unraid", condition, severity, summary, {
-            "duplicate_fsids": [_text(v) for v in unraid.get("duplicate_fsids", [])[:100]],
+            "duplicate_fsids": [_text(v) for v in unraid.duplicate_fsids[:100]],
         }))
 
-    for item in snapshot.get("nfs_mount_health", []):
-        status = item.get("status")
-        container, path = item.get("container"), item.get("path")
-        if status == "unknown" and not container and not path:
-            observations.append(_observation("nfs_discovery", "mount-discovery", "unknown",
-                                             item.get("alert") or "MEDIUM",
-                                             item.get("error", "NFS discovery failed")))
+    for item in monitor.nfs_mount_health:
+        if isinstance(item, NfsDiscoveryFailure):
+            observations.append(_observation("nfs_discovery", "mount-discovery", "unknown", item.alert, item.error))
             continue
-        if not container or not path or status == "unavailable":
+        if not item.container or not item.path or item.status == "unavailable":
             continue
-        resource = f"{container}:{path}"
-        condition = "healthy" if status == "ok" else "failing"
-        observations.append(_observation("nfs_mount", resource, condition, item.get("alert"),
-                                         item.get("error", f"NFS mount is {status}"), {
-                                             "status": status, "mount": item.get("mount", ""),
-                                             "nfs": item.get("nfs", ""),
+        observations.append(_observation("nfs_mount", f"{item.container}:{item.path}",
+                                         "healthy" if item.status == "ok" else "failing", item.alert,
+                                         item.error if item.error is not None else f"NFS mount is {item.status}", {
+                                             "status": item.status, "mount": item.mount, "nfs": item.nfs,
                                          }))
 
-    vpn = snapshot.get("vpn_port_forwarding")
-    if isinstance(vpn, dict) and "reachable" in vpn:
-        if vpn.get("alert"):
-            condition, severity = "failing", vpn["alert"]
-        elif vpn.get("within_renewal_grace"):
+    vpn = monitor.vpn_port_forwarding
+    if vpn is not None:
+        if vpn.alert:
+            condition, severity = "failing", vpn.alert
+        elif vpn.within_renewal_grace:
             # Something IS wrong -- no forwarded port, or one qBittorrent is not using. It is
             # only not yet actionable, because ProtonVPN's two-hourly rotation clears it for
             # up to a cycle on its own (see check_vpn_port_forwarding). Calling that healthy
@@ -213,26 +194,26 @@ def observations_from_snapshot(snapshot: dict) -> list[Observation]:
             condition, severity = "healthy", None
         observations.append(_observation("vpn_port_forwarding", "gluetun-qbittorrent",
                                          condition, severity,
-                                         vpn.get("issue", "VPN port forwarding is healthy"), {
-                                             "reachable": vpn.get("reachable"),
-                                             "gluetun_port": vpn.get("gluetun_port"),
-                                             "qbit_port": vpn.get("qbit_port"),
-                                             "grace_evidence": vpn.get("grace_evidence"),
-                                             "grace_evidence_seconds": vpn.get("grace_evidence_seconds"),
+                                         vpn.issue if "issue" in vpn.model_fields_set else "VPN port forwarding is healthy", {
+                                             "reachable": vpn.reachable,
+                                             "gluetun_port": vpn.gluetun_port,
+                                             "qbit_port": vpn.qbit_port,
+                                             "grace_evidence": vpn.grace_evidence,
+                                             "grace_evidence_seconds": vpn.grace_evidence_seconds,
                                          }))
 
-    for name, item in snapshot.get("backups", {}).items():
-        if not isinstance(item, dict) or not name:
+    for name, job in monitor.backups.items():
+        if not name:
             continue
-        healthy = item.get("result") == "success" and item.get("last_run") not in (None, "", "n/a")
+        healthy = job.result == "success" and job.last_run not in ("", "n/a")
         observations.append(_observation("backup_job", name, "healthy" if healthy else "failing",
                                          None if healthy else "HIGH",
                                          "backup completed successfully" if healthy else "backup result or last run is unhealthy", {
-                                             "result": item.get("result", "unknown"),
-                                             "last_run": item.get("last_run", ""),
+                                             "result": job.result,
+                                             "last_run": job.last_run,
                                          }))
 
-    for unit, status in snapshot.get("services", {}).items():
+    for unit, status in monitor.services.items():
         if not unit:
             continue
         healthy = status == "active"
@@ -240,17 +221,20 @@ def observations_from_snapshot(snapshot: dict) -> list[Observation]:
                                          None if healthy else "MEDIUM", f"service is {status}", {"status": status}))
 
     cert_severity = {"expired": "CRITICAL", "expiring": "HIGH", "renew_soon": "MEDIUM"}
-    for item in snapshot.get("certs", []):
-        resolver = item.get("resolver")
-        if not resolver:
+    for cert in monitor.certs:
+        if isinstance(cert, CertNote) or not cert.resolver:
             continue
-        status = item.get("status") or item.get("tier")
-        severity = "HIGH" if item.get("error") else cert_severity.get(status)
-        observations.append(_observation("tls_certificate", resolver,
-                                         "failing" if severity else "healthy", severity,
-                                         item.get("error", f"certificate is {status or 'valid'}"), {
-                                             "domain": item.get("domain", ""), "status": status or "valid",
-                                             "days_remaining": item.get("days_remaining"),
+        if isinstance(cert, CertError):
+            severity, summary = ("HIGH" if cert.error else None), cert.error
+            status, domain, days_remaining = None, "", None
+        else:
+            status = cert.status or cert.tier
+            severity = cert_severity.get(status)
+            summary, domain, days_remaining = f"certificate is {status or 'valid'}", cert.domain, cert.days_remaining
+        observations.append(_observation("tls_certificate", cert.resolver,
+                                         "failing" if severity else "healthy", severity, summary, {
+                                             "domain": domain, "status": status or "valid",
+                                             "days_remaining": days_remaining,
                                          }))
 
     return sorted(observations, key=lambda item: (item.kind, item.resource))

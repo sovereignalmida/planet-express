@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from host_fakes import make_rig
+from scan_helpers import as_scan
 from supervisor_fakes import GOOD_RESULT, FakeRuntime, update
 from verify_fakes import FakeRun, check_env, snapshot
 
@@ -33,9 +34,9 @@ def build(tmp_path, *, behaviours=None, grant_over=None):
     st.rig, st.env, st.ms, st.store, st.clock, st.cont = rig, env, env.ms, env.store, env.clock, rig.cont
     st.base = snapshot()
     st.fresh = snapshot()
-    env.svc.baseline_provider = lambda: normalize(st.base)
+    env.svc.baseline_provider = lambda: normalize(as_scan(st.base))
     st.run_log = FakeRun()
-    st.verifier = Verifier(missions=env.ms, checkpoint=env.svc, scan=lambda: st.fresh, env=check_env(st.run_log),
+    st.verifier = Verifier(missions=env.ms, checkpoint=env.svc, scan=lambda: as_scan(st.fresh), env=check_env(st.run_log),
                            stacks_root=str(env.stacks), enabled=True, scan_timeout_s=5)
     st.behaviours = list(behaviours or [{"script": [update("finished")]}])
     st.runtimes = []

@@ -596,9 +596,11 @@ def test_the_pass_sends_the_digest_and_a_failing_send_never_fails_the_pass(monke
 
 
 def test_hermes_no_longer_turns_image_age_into_findings():
+    from scan_helpers import as_scan
+
     import casa_hermes
     assert "Image age is NOT a finding" in casa_hermes.SYSTEM_PROMPT
-    slim = casa_hermes._slim_snapshot({"image_candidates": [{"repo": "redis", "tag": "latest", "stale_days": 42}]})
+    slim = casa_hermes._slim_snapshot(as_scan(image_candidates=[{"repo": "redis", "tag": "latest", "stale_days": 42}]))
     assert "image_candidates" not in slim
 
 

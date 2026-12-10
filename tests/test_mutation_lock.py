@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
+from scan_helpers import as_scan
+
+from state_models import DiskRow
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
@@ -123,7 +126,7 @@ def test_patchnow_update_pass_takes_and_releases_lock(monkeypatch):
 
 
 def test_safe_prune_skips_while_busy(monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: {"used_pct": 91, "alert": "high"})
+    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
     monkeypatch.setattr(fw, "_has_active_rollback_candidates", lambda: False)
@@ -131,7 +134,7 @@ def test_safe_prune_skips_while_busy(monkeypatch):
     assert s.try_begin_mutation("zoidberg-weekly")
     n = FakeNotifier()
 
-    fw.maybe_run_safe_prune({}, n, s)
+    fw.maybe_run_safe_prune(as_scan(), n, s)
 
     assert n.notifications == []
 
@@ -312,7 +315,7 @@ class _PruneCommands:
 
 
 def test_safe_prune_still_runs_inside_its_own_scan(monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: {"used_pct": 91, "alert": "high"})
+    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
     monkeypatch.setattr(fw, "_has_active_rollback_candidates", lambda commands: False)
@@ -320,7 +323,7 @@ def test_safe_prune_still_runs_inside_its_own_scan(monkeypatch):
     ran = []
     n = FakeNotifier()
 
-    fw.maybe_run_safe_prune({}, n, s, _PruneCommands(s, ran))
+    fw.maybe_run_safe_prune(as_scan(), n, s, _PruneCommands(s, ran))
 
     assert ran == ["safe-prune"]
     assert s.mutation_owner is None
@@ -389,11 +392,11 @@ def test_end_mutation_reset_releases_and_resets_together():
 
 
 def test_unknown_stack_blocks_pruning():
-    snapshot = {
+    snapshot = as_scan({
         "containers": [{"name": "app", "status": "Up", "health": "healthy"}],
         "stack_completeness": [{"stack": "unreadable", "status": "unknown",
                                 "missing_services": [], "alert": "MEDIUM"}],
-    }
+    })
     assert fw._has_incomplete_stacks(snapshot) is True
     assert fw._safe_to_prune(snapshot) is False
 
@@ -531,15 +534,15 @@ def test_scheduled_update_does_not_start_while_the_host_is_still_booting(monkeyp
 def test_prunable_bytes_reads_docker_system_df():
     snap = {"docker_disk": {"rows": [{"type": "Images", "reclaimable": "962.9MB (1%)"}, {"type": "Containers", "reclaimable": "5GB (9%)"},
                                      {"type": "Build Cache", "reclaimable": "0B"}]}}
-    assert fw._prunable_bytes(snap) == pytest.approx(962.9e6)
-    assert fw._prunable_bytes({"docker_disk": {"rows": [{"type": "Images", "reclaimable": "12.5GB (40%)"}]}}) == pytest.approx(12.5e9)
-    assert fw._prunable_bytes({}) is None
-    assert fw._prunable_bytes({"docker_disk": {"rows": [{"type": "Images", "reclaimable": "lots"}]}}) is None
+    assert fw._prunable_bytes(as_scan(snap)) == pytest.approx(962.9e6)
+    assert fw._prunable_bytes(as_scan({"docker_disk": {"rows": [{"type": "Images", "reclaimable": "12.5GB (40%)"}]}})) == pytest.approx(12.5e9)
+    assert fw._prunable_bytes(as_scan()) is None
+    assert fw._prunable_bytes(as_scan({"docker_disk": {"rows": [{"type": "Images", "reclaimable": "lots"}]}})) is None
 
 
 def test_safe_prune_is_not_tried_when_almost_nothing_can_be_freed(monkeypatch):
     # rc14.7.2 (live): every image in use, under 1 GB reclaimable; each scan tried again into the 30-minute cooldown.
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: {"used_pct": 80, "alert": "high"})
+    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=80, alert="HIGH"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
 
@@ -548,11 +551,11 @@ def test_safe_prune_is_not_tried_when_almost_nothing_can_be_freed(monkeypatch):
             pytest.fail("pruned with nothing to free")
     monkeypatch.setattr(fw, "_has_active_rollback_candidates", lambda commands: False)
     snap = {"docker_disk": {"rows": [{"type": "Images", "reclaimable": "962.9MB (1%)"}]}}
-    assert fw.maybe_run_safe_prune(snap, FakeNotifier(), _state(), Commands()) is False
+    assert fw.maybe_run_safe_prune(as_scan(snap), FakeNotifier(), _state(), Commands()) is False
 
 
 def test_a_nearly_full_disk_is_pruned_even_for_a_little(monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: {"used_pct": 97, "alert": "CRITICAL"})
+    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=97, alert="CRITICAL"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
     monkeypatch.setattr(fw, "_has_active_rollback_candidates", lambda commands: False)
@@ -563,7 +566,7 @@ def test_a_nearly_full_disk_is_pruned_even_for_a_little(monkeypatch):
             ran.append(1)
             return type("R", (), {"outcome": "passed", "reason": "freed 900MB"})()
     snap = {"docker_disk": {"rows": [{"type": "Images", "reclaimable": "900MB (6%)"}]}}
-    assert fw.maybe_run_safe_prune(snap, FakeNotifier(), _state(), Commands()) is True and ran == [1]
+    assert fw.maybe_run_safe_prune(as_scan(snap), FakeNotifier(), _state(), Commands()) is True and ran == [1]
 
 
 def test_the_snapshot_says_the_scan_slot_the_lock_owner_in_words_and_maintenance():

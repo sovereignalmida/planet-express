@@ -19,6 +19,7 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 import casa_farnsworth as fw
 from notifier import FakeNotifier
 from planet_express.integrations.rpc import RpcError, build_core_handlers
+from state_models import MonitorSnapshot
 
 
 class _Window:
@@ -113,14 +114,15 @@ def test_an_already_admitted_run_does_not_ask_for_the_slot_again(monkeypatch):
     by this file's `_isolate_state_files` autouse fixture, like everything else here."""
     state = _state()
     assert fw.admit_pipeline_run(state).ok
-    monkeypatch.setattr(fw.leela, "run_status", Mock(return_value={
-        "timestamp": "2026-09-26T12:00:00+00:00", "agent": "casa_leela", "mode": "status"}))
+    monkeypatch.setattr(fw.leela, "run_status", Mock(return_value=MonitorSnapshot(
+        timestamp="2026-09-26T12:00:00+00:00", agent="casa_leela", mode="status")))
     notifier = FakeNotifier()
 
     fw.run_pipeline(notifier, state, "status", admitted=True)
 
     assert state.state == fw.PipelineState.IDLE      # and it released the slot
     assert not any("already running" in message for message in notifier.notifications)
+    assert not any("Pipeline error" in message for message in notifier.notifications)   # released by finishing, not failing
 
 
 # ── the starter ─────────────────────────────────────────────────────────────────

@@ -7,9 +7,11 @@ checkpoint. Anything that is not a clean pass (a check error or timeout, a scan 
 
 import logging
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
+
+from state_models import MonitorSnapshot
 
 from ..canonical import CanonicalError, loads_strict
 from ..models import Mission, VerificationPlan
@@ -49,7 +51,7 @@ class VerifyRefused(RuntimeError):
 
 
 class Verifier:
-    def __init__(self, *, missions: MissionStore, checkpoint: Any, scan: Callable[[], Mapping[str, Any]],
+    def __init__(self, *, missions: MissionStore, checkpoint: Any, scan: Callable[[], MonitorSnapshot],
                  env: CheckEnv, stacks_root: str | None = None, scan_timeout_s: float = 120.0,
                  enabled: bool | Callable[[], bool] = False, host: str = "local"):
         self.ms = missions
@@ -220,7 +222,7 @@ class Verifier:
 
 
 def verifier_from_config(cfg: Any, *, missions: MissionStore, checkpoint: Any, provider: Any = None, broker: Any = None,
-                         scan: Callable[[], Mapping[str, Any]] | None = None, stacks_root: str | None = None,
+                         scan: Callable[[], MonitorSnapshot] | None = None, stacks_root: str | None = None,
                          enabled: bool | Callable[[], bool] | None = None) -> Verifier:
     """A Verifier over the `missions` config block. `scan` defaults to Leela's full scan; `enabled` to `cfg.enabled`."""
     from .checks import env_from_config
