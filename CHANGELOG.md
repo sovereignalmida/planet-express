@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.8.1] - 2026-12-11
+
+A fix release: the automatic safe prune watches the disk Docker's data is on.
+
 ### Fixed
 - **Safe prune now watches the disk Docker's data is on, not `/`.** The automatic prune opened only when the root
   filesystem passed 80%. On a host whose Docker data root had moved (casaMediaServer: `/home/docker-root`), `/home`
