@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Safe prune now watches the disk Docker's data is on, not `/`.** The automatic prune opened only when the root
+  filesystem passed 80%. On a host whose Docker data root had moved (casaMediaServer: `/home/docker-root`), `/home`
+  filled to 80% with about 67 GB of unused images while `/` sat at 12%, and the prune never ran. Leela now records Docker's
+  data root and the mount that holds it (`docker info`, then `df`), always measures that mount, and the gate opens on it.
+  Messages name it: "Docker's disk (`/home`) is at 83%". Where Docker is on `/`, or its root cannot be read, nothing
+  changes. Every other gate is unchanged (stacks, container health, rollback windows, the 1 GB minimum, the mutation lock),
+  and so is what a prune removes. Saved scans from before keep their `scan_id`.
+  **Operator note:** the first full scan after the upgrade may prune unattended if Docker's disk is at 80% or more. It
+  removes every image no container uses. List local-only builds before upgrading. Rolling back to 4.8.0: its readers
+  reject the two new fields in `state/monitor.json`, so delete that file (the first full scan rewrites it). Spec:
+  `docs/designs/v4.8.1-prune-watches-docker-disk.md`.
+
 ## [4.8.0] - 2026-12-10
 
 The refactor's packaging step: every module now lives in the `planet_express` package (4.7 moved the shared modules, 4.8 the agents and the dashboard; 4.7 was not released on its own). The old top-level names keep working until v5. Nothing an operator runs or sees changes.

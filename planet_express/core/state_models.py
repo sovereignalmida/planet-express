@@ -114,7 +114,13 @@ class DockerDiskRow(_Row):
 
 
 class DockerDisk(_Row):
+    """`docker system df`, and where Docker keeps its data (4.8.1): the data root and the mount that holds it, which is the
+    disk safe prune watches. Both are left out when Leela could not read them, as in every scan before 4.8.1."""
+    _OMIT_WHEN_UNSET = frozenset({"root_dir", "root_mount"})
+
     rows: list[DockerDiskRow] = []
+    root_dir: str | None = None
+    root_mount: str | None = None
 
 
 class Mounts(_Row):

@@ -195,7 +195,7 @@ def test_after_a_prune_that_passed_the_disk_is_measured_again_before_anyone_repo
     seen = {}
     monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot(81))
     monkeypatch.setattr(fw, "maybe_run_safe_prune", lambda *a: True)
-    monkeypatch.setattr(fw.leela, "check_disk", lambda: [DiskRow(mount="/", used_pct=69)])
+    monkeypatch.setattr(fw.leela, "check_disk", lambda **_: [DiskRow(mount="/", used_pct=69)])
     monkeypatch.setattr(fw.hermes, "analyze", lambda s: seen.update(hermes=s.disk[0].used_pct) or {"findings": []})
     monkeypatch.setattr(fw.hermes, "save_findings", lambda f: None)
     fw.run_pipeline(FakeNotifier(), fw.PipelineState())
@@ -207,7 +207,7 @@ def test_after_a_prune_that_passed_the_disk_is_measured_again_before_anyone_repo
 def test_when_no_prune_ran_the_disk_is_not_measured_again(monkeypatch):
     monkeypatch.setattr(fw.leela, "run_full", lambda: snapshot(81))
     monkeypatch.setattr(fw, "maybe_run_safe_prune", lambda *a: False)
-    monkeypatch.setattr(fw.leela, "check_disk", lambda: pytest.fail("a second disk read for no reason"))
+    monkeypatch.setattr(fw.leela, "check_disk", lambda **_: pytest.fail("a second disk read for no reason"))
     monkeypatch.setattr(fw.hermes, "analyze", lambda s: {"findings": []})
     monkeypatch.setattr(fw.hermes, "save_findings", lambda f: None)
     fw.run_pipeline(FakeNotifier(), fw.PipelineState())

@@ -56,7 +56,7 @@ def state():
 
 @pytest.fixture
 def ready(monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
+    monkeypatch.setattr(fw, "_docker_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
 
@@ -117,7 +117,7 @@ _PCT = {"v": 91}
 
 def test_the_same_held_window_is_announced_once_a_day_not_every_scan(ready, state, tmp_path,
                                                                      monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert",
+    monkeypatch.setattr(fw, "_docker_disk_alert",
                         lambda snap: DiskRow(mount="/", used_pct=_PCT["v"], alert="HIGH"))
     from planet_express.core.store import INDEFINITE_EXPIRY
     store = _store(tmp_path)

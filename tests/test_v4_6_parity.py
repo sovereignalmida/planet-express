@@ -109,7 +109,7 @@ def test_the_re_measured_disk_is_a_scan_that_validates_to_itself():
 
 
 CONSUMERS = [
-    casa_farnsworth._prunable_bytes, casa_farnsworth._root_disk_alert, casa_farnsworth._container_blocks_prune,
+    casa_farnsworth._prunable_bytes, casa_farnsworth._docker_disk_alert, casa_farnsworth._container_blocks_prune,
     casa_farnsworth._has_incomplete_stacks, casa_farnsworth._safe_to_prune, casa_farnsworth.maybe_run_safe_prune,
     casa_farnsworth._send_status_report, casa_farnsworth._report_other_hosts, casa_hermes._slim_snapshot,
     incidents.observations_from_snapshot, baseline.normalize, remote_health.report_lines,

@@ -20,6 +20,7 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -452,12 +453,18 @@ def check_stack_completeness() -> list[StackRow]:
     return results
 
 
-def check_disk() -> list[DiskRow]:
+def check_disk(always: Iterable[str] = ()) -> list[DiskRow]:
     """Disk usage for all relevant mounts. Alert at 80/90%.
 
-    Includes the root filesystem (/, /dev/sdb2) — this is where /var/lib/docker
-    lives, and it's what actually fills up from image/container/log growth.
-    Previously unmonitored: nothing here watched root until 2026-07-03."""
+    Always includes the root filesystem (/) and every mount target in `always`, whatever the pattern list says. A full scan
+    passes the mount that holds Docker's data root (docker_root()): that is the disk images, containers and build cache
+    fill, and the one safe prune watches (4.8.1). It is / on a default install, but not on a host whose Docker root was
+    moved (casaMediaServer: /home/docker-root on /home). Root was unmonitored until 2026-07-03.
+
+    A target in `always` that the listing leaves out is measured on its own. Plain `df` lists one entry per device, so a
+    bind mount (Docker's root bind-mounted from /home onto /var/lib/docker) is hidden behind the mount it shares a device
+    with; without this the prune gate would have no reading for it and could never open."""
+    always = set(always)
     _, out, _ = _run("df -h --output=source,target,pcent")
     patterns = [
         "casamedia", "immich", "erugo", "urphoto",
@@ -473,30 +480,69 @@ def check_disk() -> list[DiskRow]:
         # Root filesystem: match target "/" exactly (substring match would also
         # catch "/home", "/boot/efi", etc. which are handled by their own patterns).
         is_root = target == "/"
-        if not is_root and not any(p in source or p in target for p in patterns):
+        if not is_root and target not in always and not any(p in source or p in target for p in patterns):
             continue
-        try:
-            pct = int(pcent_str.rstrip("%"))
-        except ValueError:
-            continue
-        entry: dict = {"mount": target, "source": source, "used_pct": pct}
-        if pct >= 90:
-            entry["alert"] = "CRITICAL"
-        elif pct >= 80:
-            entry["alert"] = "HIGH"
-        disks.append(DiskRow(**entry))
+        row = _disk_row(source, target, pcent_str)
+        if row is not None:
+            disks.append(row)
+    for target in sorted(always - {d.mount for d in disks}):
+        _, out, _ = _run(["df", "-h", "--output=source,target,pcent", target])
+        lines = out.splitlines()
+        parts = lines[-1].split() if len(lines) >= 2 else []
+        row = _disk_row(*parts) if len(parts) == 3 and parts[1] == target else None
+        if row is None:
+            log.warning(f"Could not measure {target}, the mount holding Docker's data")
+        else:
+            disks.append(row)
     return disks
+
+
+def _disk_row(source: str, target: str, pcent_str: str) -> DiskRow | None:
+    try:
+        pct = int(pcent_str.rstrip("%"))
+    except ValueError:
+        return None
+    entry: dict = {"mount": target, "source": source, "used_pct": pct}
+    if pct >= 90:
+        entry["alert"] = "CRITICAL"
+    elif pct >= 80:
+        entry["alert"] = "HIGH"
+    return DiskRow(**entry)
+
+
+def docker_root() -> tuple[str, str] | None:
+    """(Docker's data root, the mount that holds it), or None when either cannot be read. The same lookup the remote-host
+    metrics (integrations/ssh_hosts.py) and setup's discovery make."""
+    rc, out, err = _run(["docker", "info", "--format", "{{.DockerRootDir}}"])
+    root_dir = out.strip()
+    if rc != 0 or not root_dir.startswith("/"):
+        log.warning(f"Could not read Docker's data root: {err or out or f'exit {rc}'}")
+        return None
+    if not Path(root_dir).is_dir():
+        # The engine the CLI talks to is not on this host (DOCKER_HOST, or a Docker Desktop context): its path means nothing
+        # here, and a local df of it would name an unrelated disk. ssh_hosts makes the same check.
+        log.warning(f"Docker's data root {root_dir} is not a directory on this host; the prune gate watches /")
+        return None
+    rc, out, err = _run(["df", "--output=target", root_dir])
+    lines = out.splitlines()
+    mount = lines[-1].strip() if rc == 0 and len(lines) >= 2 else ""
+    if not mount.startswith("/"):
+        log.warning(f"Could not read the mount holding Docker's data root {root_dir}: {err or out or f'exit {rc}'}")
+        return None
+    return root_dir, mount
 
 
 def check_docker_disk() -> DockerDisk:
     """docker system df — how much space images/containers/volumes/build cache are
-    using and how much is reclaimable. Feeds Farnsworth's safe-prune decision; Leela
-    only reports facts, it does not decide whether pruning is safe."""
+    using and how much is reclaimable — and where Docker's data lives (4.8.1). Feeds Farnsworth's safe-prune
+    decision; Leela only reports facts, it does not decide whether pruning is safe."""
+    located = docker_root()
+    where = {"root_dir": located[0], "root_mount": located[1]} if located else {}
     fmt = "{{.Type}}\t{{.TotalCount}}\t{{.Active}}\t{{.Size}}\t{{.Reclaimable}}"
     _, out, err = _run(f"docker system df --format {shlex.quote(fmt)}")
     if not out:
         log.warning(f"docker system df returned nothing: {err}")
-        return DockerDisk(rows=[])
+        return DockerDisk(rows=[], **where)
     rows = []
     for line in out.splitlines():
         parts = line.split("\t")
@@ -505,7 +551,7 @@ def check_docker_disk() -> DockerDisk:
         rows.append(DockerDiskRow(
             type=parts[0], total_count=parts[1], active=parts[2], size=parts[3], reclaimable=parts[4],
         ))
-    return DockerDisk(rows=rows)
+    return DockerDisk(rows=rows, **where)
 
 
 def check_mounts() -> Mounts:
@@ -1319,7 +1365,9 @@ def run_full() -> MonitorSnapshot:
     log.info("Leela starting full system scan...")
     timestamp = datetime.now(timezone.utc).isoformat()
     containers, stacks = check_containers(), check_stack_completeness()
-    disk, docker_disk, mounts, unraid = check_disk(), check_docker_disk(), check_mounts(), check_unraid_exports()
+    docker_disk = check_docker_disk()   # first: it says which mount Docker's data is on, and that mount is always measured
+    disk = check_disk(always=[docker_disk.root_mount] if docker_disk.root_mount else [])
+    mounts, unraid = check_mounts(), check_unraid_exports()
     nfs, vpn = check_nfs_mount_health(), check_vpn_port_forwarding()
     system, backups, services, images = check_system(), check_backups(), check_services(), check_images()
     certs, other_hosts = check_certs(), check_other_hosts()
@@ -1348,9 +1396,12 @@ def run_full() -> MonitorSnapshot:
 
 
 def run_status() -> MonitorSnapshot:
-    """Quick status — containers + disk only. For /status command."""
+    """Quick status — containers + disk only. For /status command. Docker's mount is measured as in a full scan, so the
+    snapshot this writes still shows it."""
+    located = docker_root()
     return MonitorSnapshot(timestamp=datetime.now(timezone.utc).isoformat(), agent="casa_leela", mode="status",
-                           containers=check_containers(), disk=check_disk(), services=check_services())
+                           containers=check_containers(), disk=check_disk(always=[located[1]] if located else []),
+                           services=check_services())
 
 
 def run_updates() -> MonitorSnapshot:

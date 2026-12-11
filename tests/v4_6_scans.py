@@ -135,7 +135,7 @@ def outputs(scan) -> dict:
 
     out = {
         "safe_to_prune": farnsworth._safe_to_prune(scan),
-        "root_disk_alert": plain(farnsworth._root_disk_alert(scan)),
+        "root_disk_alert": plain(farnsworth._docker_disk_alert(scan)),
         "prunable_bytes": farnsworth._prunable_bytes(scan),
         "has_incomplete_stacks": farnsworth._has_incomplete_stacks(scan),
         "hermes_json": json.dumps(casa_hermes._slim_snapshot(scan), separators=(",", ":")),   # what analyze() sends

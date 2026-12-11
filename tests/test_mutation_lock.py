@@ -126,7 +126,7 @@ def test_patchnow_update_pass_takes_and_releases_lock(monkeypatch):
 
 
 def test_safe_prune_skips_while_busy(monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
+    monkeypatch.setattr(fw, "_docker_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
     monkeypatch.setattr(fw, "_has_active_rollback_candidates", lambda: False)
@@ -315,7 +315,7 @@ class _PruneCommands:
 
 
 def test_safe_prune_still_runs_inside_its_own_scan(monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
+    monkeypatch.setattr(fw, "_docker_disk_alert", lambda snap: DiskRow(mount="/", used_pct=91, alert="HIGH"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
     monkeypatch.setattr(fw, "_has_active_rollback_candidates", lambda commands: False)
@@ -542,7 +542,7 @@ def test_prunable_bytes_reads_docker_system_df():
 
 def test_safe_prune_is_not_tried_when_almost_nothing_can_be_freed(monkeypatch):
     # rc14.7.2 (live): every image in use, under 1 GB reclaimable; each scan tried again into the 30-minute cooldown.
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=80, alert="HIGH"))
+    monkeypatch.setattr(fw, "_docker_disk_alert", lambda snap: DiskRow(mount="/", used_pct=80, alert="HIGH"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
 
@@ -555,7 +555,7 @@ def test_safe_prune_is_not_tried_when_almost_nothing_can_be_freed(monkeypatch):
 
 
 def test_a_nearly_full_disk_is_pruned_even_for_a_little(monkeypatch):
-    monkeypatch.setattr(fw, "_root_disk_alert", lambda snap: DiskRow(mount="/", used_pct=97, alert="CRITICAL"))
+    monkeypatch.setattr(fw, "_docker_disk_alert", lambda snap: DiskRow(mount="/", used_pct=97, alert="CRITICAL"))
     monkeypatch.setattr(fw, "_has_incomplete_stacks", lambda snap: False)
     monkeypatch.setattr(fw, "_safe_to_prune", lambda snap: True)
     monkeypatch.setattr(fw, "_has_active_rollback_candidates", lambda commands: False)

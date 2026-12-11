@@ -1189,11 +1189,29 @@ def _prunable_bytes(monitor: MonitorSnapshot) -> float | None:
     return total if seen else None
 
 
-def _root_disk_alert(monitor: MonitorSnapshot) -> DiskRow | None:
-    for d in monitor.disk:
-        if d.mount == "/" and d.used_pct >= DISK_PRUNE_THRESHOLD_PCT:
-            return d
-    return None
+def _docker_mount(monitor: MonitorSnapshot) -> str:
+    """The mount a prune frees space on: the one holding Docker's data root, as Leela read it. / when it could not be read,
+    which is the disk this gate watched before 4.8.1 (docs/designs/v4.8.1-prune-watches-docker-disk.md)."""
+    return (monitor.docker_disk.root_mount if monitor.docker_disk else None) or "/"
+
+
+def _docker_disk_alert(monitor: MonitorSnapshot) -> DiskRow | None:
+    """The disk row that opens the prune gate: Docker's mount at or over the threshold. Not /, unless Docker is on /: until
+    4.8.1 this read / only, and on a host whose Docker root had moved to /home the gate never opened while /home filled."""
+    mount = _docker_mount(monitor)
+    row = next((d for d in monitor.disk if d.mount == mount), None)
+    if row is None:
+        log.warning(f"Safe-prune cannot judge Docker's disk: the scan has no reading for {mount}")
+        return None
+    return row if row.used_pct >= DISK_PRUNE_THRESHOLD_PCT else None
+
+
+def _disk_words(disk: DiskRow, *, telegram: bool = True) -> str:
+    """How a prune message names the disk: as it always did when it is /, by its mount otherwise (escaped for Telegram's
+    HTML unless it is for the log)."""
+    if disk.mount == "/":
+        return "Root disk"
+    return f"Docker's disk ({TelegramClient.s(disk.mount) if telegram else disk.mount})"
 
 
 def _container_blocks_prune(c: ContainerRow) -> bool:
@@ -1271,7 +1289,7 @@ def _blocked_prune_message(disk_alert: DiskRow, commands: CommandService) -> tup
         log.exception("Could not read the rollback windows to explain a blocked prune")
         return "unreadable", (
             f"🧹 *Safe prune is blocked*\n"
-            f"Root disk is at {disk_alert.used_pct}% and the rollback-window table could not "
+            f"{_disk_words(disk_alert)} is at {disk_alert.used_pct}% and the rollback-window table could not "
             f"be read, so no image is pruned. Check the Planet Express core database; the "
             f"dashboard cannot list or settle windows while it is unreadable.")
     if not any(window_held(row) for row in windows):
@@ -1280,7 +1298,7 @@ def _blocked_prune_message(disk_alert: DiskRow, commands: CommandService) -> tup
         return None
     lines = [
         "🧹 *Safe prune is blocked*",
-        (f"Root disk is at {disk_alert.used_pct}% but an update rollback window is open, "
+        (f"{_disk_words(disk_alert)} is at {disk_alert.used_pct}% but an update rollback window is open, "
          f"and no image is pruned while one is."),
     ]
     for row in windows[:5]:
@@ -1297,12 +1315,12 @@ def maybe_run_safe_prune(monitor: MonitorSnapshot, notifier: Notifier, state: "P
                          commands: CommandService | None = None) -> bool:
     """Returns True only if a prune ran and passed, so the caller can re-measure the disk before anyone reports it.
 
-    Prune Docker images/networks when root disk pressure is real AND every container
+    Prune Docker images/networks when pressure on Docker's disk is real AND every container
     is in a known-safe state. Skips entirely (logs why, no Telegram noise) if disk is
     fine, if anything is unhealthy/crash-looping/unrecognized, if a whole stack is
     missing containers, or if an update rollback window is open. A *held* window is the
     exception to "no Telegram noise": it never expires, so it says so."""
-    disk_alert = _root_disk_alert(monitor)
+    disk_alert = _docker_disk_alert(monitor)
     if not disk_alert:
         return False
     if _has_incomplete_stacks(monitor):
@@ -1330,6 +1348,12 @@ def maybe_run_safe_prune(monitor: MonitorSnapshot, notifier: Notifier, state: "P
             log.info("Safe prune waits: a canary update keeps the image it would roll back to for its grace period")
         return False
     prunable = _prunable_bytes(monitor)
+    if prunable == 0:
+        # 4.8.1: nothing to free at any percentage. Docker's disk can be full of something else (/home's app data), and past
+        # SAFE_PRUNE_ALWAYS_PCT the check below lets a prune run; a prune that frees nothing would then run, and say so on
+        # Telegram, after every cooldown. After the first prune, docker system df reads 0B reclaimable, so this ends it.
+        log.info("Safe-prune skipped: Docker reports nothing reclaimable in images or build cache")
+        return False
     if prunable is not None and prunable < SAFE_PRUNE_MIN_RECLAIM_BYTES and disk_alert.used_pct < SAFE_PRUNE_ALWAYS_PCT:
         # rc14.7.2 (live): under 1 GB of unused images and build cache, and each scan tried again into the 30-minute cooldown. The
         # disk pressure is real but a prune is not the answer; the disk finding tells the operator. Past SAFE_PRUNE_ALWAYS_PCT any
@@ -1345,7 +1369,7 @@ def maybe_run_safe_prune(monitor: MonitorSnapshot, notifier: Notifier, state: "P
         return False
     try:
         log.info(
-            f"Root disk at {disk_alert.used_pct}% and all containers healthy — running safe prune"
+            f"{_disk_words(disk_alert, telegram=False)} at {disk_alert.used_pct}% and all containers healthy — running safe prune"
         )
         # D38: automatic, but as a typed runbook on the engine like everything else (slice 5b-3).
         runbook = runbooks.Runbook.model_validate(
@@ -1364,13 +1388,13 @@ def maybe_run_safe_prune(monitor: MonitorSnapshot, notifier: Notifier, state: "P
         log.warning(f"Safe-prune did not complete: {result.reason}")
         notifier.notify(
             f"🧹 *Safe prune did not complete*\n"
-            f"Root disk is at {disk_alert.used_pct}% ({disk_alert.alert or ''}).\n"
+            f"{_disk_words(disk_alert)} is at {disk_alert.used_pct}% ({disk_alert.alert or ''}).\n"
             f"{TelegramClient.s(result.reason)}"
         )
         return False
     notifier.notify(
         f"🧹 *Safe prune ran automatically*\n"
-        f"Root disk was at {disk_alert.used_pct}% ({disk_alert.alert or ''}). "
+        f"{_disk_words(disk_alert)} was at {disk_alert.used_pct}% ({disk_alert.alert or ''}). "
         f"Every container was running cleanly or a known one-shot job, so this only "
         f"removed images/networks not attached to anything.\n"
         f"{TelegramClient.s(result.reason)}"
@@ -1510,7 +1534,7 @@ def run_pipeline(
             # seconds after the problem was already fixed. After a prune that passed, the disk is measured again.
             try:
                 if maybe_run_safe_prune(monitor, notifier, state, commands):
-                    monitor = monitor.model_copy(update={"disk": leela.check_disk()})
+                    monitor = monitor.model_copy(update={"disk": leela.check_disk(always=[_docker_mount(monitor)])})
             except Exception:
                 log.exception("Safe-prune check failed (non-fatal)")
         config.ensure_dirs()
