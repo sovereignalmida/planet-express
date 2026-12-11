@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-11
+
 The refactor's packaging step: the checkout is an installable project. The venv gets real commands, and the units run
 them instead of the top-level shims. Spec: `docs/designs/v4.9-packaging.md`.
 
