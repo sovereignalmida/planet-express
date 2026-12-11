@@ -28,6 +28,13 @@ def test_the_executor_and_the_planner_are_never_delegable():
         assert FORBIDDEN.match(path), path
 
 
+def test_what_starts_the_commands_is_never_delegable():
+    """4.9: `python -m planet_express` dispatches Core and every other command, and checkout.py keeps them on their checkout
+    (docs/designs/v4.9-packaging.md). New top-level package files, so they are named here rather than left to the default."""
+    for path in ("planet_express/__main__.py", "planet_express/checkout.py"):
+        assert FORBIDDEN.match(path), path
+
+
 def test_every_agent_dashboard_and_top_level_module_is_forbidden():
     for path in _product_modules():
         if path.startswith(("planet_express/agents/", "planet_express/web/")) or "/" not in path:

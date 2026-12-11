@@ -68,7 +68,8 @@ None of these fails safe by accident. They fail safe because someone checked.
 Since 4.8 every module lives in `planet_express/`: the agents in `agents/`, the dashboard in `web/`, the shared modules in
 `core/`, `integrations/` and `application/`. The top-level `casa_*.py`, `config.py`, `state_models.py` and the rest are
 compatibility shims until v5 (each is the moved module itself, and the eight entry points run its `main()`). Review and edit
-the files under `planet_express/`, not the shims.
+the files under `planet_express/`, not the shims. Since 4.9 the checkout is installed editable (`pip install -e .`, hatchling,
+`pyproject.toml`), and the units run the venv's `pe-*` console scripts (`docs/designs/v4.9-packaging.md`).
 
 This is being reworked from a single-host bespoke agent into an installable, config-driven project,
 in small independent specs rather than one big rewrite. See the project's plan history for the

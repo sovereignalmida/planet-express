@@ -47,7 +47,7 @@ case "$MODE" in
         set -eu
         apt-get update -qq && apt-get install -y -qq sudo passwd iproute2 >/dev/null
         cp -a /src /work && cd /work
-        pip install -q -r requirements-dev.txt
+        pip install -q -e ".[dev]"
         python -m pytest '"$TESTS"' -v -p no:cacheprovider "$@"
       ' sh "$@"
     ;;

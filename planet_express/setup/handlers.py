@@ -792,15 +792,15 @@ class VerifySmoke:
 
     def check(self, ctx):
         p = ctx.step.params
-        if ctx.host.lstat(f"{p['venv_dir']}/bin/python") is None:
-            return Refuse(f"{p['venv_dir']}/bin/python does not exist; the environment step has to run first")
+        if ctx.host.lstat(f"{p['venv_dir']}/bin/pe-leela") is None:
+            return Refuse(f"{p['venv_dir']}/bin/pe-leela does not exist; the environment step has to run first")
         if ctx.host.lookup_user(p["run_user"]) is None:
             return Refuse(f"no such user: {p['run_user']}")
         return Proceed()
 
     def act(self, ctx):
         p = ctx.step.params
-        result = ctx.host.run([f"{p['venv_dir']}/bin/python", "casa_leela.py", "--status"], timeout=120,
+        result = ctx.host.run([f"{p['venv_dir']}/bin/pe-leela", "--status"], timeout=120,
                               as_user=p["run_user"], env=dict(p["env"]), cwd=p["install_dir"])
         if result.rc != 0:
             tail = (result.err or result.out).strip().splitlines()[-3:]
@@ -873,10 +873,14 @@ class StateSnapshot:
 # ----------------------------------------------------------------------------------------------------------
 GET_PIP_URL = "https://raw.githubusercontent.com/pypa/get-pip/af54dfe793b24685f8dc4ebba0630d9f2d77653c/public/get-pip.py"          # an immutable commit, not the moving bootstrap.pypa.io copy
 GET_PIP_SHA256 = "fb24e693bab954209a063d90953621412ccad4a500905a726286e038f508ddf6"
-# Run by the venv's own python: version floor, then each requirement installed and at least the named version.
+# Run by the venv's own python: version floor, then each requirement installed and at least the named version, then (4.9)
+# this checkout installed into it, editable, from argv[2]. pip records an editable install's source in the distribution's
+# direct_url.json (PEP 610): {"url": "file:///...", "dir_info": {"editable": true}}. A venv that has only the dependencies
+# (every install before 4.9) or another checkout's install exits 5.
 _CHECK_ENV = (
-    "import sys, json, re\n"
+    "import sys, json, os, re\n"
     "from importlib import metadata\n"
+    "from urllib.parse import unquote, urlsplit\n"
     "if sys.version_info < (3, 11): sys.exit(2)\n"
     "def num(v): return tuple(int(x) for x in re.findall(r'\\d+', v.split('+')[0])[:4])\n"
     "for line in json.loads(sys.argv[1]):\n"
@@ -886,6 +890,13 @@ _CHECK_ENV = (
     "    except metadata.PackageNotFoundError: sys.exit(3)\n"
     "    if m.group(2) == '>=' and num(have) < num(m.group(3)): sys.exit(4)\n"
     "    if m.group(2) == '==' and num(have) != num(m.group(3)): sys.exit(4)\n"
+    "try: dist = metadata.distribution('planet-express')\n"
+    "except metadata.PackageNotFoundError: sys.exit(5)\n"
+    "try: info = json.loads(dist.read_text('direct_url.json') or '{}')\n"
+    "except ValueError: sys.exit(5)\n"
+    "url = urlsplit(info.get('url', '')) if isinstance(info, dict) else None\n"
+    "if not url or url.scheme != 'file' or not (info.get('dir_info') or {}).get('editable'): sys.exit(5)\n"
+    "if os.path.realpath(unquote(url.path)) != os.path.realpath(sys.argv[2]): sys.exit(5)\n"
 )
 _FETCH = ("import hashlib, sys, urllib.request\n"
           "data = urllib.request.urlopen(sys.argv[1], timeout=60).read()\n"
@@ -895,15 +906,17 @@ _FETCH = ("import hashlib, sys, urllib.request\n"
 
 class PythonEnv:
     """A virtualenv for the install, built by the service user (as deploy.sh does) with a fixed umask, so the
-    dashboard's own account can read what it must run from. Setup installs; it does not upgrade, so an
-    environment that already imports its dependencies is left alone."""
+    dashboard's own account can read what it must run from. It holds this checkout, installed editable with its
+    dependencies (4.9: the units run its console scripts). Setup installs; it does not upgrade, so an environment that
+    already has both is left alone."""
 
     def _python(self, p) -> str:
         return f"{p['venv_dir']}/bin/python"
 
     def _imports_ok(self, ctx) -> bool:
-        """The venv's own interpreter is new enough and every package in requirements.txt is installed at (at
-        least) the version it names. Judged by the venv, not by the system python that would build a new one."""
+        """The venv's own interpreter is new enough, every package in requirements.txt (which mirrors pyproject.toml's
+        dependencies) is installed at (at least) the version it names, and this checkout is installed editable from
+        `install_dir`. Judged by the venv, not by the system python that would build a new one."""
         p = ctx.step.params
         if ctx.host.lstat(self._python(p)) is None:
             return False
@@ -912,7 +925,7 @@ class PythonEnv:
         except (HostError, UnicodeDecodeError):
             return False
         lines = [line.split("#")[0].strip() for line in wanted.splitlines()]
-        done = ctx.host.run([self._python(p), "-c", _CHECK_ENV, json.dumps([x for x in lines if x])],
+        done = ctx.host.run([self._python(p), "-c", _CHECK_ENV, json.dumps([x for x in lines if x]), p["install_dir"]],
                             as_user=p["run_user"], timeout=60)
         return done.rc == 0
 
@@ -931,7 +944,7 @@ class PythonEnv:
         if probe.rc != 0:
             return Refuse("python3 is older than 3.11, which this project needs")
         if self._imports_ok(ctx):
-            return Satisfied(f"{p['venv_dir']} already has its dependencies")
+            return Satisfied(f"{p['venv_dir']} already has Planet Express and its dependencies")
         return Proceed()
 
     def act(self, ctx):
@@ -962,11 +975,13 @@ class PythonEnv:
             if installed.rc != 0:
                 raise StepFailure(f"installing pip failed: {self._tail(installed)}", "unknown")
             ctx.log("bootstrapped pip into the virtualenv")
-        deps = ctx.host.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r",
-                             f"{p['install_dir']}/{p['requirements']}"], as_user=user, cwd=cwd, timeout=900, umask=0o022)
+        # The checkout itself, editable, with its dependencies from pyproject.toml (4.9). pip builds it with hatchling,
+        # fetched the same way as the dependencies; the editable build writes nothing into the checkout.
+        deps = ctx.host.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-e",
+                             p["install_dir"]], as_user=user, cwd=cwd, timeout=900, umask=0o022)
         if deps.rc != 0:
-            raise StepFailure(f"installing the requirements failed: {self._tail(deps)}", "unknown")
-        ctx.log("installed the requirements")
+            raise StepFailure(f"installing Planet Express and its dependencies failed: {self._tail(deps)}", "unknown")
+        ctx.log("installed Planet Express (editable) and its dependencies")
         if any("created_venv" in e for e in ctx.prior_evidence()):
             try:
                 ctx.evidence(venv_digest=ctx.host.tree_digest(p["venv_dir"]))    # the proof undo will need

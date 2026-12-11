@@ -331,7 +331,8 @@ def _build(b: _Builder) -> None:
     env_id = b.add(
         "python.env", "Create the Python environment", p["venv"],
         {"install_dir": a.install_dir, "venv_dir": p["venv"], "run_user": a.run_as, "bootstrap_pip": mos},
-        b.text(f"Creates a virtualenv at {p['venv']} and installs requirements.txt into it."
+        b.text(f"Creates a virtualenv at {p['venv']} and installs this checkout into it (editable, with its "
+               f"dependencies), which gives it the pe-farnsworth and pe-boot commands the services run."
                + (" Pip is downloaded into it first (MOS ships Python without ensurepip)." if mos else "")),
         depends_on=tuple(dir_ids[:2]))
 
@@ -649,6 +650,10 @@ def _launcher_steps(b: _Builder, p: dict, *, depends_on: tuple[str, ...]) -> Non
                           "step is written but sessions stay proposal-only.")
 
 
+_STACKS_EXEC = "ExecStart=$INSTALL_DIR/venv/bin/pe-boot"
+_STACKS_EXEC_BEFORE_4_9 = "ExecStart=$INSTALL_DIR/venv/bin/python casa_boot.py"
+
+
 def _mos_defaults(name: str, p: dict, a: SetupAnswers) -> str:
     base = [f"DAEMON_DIR={a.install_dir}", f"PYTHON={p['venv']}/bin/python"]
     if name == "casa-planetexpress":
@@ -767,9 +772,13 @@ def _uninstall(b: _Builder) -> None:
         # casa-stacks may be an operator's own unit that install kept rather than overwrote, or one setup wrote from an
         # older template. Ownership is decided by an exact match only; anything else is kept and the person is told.
         from scripts.render_template import render
-        mine = render(b.read("systemd/casa-stacks.service.template"), INSTALL_DIR=a.install_dir, RUN_USER=a.run_as,
-                      RUN_GROUP=a.run_group or a.run_as, CONFIG_FILE=p["config"], DASHBOARD_PORT=str(a.dashboard_port))
-        if hashes.get(stacks_unit) == hashlib.sha256(mine.encode()).hexdigest():
+        template = b.read("systemd/casa-stacks.service.template")
+        # Before 4.9 the same template ran the shim; a unit setup wrote then is still setup's (docs/designs/v4.9-packaging.md).
+        templates = (template, template.replace(_STACKS_EXEC, _STACKS_EXEC_BEFORE_4_9))
+        mine = {hashlib.sha256(render(t, INSTALL_DIR=a.install_dir, RUN_USER=a.run_as, RUN_GROUP=a.run_group or a.run_as,
+                                      CONFIG_FILE=p["config"], DASHBOARD_PORT=str(a.dashboard_port)).encode()).hexdigest()
+                for t in templates}
+        if hashes.get(stacks_unit) in mine:
             names += ("casa-stacks",)
         else:
             b.not_touched.append("casa-stacks.service is not byte-for-byte what Planet Express writes, so it is treated as yours and kept.")

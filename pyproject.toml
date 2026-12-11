@@ -1,7 +1,67 @@
+# The project: an editable install of this checkout (docs/designs/v4.9-packaging.md). The checkout is the install:
+# templates, static files, unit templates and scripts are read from it (config.REPO_ROOT), so `pip install -e .` is the
+# only supported form. A copy in site-packages would move REPO_ROOT into the venv.
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "planet-express"
+dynamic = ["version"]
+description = "A supervised sysadmin agent for Docker Compose homelabs"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+# The runtime dependencies. requirements.txt mirrors this list until v5 (tests/test_packaging.py keeps them equal).
+dependencies = [
+    "anthropic>=0.40.0",
+    "openai>=2.45.0",
+    "requests>=2.31.0",
+    # requests (Traefik/AdGuard pollers, the chat client) reads through urllib3; 2.6 bounds streamed decompression
+    # (CVE-2025-66471, CVE-2025-66418). The widget fetcher uses http.client directly and does not depend on this.
+    "urllib3>=2.6",
+    # certifi is the CA bundle requests trusts; older bundles lack current roots and distrust removals.
+    "certifi>=2026.10.19",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    "pytest>=8.0",
+    "flask>=3.0",
+    "gunicorn>=26.0",
+]
+
+[project.optional-dependencies]
+# What the setup wizard's server needs on top of the runtime dependencies. Floors here; setup.sh installs pinned, hashed
+# copies from requirements-bootstrap.txt into its own throwaway venv.
+setup = ["cryptography>=43.0", "segno>=1.6"]
+# Bump ruff together with required-version below.
+dev = ["planet-express[setup]", "ruff==0.16.0", "pytest-xdist>=3.6"]
+
+# Each targets a main() that exists since 4.8.0, so a unit that runs one still starts after a rollback to 4.8.x.
+# planet_express/__main__.py dispatches the same names (`python -m planet_express <name>`).
+[project.scripts]
+pe-farnsworth = "planet_express.agents.farnsworth:main"
+pe-leela = "planet_express.agents.leela:main"
+pe-bender = "planet_express.agents.bender:main"
+pe-zoidberg = "planet_express.agents.zoidberg:main"
+pe-hermes = "planet_express.agents.hermes:main"
+pe-stackctl = "planet_express.agents.stackctl:main"
+pe-boot = "planet_express.agents.boot:main"
+pe-scruffy = "planet_express.web.scruffy:main"
+
+[tool.hatch.version]
+path = "planet_express/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["planet_express"]
+
 [tool.ruff]
 # The lint rule set is the pinned ruff's own defaults (413 rules in 0.16.0), and another version enables a different set, so
-# any other ruff refuses to run here instead of reporting different findings. Bump this with the pin in requirements-dev.txt.
+# any other ruff refuses to run here instead of reporting different findings. Bump this with the pin in the `dev` extra above.
 required-version = "==0.16.0"
+# Before 4.9 there was no [project], so ruff linted for its default target, 3.10. requires-python = ">=3.11" would move it
+# to 3.11 and turn on rules (UP017, datetime.UTC) across files the packaging slice does not touch. Kept at 3.10 so the
+# findings stay the same; moving to py311 is its own cleanup.
+target-version = "py310"
 
 [tool.ruff.lint.isort]
 # This codebase groups multiple names from one module into a single parenthesized
@@ -9,6 +69,9 @@ required-version = "==0.16.0"
 # below) -- isort's default keeps aliased imports in their own statement, which would
 # otherwise fragment those into one `from X import (...)` block per name.
 combine-as-imports = true
+# The lint target is 3.10 (see target-version above), where tomllib does not exist yet; the code runs on 3.11+, where it is
+# the standard library.
+extra-standard-library = ["tomllib"]
 
 [tool.ruff.lint.per-file-ignores]
 # `ExcludedService as ExcludedService` etc. is the standard PEP 484 explicit-re-export

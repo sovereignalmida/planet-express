@@ -1,4 +1,0 @@
--r requirements.txt
-ruff==0.16.0
-pytest-xdist>=3.6
--r requirements-setup.txt

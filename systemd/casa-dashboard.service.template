@@ -29,7 +29,7 @@ Environment=CASA_LOG_DIR=$INSTALL_DIR/logs
 Environment=CASA_DASHBOARD_PORT=$DASHBOARD_PORT
 Environment=PYTHONUNBUFFERED=1
 
-ExecStart=$INSTALL_DIR/venv/bin/gunicorn --workers 2 --threads 4 --bind 0.0.0.0:$DASHBOARD_PORT --worker-tmp-dir /dev/shm --no-control-socket --access-logfile - --error-logfile - casa_scruffy:create_app()
+ExecStart=$INSTALL_DIR/venv/bin/gunicorn --workers 2 --threads 4 --bind 0.0.0.0:$DASHBOARD_PORT --worker-tmp-dir /dev/shm --no-control-socket --access-logfile - --error-logfile - planet_express.web.scruffy:create_app()
 
 Restart=on-failure
 RestartSec=15s

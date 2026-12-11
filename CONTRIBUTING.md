@@ -4,10 +4,12 @@
 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -r requirements-dev.txt
+venv/bin/pip install -e ".[dev]"
 ```
 
-`requirements-dev.txt` pulls in `requirements.txt` plus `ruff` and `pytest-xdist`. Python 3.11+ is required — the
+This installs the checkout itself, editable, with the `dev` extra from `pyproject.toml`: the runtime dependencies plus the
+setup wizard's, `ruff` and `pytest-xdist`. It also puts the `pe-*` commands in `venv/bin`. Editable is the only supported
+install, because the code reads `templates/`, `static/` and `scripts/` from the checkout. Python 3.11+ is required — the
 codebase uses newer syntax that older interpreters can't parse (see `deploy.sh`'s own preflight
 check).
 
@@ -18,7 +20,7 @@ venv/bin/ruff check .
 venv/bin/pytest
 ```
 
-Use the pinned ruff (`venv/bin/ruff`, from requirements-dev.txt). The rule set is that version's defaults, so another ruff
+Use the pinned ruff (`venv/bin/ruff`, from the `dev` extra). The rule set is that version's defaults, so another ruff
 version would report different rules. pyproject.toml's `required-version` makes any other version refuse to run, so a
 `uvx ruff` or a system ruff tells you so instead of rewriting files that have nothing to do with your change.
 

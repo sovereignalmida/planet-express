@@ -80,7 +80,11 @@ bash deploy.sh
 1. **Preflight** — checks `docker`, `docker compose`, and `python3` are present.
 2. **Runtime directories** — creates `state/` and `logs/` under the repo (already
    gitignored).
-3. **Python virtualenv** — creates `venv/` and installs `requirements.txt` into it.
+3. **Python virtualenv** — creates `venv/` and installs the checkout into it, editable, with its dependencies
+   (`pip install -e .`). That gives the venv the commands the units run: `pe-farnsworth` (Core), `pe-boot` (stacks at
+   boot), and `pe-leela`, `pe-bender`, `pe-stackctl`, `pe-zoidberg`, `pe-hermes` for use by hand. `python -m
+   planet_express <name>` runs the same commands. Editable is the only supported install: the code reads `templates/`,
+   `static/` and `scripts/` from the checkout.
 4. **Configuration wizard** — runs `scripts/setup_wizard.py`, split into two parts:
    - **Basics** (always asked): your stacks directory (auto-discovers stacks under it) and
      any stacks to leave alone entirely. This alone is enough for a working install.
@@ -120,7 +124,7 @@ By default Bender (the executor) can run `docker compose`/`docker` commands but 
 privileged at all — `sudo_allowlist` in `config.yaml` is empty until you declare something.
 If you opt in during the wizard, it's scoped to exactly `sudo systemctl <start|stop|restart>
 <unit>` for the specific unit names/glob patterns you declared — nothing else. This is
-enforced twice: once in code (`casa_bender.py`'s `_check_sudo_allowlist()`, independent of whatever a
+enforced twice: once in code (Bender's `_check_sudo_allowlist()`, in `planet_express/agents/bender.py`, independent of whatever a
 generated remediation plan claims it needs) and once by the OS-level `NOPASSWD` sudoers.d
 grant itself. Skipping this step is safe — Planet Express still monitors, diagnoses, and
 proposes remediations, it just can't execute anything that needs `sudo`.
@@ -446,7 +450,7 @@ with the v3 script before the checkout does not. If you skip `deploy.sh` (it tak
 `venv/bin/python scripts/state_snapshot.py create --label pre-v4-marker` from the v4 checkout, with the units stopped,
 before you start them. Otherwise core exits with `SnapshotRequiredError` and the database is left untouched. Keep the
 first snapshot: it is the one a downgrade restores. If you only need to upgrade the code and nothing in `systemd/`,
-`deploy.sh` or the init scripts changed, `git checkout`, `pip install -r requirements.txt`, the second snapshot and a
+`deploy.sh` or the init scripts changed, `git checkout`, `venv/bin/pip install -e .`, the second snapshot and a
 restart are enough.
 
 ### Downgrading from v4 to v3
@@ -454,7 +458,8 @@ restart are enough.
 A v3 build refuses a v4 database ("database schema is newer"), so the downgrade is a **snapshot restore**, not a
 code-only checkout. Use the snapshot you took before upgrading: stop both units, run
 `scripts/state_snapshot.py restore <snapshot> --yes` (before checking out the old tag, as described below), check out
-the v3 tag, `pip install -r requirements.txt`, start the units. Anything recorded after the snapshot (missions,
+the v3 tag, `pip install -r requirements.txt`, re-render the units with that tag's `deploy.sh` (units rendered by 4.9 or
+later run `venv/bin/pe-farnsworth` and `planet_express.web.scruffy:create_app()`, which v3 does not have), start the units. Anything recorded after the snapshot (missions,
 approvals, memory, events) is discarded. If you have missions on, first cancel or let finish any running mission, and run
 the launcher `undo` (or the wizard's uninstall for mission control) so the helper, sudoers files and cgroup drop-in are
 removed with a record; v3 ignores them but they are root-owned files you should not leave behind unmanaged.
@@ -497,6 +502,11 @@ git checkout <tag>
 bash deploy.sh
 ```
 
+For a code-only upgrade (nothing in `systemd/`, `deploy.sh` or the init scripts changed), `venv/bin/pip install -e .`
+after the checkout replaces `bash deploy.sh`. From 4.9 the units run the venv's `pe-*` commands
+(`ExecStart=.../venv/bin/pe-farnsworth`); units rendered before 4.9 run the old `casa_*.py` names, which keep working
+until v5. Rerun `deploy.sh` to move them to the new commands.
+
 Always stop **both** units before checking out another tag: the dashboard renders templates
 from disk, so changing the checkout while it runs can mix old code with new templates.
 Snapshots live in `DATA_DIR/snapshots/`; creation prints the path. List them with
@@ -512,6 +522,10 @@ git checkout <old-tag>
 venv/bin/pip install -r requirements.txt
 sudo systemctl start casa-planetexpress casa-dashboard
 ```
+
+That `pip install -r requirements.txt` is right for the old tag being restored. Units rendered by 4.9 or later keep
+working on a 4.8.x checkout: the commands they run call functions 4.8.0 already has, and the editable install follows
+whatever the checkout holds. Before 4.8, re-render the units with that tag's `deploy.sh`.
 
 Restore **before** checking out the old tag: older tags do not contain
 `scripts/state_snapshot.py`. The script uses only the Python standard library and nothing from

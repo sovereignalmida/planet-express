@@ -90,6 +90,19 @@ def test_real_identity_templates(service):
                           'ProtectSystem=strict', 'PrivateTmp=yes',
                           ('ExecStart=/srv/pe/venv/bin/gunicorn --workers 2 --threads 4 '
                           '--bind 0.0.0.0:8420 --worker-tmp-dir /dev/shm --no-control-socket --access-logfile - '
-                          '--error-logfile - casa_scruffy:create_app()')):
+                          '--error-logfile - planet_express.web.scruffy:create_app()')):
             assert directive in lines
         assert 'EnvironmentFile=/etc/planetexpress.env' not in lines
+
+
+@pytest.mark.parametrize("service, exec_start", [
+    ("casa-planetexpress", "ExecStart=/srv/pe/venv/bin/pe-farnsworth"),
+    ("casa-stacks", "ExecStart=/srv/pe/venv/bin/pe-boot"),
+])
+def test_the_units_run_the_console_scripts(service, exec_start):
+    """4.9 (docs/designs/v4.9-packaging.md): the units run the commands the editable install puts in the venv, not the
+    top-level shims, which v5 removes."""
+    path = Path(__file__).resolve().parent.parent / "systemd" / f"{service}.service.template"
+    lines = render(path.read_text(), INSTALL_DIR="/srv/pe", RUN_USER="installer", RUN_GROUP="installer",
+                   CONFIG_FILE="/etc/planetexpress/config.yaml", DASHBOARD_PORT="8420").splitlines()
+    assert [line for line in lines if line.startswith("ExecStart=")] == [exec_start]

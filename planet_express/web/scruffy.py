@@ -40,6 +40,7 @@ from planet_express.application.record import (
     ORIGINS as RECORD_ORIGINS,
     OUTCOMES as RECORD_OUTCOMES,
 )
+from planet_express.checkout import check_checkout
 from planet_express.core import config
 from planet_express.core.config_io import validate_config_text
 from planet_express.execution.actions import LOG_CURSOR_HASH_LIMIT, LOG_TIMESTAMP_RE
@@ -127,6 +128,7 @@ def register_template_helpers(app) -> None:
 
 
 def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None) -> Flask:
+    check_checkout(config.REPO_ROOT)            # templates/ and static/ come from the checkout (4.9: editable installs only)
     environ = os.environ if environ is None else environ
     secret = environ.get("PE_DASHBOARD_SECRET_KEY", "")
     if len(secret) < 32:

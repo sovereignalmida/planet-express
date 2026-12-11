@@ -35,8 +35,19 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+      - name: Install the project (editable, with the dev extra)
+        run: pip install -e ".[dev]"
+
+      # 4.9 (docs/designs/v4.9-packaging.md), criterion 2: the editable install works from outside the checkout.
+      - name: Console scripts and python -m from outside the checkout
+        working-directory: /
+        env:
+          CASA_CONFIG: ${{ github.workspace }}/config.example.yaml
+        run: |
+          set -eux
+          for cmd in pe-leela pe-bender pe-stackctl pe-zoidberg; do "$cmd" --help > /dev/null; done
+          test "$(python -m planet_express --version)" = "planet-express $(python -c 'import planet_express; print(planet_express.__version__)')"
+          test "$(python -c 'import planet_express.core.config as c; print(c.REPO_ROOT)')" = "${{ github.workspace }}"
 
       - name: Lint (ruff)
         run: ruff check .

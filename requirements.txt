@@ -1,3 +1,5 @@
+# Kept until v5 for existing habits and docs. Install with `venv/bin/pip install -e .` (docs/designs/v4.9-packaging.md):
+# pyproject.toml's [project.dependencies] is the list, and this file mirrors it (tests/test_packaging.py keeps them equal).
 anthropic>=0.40.0
 openai>=2.45.0
 requests>=2.31.0

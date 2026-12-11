@@ -32,6 +32,16 @@ if [ -r /etc/default/$NAME ]; then
     set +a
 fi
 
+# The command to run (4.9): pe-farnsworth next to the configured interpreter, which is a venv with this checkout
+# installed. Without it, start() runs `"$PYTHON" -m planet_express farnsworth`, found from $DAEMON_DIR: the boot hook copies
+# this script from the checkout on every boot, so a checkout updated before setup has installed it into the venv must still
+# start. /etc/default may set PE_FARNSWORTH to a command path. Each is passed as quoted words, so a path may hold spaces.
+if [ -z "$PE_FARNSWORTH" ]; then
+    case "$PYTHON" in
+        /*) if [ -x "$(dirname "$PYTHON")/pe-farnsworth" ]; then PE_FARNSWORTH="$(dirname "$PYTHON")/pe-farnsworth"; fi ;;
+    esac
+fi
+
 # Ensure log directory exists
 mkdir -p "$LOGDIR"
 chmod 755 "$LOGDIR"
@@ -62,7 +72,9 @@ start() {
     mkdir -p /run/planetexpress
 
     # envfile_exec.py reads the env file the way systemd does; `. file` would expand `$`.
-    nohup "$PYTHON" scripts/envfile_exec.py "$ENV_FILE" -- "$PYTHON" casa_farnsworth.py \
+    # The command as positional words (start() has no arguments of its own to lose).
+    if [ -n "$PE_FARNSWORTH" ]; then set -- "$PE_FARNSWORTH"; else set -- "$PYTHON" -m planet_express farnsworth; fi
+    nohup "$PYTHON" scripts/envfile_exec.py "$ENV_FILE" -- "$@" \
         > "$LOGFILE" 2>&1 < /dev/null &
     PID=$!
     echo "$PID" > "$PIDFILE"

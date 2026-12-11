@@ -271,8 +271,13 @@ def test_a_casa_stacks_unit_setup_did_not_write_is_left_alone_and_one_it_did_is_
     root = Path(__file__).resolve().parents[1]
     values = {"INSTALL_DIR": "/home/pe/apps/pe", "RUN_USER": "pe", "RUN_GROUP": "pe", "CONFIG_FILE": "/home/pe/apps/pe/config.yaml",
                   "DASHBOARD_PORT": "8420"}
-    ours = render((root / "systemd/casa-stacks.service.template").read_text(), **values)
-    for content, removed in ((ours, True), ("[Unit]\nDescription=my own stacks unit\n", False)):
+    template = (root / "systemd/casa-stacks.service.template").read_text()
+    ours = render(template, **values)
+    # 4.9: what the same template rendered before it ran the console script is still setup's own unit.
+    before_4_9 = render(template.replace("ExecStart=$INSTALL_DIR/venv/bin/pe-boot",
+                                         "ExecStart=$INSTALL_DIR/venv/bin/python casa_boot.py"), **values)
+    assert before_4_9 != ours
+    for content, removed in ((ours, True), (before_4_9, True), ("[Unit]\nDescription=my own stacks unit\n", False)):
         files = {**LIVE_FILES, "/etc/systemd/system/casa-stacks.service": content}
         p = plan(discover(ubuntu(files=files), repo_root="/home/pe/apps/pe"), uninstall_answers(), repo_root=str(root))
         targets = {s.target for s in p.steps}

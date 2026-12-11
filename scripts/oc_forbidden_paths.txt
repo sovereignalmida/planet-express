@@ -17,6 +17,10 @@ casa_bender.py
 casa_farnsworth.py
 planet_express/agents/**
 planet_express/web/**
+# 4.9: what starts them. `python -m planet_express` dispatches every command, Core included, and checkout.py is the guard
+# that keeps them running from their checkout (docs/designs/v4.9-packaging.md).
+planet_express/__main__.py
+planet_express/checkout.py
 planet_express/execution/**
 planet_express/missions/**
 planet_express/core/**

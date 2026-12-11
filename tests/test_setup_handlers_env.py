@@ -111,7 +111,7 @@ def test_a_fresh_environment_is_created_then_filled_by_the_service_user_with_a_f
     assert apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan).status == "done"
     assert [c[:3] for c in host.commands if c[0] == "python3" and "venv" in c] == [["python3", "-m", "venv"]]
     pip = [c for c in host.commands if c[:3] == [PY, "-m", "pip"] and "install" in c]
-    assert pip == [[PY, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", f"{INSTALL}/requirements.txt"]]
+    assert pip == [[PY, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-e", INSTALL]]   # 4.9: the checkout
     assert set(host.run_as) == {"svc"}                                  # never root
     creating = host.commands.index(["python3", "-m", "venv", VENV])
     assert host.umasks[creating] == 0o022 and host.umasks[host.commands.index(pip[0])] == 0o022
@@ -189,8 +189,8 @@ def test_a_failed_requirements_install_stops_and_reports_the_tail_of_pip_output(
     host = host_with_checkout()
     healthy_checks(host)
     host.command_results[("python3", "-m", "venv", VENV)] = venv_cmd
-    host.command_results[(PY, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r",
-                          f"{INSTALL}/requirements.txt")] = RunResult(1, "", "ERROR: No matching distribution found for flask")
+    host.command_results[(PY, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-e",
+                          INSTALL)] = RunResult(1, "", "ERROR: No matching distribution found for flask")
     plan = env_plan()
     result = apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan)
     assert result.status == "stopped" and "No matching distribution" in result.reason
@@ -251,15 +251,67 @@ def test_a_snapshot_path_that_climbs_out_of_the_snapshots_directory_is_rejected(
     assert result.status == "stopped" and "outside the data directory" in result.reason
 
 
-def test_the_real_check_script_accepts_a_good_environment_and_rejects_a_missing_or_too_new_requirement():
+def fake_install(site, source, *, editable=True, direct_url=None):
+    """A planet-express distribution as pip records an editable install of `source` (PEP 610's direct_url.json)."""
+    dist = site / "planet_express-4.9.0.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text("Metadata-Version: 2.1\nName: planet-express\nVersion: 4.9.0\n")
+    if direct_url is None:
+        direct_url = json.dumps({"url": source.as_uri(), "dir_info": {"editable": True} if editable else {}})
+    if direct_url is not False:
+        (dist / "direct_url.json").write_text(direct_url)
+    return site
+
+
+def run_check(reqs, install_dir, site, *flags):
+    """The real check script, with `site` ahead of the interpreter's own site-packages (PYTHONPATH comes first)."""
+    import os
     import subprocess
     import sys
 
     from planet_express.setup.handlers import _CHECK_ENV
-    run = lambda reqs: subprocess.run([sys.executable, "-c", _CHECK_ENV, json.dumps(reqs)], capture_output=True, check=False).returncode
-    assert run(["pydantic>=2.0", "pyyaml>=6.0", "# comment-free", "pytest>=1.0"]) == 0
-    assert run(["definitely-not-installed-pkg>=1"]) == 3
-    assert run(["pydantic>=999.0"]) == 4
+    env = {**os.environ, "PYTHONPATH": str(site)}
+    return subprocess.run([sys.executable, *flags, "-c", _CHECK_ENV, json.dumps(reqs), str(install_dir)], env=env,
+                          capture_output=True, check=False).returncode
+
+
+def test_the_real_check_script_accepts_a_good_environment_and_rejects_a_missing_or_too_new_requirement(tmp_path):
+    checkout = tmp_path / "pe"
+    checkout.mkdir()
+    site = fake_install(tmp_path / "site", checkout)
+    assert run_check(["pydantic>=2.0", "pyyaml>=6.0", "# comment-free", "pytest>=1.0"], checkout, site) == 0
+    assert run_check(["definitely-not-installed-pkg>=1"], checkout, site) == 3
+    assert run_check(["pydantic>=999.0"], checkout, site) == 4
+
+
+def test_the_real_check_script_requires_this_checkout_installed_editable(tmp_path):
+    """4.9: a venv with only the dependencies (every install before 4.9), a plain (non-editable) install, or another
+    checkout's install is not this install's environment, so setup installs the checkout into it."""
+    checkout, other = tmp_path / "pe", tmp_path / "other"
+    checkout.mkdir()
+    other.mkdir()
+    (tmp_path / "link").symlink_to(checkout)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert run_check([], checkout, fake_install(tmp_path / "a", checkout)) == 0
+    assert run_check([], tmp_path / "link", fake_install(tmp_path / "b", checkout)) == 0        # the same directory
+    assert run_check([], checkout, empty, "-S") == 5                                           # no planet-express at all
+    assert run_check([], checkout, fake_install(tmp_path / "c", other)) == 5                   # another checkout's
+    assert run_check([], checkout, fake_install(tmp_path / "d", checkout, editable=False)) == 5  # a copy, not editable
+    assert run_check([], checkout, fake_install(tmp_path / "e", checkout, direct_url=False)) == 5
+    assert run_check([], checkout, fake_install(tmp_path / "f", checkout, direct_url="not json")) == 5
+    assert run_check([], checkout, fake_install(tmp_path / "g", checkout, direct_url="[]")) == 5
+    remote = json.dumps({"url": "https://example.invalid/pe.tar.gz", "dir_info": {"editable": True}})
+    assert run_check([], checkout, fake_install(tmp_path / "h", checkout, direct_url=remote)) == 5
+
+
+def test_the_venv_check_is_told_which_checkout_to_expect(tmp_path):
+    host = existing_venv()
+    seen = []
+    host.on(lambda a: a[:2] == [PY, "-c"], lambda h, a: (seen.append(a), RunResult(0, ""))[1])
+    plan = env_plan()
+    assert apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan).status == "done"
+    assert seen[0][4] == INSTALL
 
 
 def test_the_pip_installer_is_pinned_to_a_commit_and_a_digest_in_both_places():

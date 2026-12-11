@@ -87,7 +87,14 @@ fi
 
 info "Installing/upgrading dependencies..."
 venv/bin/pip install --quiet --upgrade pip
-venv/bin/pip install --quiet -r requirements.txt
+# The checkout itself, editable, with its dependencies (pyproject.toml): the units run the console scripts this puts in
+# venv/bin (pe-farnsworth, pe-boot). Editable is the only supported form: the code reads templates/, static/ and scripts/
+# from this checkout (docs/designs/v4.9-packaging.md).
+venv/bin/pip install --quiet -e .
+for cmd in pe-farnsworth pe-boot pe-leela; do
+    [[ -x "venv/bin/$cmd" ]] || error "the install did not produce venv/bin/$cmd, which the units run; nothing was installed in systemd"
+done
+venv/bin/python -m planet_express --version > /dev/null || error "the planet_express package does not import from venv"
 info "Python environment ready"
 
 # ── Topology configuration (config.yaml + sudoers.d) ───────────────────────────
@@ -238,13 +245,16 @@ info "systemd/examples/casa-mounts.service.example."
 section "Smoke test"
 
 info "Running Leela (monitor) in status mode..."
-if CASA_CONFIG="$CASA_CONFIG" venv/bin/python casa_leela.py --status > /tmp/leela-test.json 2>&1; then
-    CONTAINER_COUNT=$(python3 -c "import json; d=json.load(open('/tmp/leela-test.json')); print(len(d.get('containers', [])))" 2>/dev/null || echo "?")
+# Through its console script, so an install that did not produce the commands the units run shows up here.
+leela_out="$(mktemp)"
+if CASA_CONFIG="$CASA_CONFIG" venv/bin/pe-leela --status > "$leela_out" 2>&1; then
+    CONTAINER_COUNT=$(python3 -c "import json, sys; d=json.load(open(sys.argv[1])); print(len(d.get('containers', [])))" "$leela_out" 2>/dev/null || echo "?")
     info "Leela OK — saw $CONTAINER_COUNT container(s)"
 else
     warn "Leela returned non-zero. Check output:"
-    cat /tmp/leela-test.json
+    cat "$leela_out"
 fi
+rm -f "$leela_out"
 
 # ── Enable and start ───────────────────────────────────────────────────────────
 section "Enable and start service"

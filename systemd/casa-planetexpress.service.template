@@ -26,7 +26,7 @@ Environment=CASA_STATE_DIR=$INSTALL_DIR/state
 Environment=CASA_LOG_DIR=$INSTALL_DIR/logs
 Environment=PYTHONUNBUFFERED=1
 
-ExecStart=$INSTALL_DIR/venv/bin/python casa_farnsworth.py
+ExecStart=$INSTALL_DIR/venv/bin/pe-farnsworth
 
 # Restart on failure with backoff
 Restart=on-failure

@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The refactor's packaging step: the checkout is an installable project. The venv gets real commands, and the units run
+them instead of the top-level shims. Spec: `docs/designs/v4.9-packaging.md`.
+
+### Added
+- **`pyproject.toml` declares the project** (`planet-express`, built with hatchling). Install it editable from the
+  checkout: `venv/bin/pip install -e .`. Editable is the only supported form, because the code reads `templates/`,
+  `static/` and `scripts/` from the checkout. A plain copy in site-packages refuses to start and says so.
+- **Console scripts in the venv:** `pe-farnsworth`, `pe-leela`, `pe-bender`, `pe-zoidberg`, `pe-hermes`, `pe-stackctl`,
+  `pe-boot`, `pe-scruffy`. **`python -m planet_express <name>`** runs the same commands, and `--version` prints the
+  version. The version lives in `planet_express.__version__`.
+
+### Changed
+- **The units run the commands.** Core runs `venv/bin/pe-farnsworth`, the stacks unit runs `venv/bin/pe-boot`, and the
+  dashboard's gunicorn loads `planet_express.web.scruffy:create_app()`. The MOS init scripts do the same. They fall back
+  to `python -m planet_express farnsworth` while the venv does not have the command yet, because the boot hook copies them
+  from the checkout on every boot.
+- **`deploy.sh` and setup install the checkout** (`pip install -e`) in place of `pip install -r requirements.txt`, and
+  their smoke test runs `pe-leela --status`. Setup reinstalls into a venv that holds only the dependencies, as every
+  install from before 4.9 does. Uninstall still recognises a `casa-stacks.service` written by 4.8 or earlier.
+- **Core's in-place restart replays the interpreter's own command line** (`sys.orig_argv`), so it keeps its PID however
+  it was started: console script, `python -m planet_express farnsworth` or the old `casa_farnsworth.py`.
+- **`requirements-dev.txt` and `requirements-setup.txt` are now the `dev` and `setup` extras** (`pip install -e
+  ".[dev]"`). `requirements.txt` stays until v5, mirroring `[project.dependencies]`.
+
+**Operator note:** a code-only upgrade (`git checkout` and a restart) keeps running the old `casa_*.py` names, which still
+work. To move to the new commands, run `venv/bin/pip install -e .` and then `deploy.sh`, or re-render the units yourself.
+Rolling back to 4.8.x keeps working with the new units: every command they run calls a function 4.8.0 already has. Before
+4.8, re-render the units with that tag's `deploy.sh`.
+
 ## [4.8.1] - 2026-12-11
 
 A fix release: the automatic safe prune watches the disk Docker's data is on.

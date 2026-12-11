@@ -1,0 +1,207 @@
+"""4.9: the checkout is an installable project, with console scripts and `python -m planet_express`
+(docs/designs/v4.9-packaging.md). Criteria 1, 3, 4 and 6, and the checkout guard."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("CASA_CONFIG", str(ROOT / "config.example.yaml"))
+
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+# The main() functions that exist at these paths since 4.8.0. A unit rendered by 4.9 runs one of them, so it must still start
+# after `git checkout v4.8.x`. Checked against the v4.8.0 tag when this was written (As built); adding a script that targets
+# anything newer breaks that rollback, which is what this list is here to stop.
+IN_4_8_0 = {
+    "planet_express.agents.farnsworth:main",
+    "planet_express.agents.leela:main",
+    "planet_express.agents.bender:main",
+    "planet_express.agents.zoidberg:main",
+    "planet_express.agents.hermes:main",
+    "planet_express.agents.stackctl:main",
+    "planet_express.agents.boot:main",
+    "planet_express.web.scruffy:main",
+}
+
+
+def _run(args, **kw):
+    env = {**os.environ, "CASA_CONFIG": str(ROOT / "config.example.yaml"), "PYTHONPATH": str(ROOT)}
+    return subprocess.run([sys.executable, *args], cwd=kw.pop("cwd", ROOT), env=env, capture_output=True, text=True,
+                          check=False, timeout=60, **kw)
+
+
+# -- criterion 1: the project ----------------------------------------------------------------------------------------
+
+
+def test_the_project_is_declared_with_its_backend_scripts_and_extras():
+    assert PYPROJECT["build-system"]["build-backend"] == "hatchling.build"
+    project = PYPROJECT["project"]
+    assert project["name"] == "planet-express" and project["requires-python"] == ">=3.11"
+    assert project["dynamic"] == ["version"]
+    assert PYPROJECT["tool"]["hatch"]["version"]["path"] == "planet_express/__init__.py"
+    assert PYPROJECT["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["planet_express"]
+    assert set(project["optional-dependencies"]) == {"setup", "dev"}
+    assert "ruff==0.16.0" in project["optional-dependencies"]["dev"]
+    assert PYPROJECT["tool"]["ruff"]["required-version"] == "==0.16.0"
+    for gone in ("requirements-dev.txt", "requirements-setup.txt"):
+        assert not (ROOT / gone).exists(), f"{gone} became an extra in 4.9"
+
+
+def test_the_version_is_one_number_the_code_can_read_without_an_install():
+    import planet_express
+    assert re.fullmatch(r"\d+\.\d+\.\d+", planet_express.__version__)
+    assert planet_express.__version__ == "4.9.0"
+
+
+# -- criterion 3: scripts and dispatcher agree, and every target survives a rollback ----------------------------------
+
+
+def test_every_console_script_is_pe_name_and_the_dispatcher_runs_the_same_target():
+    from planet_express.__main__ import COMMANDS
+    scripts = PYPROJECT["project"]["scripts"]
+    assert scripts == {f"pe-{name}": target for name, target in COMMANDS.items()}
+
+
+def test_every_script_target_existed_in_4_8_0_so_a_rollback_keeps_the_units_running():
+    assert set(PYPROJECT["project"]["scripts"].values()) <= IN_4_8_0
+
+
+@pytest.mark.parametrize("target", sorted(PYPROJECT["project"]["scripts"].values()))
+def test_every_script_target_imports_in_a_fresh_interpreter_and_is_callable(target):
+    module, function = target.split(":")
+    out = _run(["-c", f"import {module} as m, json; print(json.dumps(callable(getattr(m, {function!r}))))"])
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout.strip().splitlines()[-1]) is True
+
+
+# -- criterion 4: python -m planet_express ----------------------------------------------------------------------------
+
+
+def test_dash_m_runs_a_command_with_its_own_usage_line():
+    out = _run(["-m", "planet_express", "leela", "--help"])
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.startswith("usage: planet_express leela")
+
+
+def test_dash_m_with_no_command_lists_every_command_and_its_console_script():
+    from planet_express.__main__ import COMMANDS
+    for args in ([], ["--help"]):
+        out = _run(["-m", "planet_express", *args])
+        assert out.returncode == 0, out.stderr
+        for name in COMMANDS:
+            assert re.search(rf"^\s+{name}\s+pe-{name}$", out.stdout, re.MULTILINE)
+
+
+def test_dash_m_rejects_an_unknown_command_with_the_list():
+    out = _run(["-m", "planet_express", "kif"])
+    assert out.returncode == 2
+    assert "unknown command 'kif'" in out.stderr and "pe-leela" in out.stderr
+
+
+def test_dash_m_prints_the_version():
+    import planet_express
+    out = _run(["-m", "planet_express", "--version"])
+    assert out.returncode == 0 and out.stdout.strip() == f"planet-express {planet_express.__version__}"
+
+
+@pytest.mark.parametrize("name, args", [("hermes", ["state"]), ("leela", ["--status", "--x"]), ("boot", [])])
+def test_a_command_runs_its_main_once_with_only_its_own_arguments(name, args):
+    """main() is replaced by a recorder in the child, so nothing real runs: what reaches it is the point."""
+    from planet_express.__main__ import COMMANDS
+    module, function = COMMANDS[name].split(":")
+    code = f"""
+import importlib, json, sys
+import planet_express.__main__ as dispatch
+calls = []
+m = importlib.import_module({module!r})
+setattr(m, {function!r}, lambda: calls.append(list(sys.argv)) or 7)
+rc = dispatch.main({[name, *args]!r})
+print(json.dumps({{"rc": rc, "calls": calls}}))
+"""
+    out = _run(["-c", code])
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == {"rc": 7, "calls": [[f"planet_express {name}", *args]]}
+
+
+# -- criterion 6: one list of dependencies ----------------------------------------------------------------------------
+
+
+def test_requirements_txt_mirrors_the_project_dependencies():
+    lines = [line.split("#")[0].strip() for line in (ROOT / "requirements.txt").read_text().splitlines()]
+    assert [line for line in lines if line] == PYPROJECT["project"]["dependencies"]
+
+
+# -- the checkout guard -----------------------------------------------------------------------------------------------
+
+
+def test_the_checkout_root_is_config_repo_root():
+    from planet_express import checkout
+    from planet_express.core import config
+    assert checkout.ROOT == config.REPO_ROOT
+    assert checkout.is_checkout()
+
+
+def test_a_copy_of_the_package_outside_its_checkout_refuses_to_start_and_says_how_to_install(tmp_path):
+    from planet_express.checkout import require_checkout
+    (tmp_path / "planet_express").mkdir()                     # site-packages: the package, no templates/ beside it
+    with pytest.raises(SystemExit) as stopped:
+        require_checkout(tmp_path)
+    assert "pip install -e" in str(stopped.value) and str(tmp_path) in str(stopped.value)
+    require_checkout()                                         # the real checkout passes
+
+
+def test_the_dashboard_refuses_a_root_without_templates(tmp_path, monkeypatch):
+    from planet_express.core import config
+    from planet_express.web import scruffy
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
+    # An exception, not SystemExit: gunicorn halts on the first ("Worker failed to boot"), and re-spawns workers forever
+    # on the second.
+    from planet_express.checkout import NotACheckout
+    with pytest.raises(NotACheckout, match="pip install -e"):
+        scruffy.create_app({"PE_DASHBOARD_SECRET_KEY": "x" * 40})
+
+
+# -- the MOS init script picks the command it can run -----------------------------------------------------------------
+
+
+def _init_choice(tmp_path, python, preset=""):
+    """Run the init script's own choice: its top-level block, then start()'s `set --` line. Returns the argv words start()
+    hands to envfile_exec.py."""
+    text = (ROOT / "scripts" / "casa-planetexpress.init.d").read_text()
+    start = text.index("# The command to run (4.9)")
+    block = text[start:text.index("\n\n", start)]
+    words = next(line.strip() for line in text.splitlines() if line.strip().startswith('if [ -n "$PE_FARNSWORTH" ]; then set --'))
+    script = f'PYTHON=\'{python}\'\nPE_FARNSWORTH=\'{preset}\'\n{block}\nchoose() {{\n{words}\nprintf "%s\\n" "$@"\n}}\nchoose\n'
+    out = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout
+    return out.splitlines()
+
+
+def test_the_mos_init_script_runs_pe_farnsworth_next_to_the_venv_python(tmp_path):
+    bin_dir = tmp_path / "Planet Express" / "venv" / "bin"             # a space: each path stays one word
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "pe-farnsworth").write_text("#!/bin/sh\n")
+    (bin_dir / "pe-farnsworth").chmod(0o755)
+    assert _init_choice(tmp_path, f"{bin_dir}/python") == [f"{bin_dir}/pe-farnsworth"]
+
+
+def test_the_mos_init_script_falls_back_to_dash_m_before_the_venv_has_the_command(tmp_path):
+    """The boot hook copies the script from the checkout on every boot, so a checkout updated before setup installed it
+    into the venv must still start Core."""
+    bin_dir = tmp_path / "Planet Express" / "venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    assert _init_choice(tmp_path, f"{bin_dir}/python") == [f"{bin_dir}/python", "-m", "planet_express", "farnsworth"]
+    assert _init_choice(tmp_path, "python3") == ["python3", "-m", "planet_express", "farnsworth"]
+    assert _init_choice(tmp_path, "python3", preset="/opt/my pe/pe-farnsworth") == ["/opt/my pe/pe-farnsworth"]
+
+
+def test_the_mos_init_script_hands_the_command_on_quoted():
+    text = (ROOT / "scripts" / "casa-planetexpress.init.d").read_text()
+    assert 'envfile_exec.py "$ENV_FILE" -- "$@"' in text and "-- $PE_FARNSWORTH" not in text

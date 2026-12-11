@@ -46,6 +46,7 @@ from planet_express.application.chat_service import (
 from planet_express.application.command_service import CommandService
 from planet_express.application.config_service import ConfigService
 from planet_express.application.mission_service import MISSION_ID_RE, MissionService
+from planet_express.checkout import require_checkout
 from planet_express.core import boot_settle, config
 from planet_express.core.incidents import observations_from_snapshot, scan_id
 from planet_express.core.maintenance import MaintenanceWindow, active_window
@@ -3362,7 +3363,9 @@ def run_bot() -> None:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 def main() -> None:
-    """The command-line entry point (moved here from the `__main__` block in 4.8). The top-level `casa_farnsworth.py` runs it."""
+    """The command-line entry point (moved here from the `__main__` block in 4.8). Run by the `pe-farnsworth` console script
+    (4.9), `python -m planet_express farnsworth` and the top-level `casa_farnsworth.py`."""
+    require_checkout(config.REPO_ROOT)          # /grant, setup and the units it hints at live in the checkout (4.9)
     log_level = logging.DEBUG if "--debug" in sys.argv else logging.INFO
     logging.basicConfig(
         level=log_level,

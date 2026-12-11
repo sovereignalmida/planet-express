@@ -309,8 +309,8 @@ def smoke_plan():
 
 def smoke_host(result):
     host = fresh_host()
-    host.add_file("/opt/pe/venv/bin/python", b"", mode=0o755)
-    host.command_results[("/opt/pe/venv/bin/python", "casa_leela.py", "--status")] = result
+    host.add_file("/opt/pe/venv/bin/pe-leela", b"", mode=0o755)          # 4.9: the console script, not the shim
+    host.command_results[("/opt/pe/venv/bin/pe-leela", "--status")] = result
     return host
 
 
