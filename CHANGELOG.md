@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.10.1] - 2026-12-12
+
 A fix release: open dashboard pages pick up a deploy by themselves. Spec: `docs/designs/v4.10.1-pages-reload-after-a-deploy.md`.
 
 ### Fixed
