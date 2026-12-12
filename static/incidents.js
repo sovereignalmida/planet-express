@@ -14,6 +14,8 @@
     counts: { open: 0, resolved: 0 },
     items: { open: [], resolved: [] },
   };
+  // A proposal or a console request in flight holds a reload for a new dashboard build (4.10.1).
+  (window.peReloadHolds = window.peReloadHolds || []).push(() => state.submitting.size > 0);
   const csrf = () => document.querySelector('meta[name="csrf-token"]').content;
 
   function node(tag, className, text) {

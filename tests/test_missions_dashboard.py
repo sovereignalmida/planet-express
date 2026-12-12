@@ -302,6 +302,18 @@ def test_with_missions_off_needs_you_lists_none_and_asks_nothing(web, monkeypatc
     assert "mission.list" not in core.methods()
 
 
+def test_the_missions_pages_carry_the_build_their_refresh_compares(web):
+    """4.10.1: missions_base.html's pages refresh through static/panels.js, which reloads when the build changes."""
+    import re
+
+    import casa_scruffy
+    client = web[0]
+    for path in ("/missions/needs-you", "/missions/updates"):
+        page = client.get(path).get_data(as_text=True)
+        assert re.findall(r'<meta name="pe-build" content="([0-9a-f]{12})">', page) == [
+            casa_scruffy.build_id()], path
+
+
 def test_the_needs_you_count_refreshes_with_the_panels():
     script = (Path(__file__).resolve().parent.parent / "static" / "panels.js").read_text()
     assert 'var LIVE_PANELS = ["mc-subtabs", "waiting-missions-panel",' in script

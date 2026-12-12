@@ -68,6 +68,10 @@
     return Boolean(state.loaded) && editor.value !== state.baseline;
   }
 
+  // A reload for a new dashboard build waits while there is a draft, a check, an apply or an activation watch (4.10.1).
+  (window.peReloadHolds = window.peReloadHolds || []).push(() =>
+    dirty() || state.loading || state.checking || state.applying || state.activating);
+
   function checkIsCurrentAndOk() {
     return Boolean(state.lastCheck && state.lastCheck.text === editor.value && state.lastCheck.result.ok === true);
   }

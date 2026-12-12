@@ -8,6 +8,10 @@
 
   // Close a held canary rollback window. Confirmed first: it releases the update's old image to
   // the next prune, which is the only thing that could restore the service.
+  // A settle in progress (its confirm, its POST, a passphrase prompt) holds a reload for a new build (4.10.1).
+  var settling = 0;
+  (window.peReloadHolds = window.peReloadHolds || []).push(function () { return settling > 0; });
+
   function settleWindow(btn) {
     var label = btn.dataset.label;
     if (!window.confirm("Close the rollback window for " + label + "? Its old image becomes " +
@@ -24,6 +28,7 @@
       });
     }
     btn.disabled = true;
+    settling += 1;
     post().then(function (res) {
       if (res.r.status === 401) { window.location.assign("/login?next=" + encodeURIComponent(window.location.pathname)); return null; }
       if (res.data.reason === "elevation_required" && window.peElevate) {
@@ -32,12 +37,13 @@
       }
       return res;
     }).then(function (res) {
-      if (!res) { btn.disabled = false; return; }
+      if (!res) { btn.disabled = false; settling -= 1; return; }
       if (!res.r.ok) throw new Error(res.data.error || "host slow, retry");
       window.alert(res.data.message || "Done.");
       window.location.reload();
     }).catch(function (error) {
       btn.disabled = false;
+      settling -= 1;
       window.alert(error.message);
     });
   }
@@ -276,6 +282,9 @@
       .then(function (html) {
         if (html === null) return;
         var fresh = new DOMParser().parseFromString(html, "text/html");
+        // Another run of the dashboard rendered it (a deploy): reload the whole page rather than swap new regions into
+        // an old shell, unless that would lose the operator's work; then swap as before and ask again next time (4.10.1).
+        if (window.peReloadIfRebuilt(fresh)) return null;
         LIVE_PANELS.forEach(function (id) {
           var next = fresh.getElementById(id);
           var current = document.getElementById(id);

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+A fix release: open dashboard pages pick up a deploy by themselves. Spec: `docs/designs/v4.10.1-pages-reload-after-a-deploy.md`.
+
+### Fixed
+- **An open dashboard reloads itself after a deploy.** The 60-second refresh swaps only the regions that hold live data,
+  so the rest of an open page (footer, top bar, scripts, styles) stayed from before a deploy until someone reloaded by
+  hand. A wall-screen kiosk showed the old release indefinitely. Each refreshing page (the dashboard, Needs you,
+  Deployments) now carries `<meta name="pe-build">`, an opaque id of the running dashboard (the boot and gunicorn's
+  arbiter). When a refresh fetches a page from another run of the dashboard, which a deploy always is, it reloads
+  instead of swapping. Every worker gives the same id, so there is no reload loop; an open page also reloads once after a
+  plain dashboard restart. The reload waits while it would lose work: a dialog, a focused field, an unsaved config draft,
+  an apply or activation watch, a settle, or a decision in flight. Until then the refresh swaps as before.
+  **Operator note:** pages opened before this release lack the check, so restart the kiosk once after deploying it
+  (`systemctl --user restart pe-kiosk`).
+
 ## [4.10.0] - 2026-12-12
 
 Loose ends after packaging, and the reference host's move to Ubuntu 26.04. Spec: `docs/designs/v4.10-after-packaging.md`.

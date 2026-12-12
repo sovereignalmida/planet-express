@@ -4,6 +4,8 @@
   if (!root) return;
 
   const state = { busy: false, timer: null, poller: null, revision: 0, submitting: new Set() };
+  // A decision in flight holds a reload for a new dashboard build (4.10.1).
+  (window.peReloadHolds = window.peReloadHolds || []).push(() => state.submitting.size > 0);
   const cards = document.getElementById("approval-cards");
   const message = document.getElementById("approval-message");
   const csrf = () => document.querySelector('meta[name="csrf-token"]').content;

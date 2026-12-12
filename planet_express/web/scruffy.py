@@ -100,6 +100,44 @@ class ConfigReloadWatch:
         self._reload()
 
 
+def _serving_process(proc: Path, getpid=os.getpid, getppid=os.getppid) -> int:
+    """The process whose lifetime is "this dashboard": gunicorn's arbiter for a gunicorn worker (shared by every worker, and
+    kept when a worker is re-spawned), this process otherwise (pe-scruffy's development server, tests)."""
+    parent = getppid()
+    try:
+        if b"gunicorn" in (proc / str(parent) / "cmdline").read_bytes():
+            return parent
+    except OSError:
+        pass
+    return getpid()
+
+
+def build_id(*, proc: Path = Path("/proc"), getpid=os.getpid, getppid=os.getppid) -> str:
+    """Which running dashboard rendered a page, as an opaque 12-hex id (4.10.1). An open page that fetches a page with another
+    id reloads, so the front end around its live regions is never older than the server.
+
+    The boot and the serving process (its pid and start time). Every gunicorn worker of one arbiter gives the same id, a
+    re-spawned worker too, so pages never reload in a loop; it changes on every restart of the dashboard, which is when new
+    code takes effect (a deploy restarts it). Nothing here comes from the checkout, not even `__version__`: a worker
+    re-spawned after a checkout but before the restart imports the new code, and anything taken from it would split the
+    workers (review of 4.10.1). For the same reason a file changing on disk can neither split them nor fail a boot."""
+    serving = _serving_process(proc, getpid, getppid)
+    boot = _read(proc / "sys" / "kernel" / "random" / "boot_id").strip()
+    # /proc/<pid>/stat field 22, the start time since boot: the 20th field after the ")" that ends the command name. With
+    # the boot id it tells a restarted dashboard from an old one whose pid was reused.
+    stat = _read(proc / str(serving) / "stat")
+    fields = stat.rsplit(")", 1)[-1].split() if ")" in stat else []
+    started = fields[19] if len(fields) > 19 else ""
+    return hashlib.sha256("\0".join([boot, str(serving), started]).encode()).hexdigest()[:12]
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text()
+    except OSError:
+        return ""
+
+
 def register_template_helpers(app) -> None:
     """Everything templates/ needs beyond Flask's own globals.
 
@@ -125,6 +163,8 @@ def register_template_helpers(app) -> None:
     # The install's own LAN domain for the topbar (it was hard-coded to the author's: every install showed it).
     app.jinja_env.globals["lan_domain"] = lambda: config.LAN_ONLY_DOMAIN
     app.jinja_env.globals["pe_version"] = __version__     # the signed-in footer (4.10); /login does not show it
+    # Pages that refresh themselves compare it with a freshly fetched page and reload on a deploy (4.10.1). Once per app.
+    app.jinja_env.globals["pe_build"] = build_id()
     app.jinja_env.globals["console_enabled"] = lambda: bool(config.MISSIONS_ENABLED and config.MISSIONS.console.enabled)
     app.add_template_filter(extract_host)
     app.add_template_filter(_extra_host_count, "extra_host_count")

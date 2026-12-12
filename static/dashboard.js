@@ -338,6 +338,9 @@
       .then(function (html) {
         if (html === null) return;
         var fresh = new DOMParser().parseFromString(html, "text/html");
+        // Another run of the dashboard rendered it (a deploy): reload the whole page rather than swap new regions into
+        // an old shell, unless that would lose the operator's work; then swap as before and ask again next time (4.10.1).
+        if (window.peReloadIfRebuilt(fresh)) return null;
         var freshLive = fresh.getElementById("dashboard-live");
         var currentLive = document.getElementById("dashboard-live");
         if (!freshLive || !currentLive) return;

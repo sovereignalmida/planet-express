@@ -58,7 +58,7 @@ def test_the_project_is_declared_with_its_backend_scripts_and_extras():
 def test_the_version_is_one_number_the_code_can_read_without_an_install():
     import planet_express
     assert re.fullmatch(r"\d+\.\d+\.\d+", planet_express.__version__)
-    assert planet_express.__version__ == "4.10.0"
+    assert planet_express.__version__ == "4.10.1"
 
 
 # -- criterion 3: scripts and dispatcher agree, and every target survives a rollback ----------------------------------
@@ -294,3 +294,69 @@ def test_pe_scruffy_refuses_in_one_line(case, monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as stopped:
         scruffy.main()
     assert isinstance(stopped.value.code, str) and expected in stopped.value.code
+
+
+# -- 4.10.1: every worker of one gunicorn names the same build, and a restart changes it --------------------------------
+
+
+def _start_gunicorn(tmp_path, log_name):
+    import signal
+    import time
+    log = tmp_path / log_name
+    env = os.environ | {"CASA_CONFIG": str(ROOT / "config.example.yaml")}
+    with open(log, "w") as sink:
+        proc = subprocess.Popen([sys.executable, "-m", "gunicorn", "--workers", "2", "--bind", "127.0.0.1:0",
+                                 "--pythonpath", str(tmp_path), "probe_app:app"],
+                                cwd=ROOT, env=env, stdout=sink, stderr=sink, start_new_session=True)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        found = re.search(r"Listening at: http://127\.0\.0\.1:(\d+)", log.read_text())
+        if found and log.read_text().count("Booting worker") >= 2:
+            return proc, int(found.group(1))
+        time.sleep(0.1)
+    os.killpg(proc.pid, signal.SIGKILL)
+    pytest.fail("gunicorn did not start: " + log.read_text()[-2000:])
+
+
+def _ask(port, times):
+    import urllib.request
+    answers = set()
+    for _ in range(times):
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10) as reply:
+            answers.add(tuple(reply.read().decode().split()))
+    return answers
+
+
+def test_every_gunicorn_worker_names_the_same_build_and_a_restart_changes_it(tmp_path):
+    """4.10.1 review: the build is per running dashboard, not per worker. Two workers and a re-spawned worker agree (no reload
+    loop), and a restart, which is what a deploy does, gives a new one (open pages reload once)."""
+    import signal
+    import time
+    (tmp_path / "probe_app.py").write_text(
+        "import os\nfrom planet_express.web.scruffy import build_id\n\n"
+        "def app(environ, start_response):\n"
+        "    start_response('200 OK', [('Content-Type', 'text/plain'), ('Connection', 'close')])\n"
+        "    return [f'{build_id()} {os.getpid()}'.encode()]\n")
+    proc, port = _start_gunicorn(tmp_path, "first.log")
+    try:
+        answers = _ask(port, 30)
+        builds = {build for build, _pid in answers}
+        assert len(builds) == 1, answers
+        victim = next(iter(answers))[1]
+        os.kill(int(victim), signal.SIGKILL)                       # the arbiter re-spawns it
+        deadline = time.time() + 30
+        while time.time() < deadline and (tmp_path / "first.log").read_text().count("Booting worker") < 3:
+            time.sleep(0.1)
+        later = _ask(port, 30)
+        assert {build for build, _pid in later} == builds, later
+        assert victim not in {pid for _build, pid in later}
+    finally:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=30)
+    proc, port = _start_gunicorn(tmp_path, "second.log")
+    try:
+        restarted = {build for build, _pid in _ask(port, 10)}
+    finally:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=30)
+    assert len(restarted) == 1 and restarted != builds

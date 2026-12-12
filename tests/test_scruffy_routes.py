@@ -559,6 +559,70 @@ def test_the_signed_in_footer_shows_the_version_and_the_login_page_does_not(tmp_
     assert f"Planet Express {planet_express.__version__} — authenticated LAN dashboard" in footer
 
 
+def _pe_build(page):
+    import re
+    found = re.findall(r'<meta name="pe-build" content="([^"]*)">', page)
+    return found[0] if len(found) == 1 else None
+
+
+def test_the_signed_in_dashboard_carries_the_build_and_the_login_page_does_not(tmp_path, monkeypatch):
+    for attr in ("STATE_MONITOR", "STATE_FINDINGS", "STATE_STATUS", "UPDATE_HISTORY_FILE"):
+        monkeypatch.setattr(config, attr, tmp_path / f"{attr}_missing.json")
+    client, _rpc, now = make_client()
+    assert 'name="pe-build"' not in client.get("/login").get_data(as_text=True)
+    assert login(client, now).status_code == 302
+    build = _pe_build(client.get("/").get_data(as_text=True))
+    assert build is not None and len(build) == 12 and all(c in "0123456789abcdef" for c in build)
+    assert build == casa_scruffy.build_id()
+
+
+def _fake_proc(tmp_path, processes, boot="boot-1"):
+    """A /proc with a boot id and, per pid, a cmdline and a stat whose start time (field 22) is given."""
+    proc = tmp_path / "proc"
+    (proc / "sys" / "kernel" / "random").mkdir(parents=True, exist_ok=True)
+    (proc / "sys" / "kernel" / "random" / "boot_id").write_text(boot + "\n")
+    for pid, (cmdline, started) in processes.items():
+        (proc / str(pid)).mkdir(exist_ok=True)
+        (proc / str(pid) / "cmdline").write_bytes(cmdline)
+        fields = ["S"] + ["0"] * 18 + [str(started)] + ["0"] * 5
+        (proc / str(pid) / "stat").write_text(f"{pid} (python3 (x)) " + " ".join(fields))
+    return proc
+
+
+def test_the_build_id_is_the_same_for_every_worker_and_changes_when_the_dashboard_restarts(tmp_path):
+    """4.10.1 (and its review): the id names the running dashboard, gunicorn's arbiter, not files on disk. Two workers of one
+    arbiter, and a re-spawned worker, agree, so a page never reloads in a loop; a restart (a deploy) changes it."""
+    arbiter = b"/srv/pe/venv/bin/python3\0/srv/pe/venv/bin/gunicorn\0--workers\0" + b"2\0"
+    proc = _fake_proc(tmp_path, {100: (arbiter, 5000), 101: (b"x", 5001), 102: (b"x", 5002), 103: (b"x", 9000)})
+    worker = lambda pid, parent=100, where=proc: casa_scruffy.build_id(
+        proc=where, getpid=lambda: pid, getppid=lambda: parent)
+    first = worker(101)
+    assert len(first) == 12 and all(c in "0123456789abcdef" for c in first)
+    assert worker(102) == first and worker(103) == first          # the other worker, and a re-spawned one
+    # Not the version: a worker re-spawned after a checkout imports the new __version__ while the other keeps the old one
+    # until the restart (review of 4.10.1). A release restarts the dashboard, which is what changes the id.
+    import planet_express
+    original = planet_express.__version__
+    try:
+        planet_express.__version__ = "99.0.0"
+        assert worker(102) == first
+    finally:
+        planet_express.__version__ = original
+    restarted = _fake_proc(tmp_path / "later", {100: (arbiter, 7000)})  # same pid, started again
+    assert worker(101, where=restarted) != first
+    assert worker(101, parent=200, where=_fake_proc(tmp_path / "other", {200: (arbiter, 5000)})) != first
+    rebooted = _fake_proc(tmp_path / "rebooted", {100: (arbiter, 5000)}, boot="boot-2")
+    assert worker(101, where=rebooted) != first                    # pid and start time reused after a reboot
+    # Not under gunicorn (pe-scruffy, tests): the process itself.
+    plain = _fake_proc(tmp_path / "plain", {300: (b"/bin/bash\0", 1), 301: (b"python3\0", 42)})
+    alone = worker(301, parent=300, where=plain)
+    assert alone == worker(301, parent=300, where=plain) and alone != worker(302, parent=300, where=plain)
+    # No /proc at all: still an id, still stable within the process, never an error.
+    missing = tmp_path / "no-proc"
+    assert worker(101, where=missing) == worker(101, where=missing)
+    assert casa_scruffy.create_app(ENV).jinja_env.globals["pe_build"] == casa_scruffy.build_id()
+
+
 def test_all_operator_hashes_checked_and_bob_identified(monkeypatch):
     client, rpc, now = make_client()
     original = web_auth.verify_passphrase
