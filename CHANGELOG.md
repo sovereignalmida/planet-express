@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.10.0] - 2026-12-12
+
 Loose ends after packaging, and the reference host's move to Ubuntu 26.04. Spec: `docs/designs/v4.10-after-packaging.md`.
 
 ### Added
