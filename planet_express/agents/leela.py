@@ -1005,7 +1005,8 @@ def _vpn_port_forwarding() -> dict:
 
 
 # The launcher preflight proves sudoers refuses arguments by asking for `pe-launch --x` and expecting a refusal, which sudo logs at
-# error priority. That is PE checking itself, not a host fault (rc14.7.2: it read as "repeated system errors").
+# error priority. That is PE checking itself, not a host fault (rc14.7.2: it read as "repeated system errors"). sudo-rs logs no
+# refusal at all, so on a sudo-rs host there is no such line to drop (4.10).
 _PE_PROBE_COMMAND = "COMMAND=/usr/libexec/planetexpress/pe-launch --x"
 
 

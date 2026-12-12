@@ -568,7 +568,10 @@ def _diagnose_errors(errors: list[str], total: int | None = None) -> str:
     -- an unrecognized error class falls back to a true but generic count rather than
     a guessed diagnosis. `errors` is capped at 25 by Leela (recent_errors); `total` is
     the real, uncapped recent_error_count -- pass it explicitly so a busy hour with
-    more than 25 errors doesn't get diagnosed as having only 25."""
+    more than 25 errors doesn't get diagnosed as having only 25.
+
+    The sudo rule reads sudo.ws's refusal lines. sudo-rs (Ubuntu 25.10 and later) logs nothing when it refuses, so on
+    such a host there is nothing to match and the generic count below is the answer (4.10)."""
     if not errors:
         return ""
     n = total if total is not None else len(errors)

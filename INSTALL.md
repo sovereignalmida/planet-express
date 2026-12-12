@@ -8,7 +8,8 @@ the wizard runs.
 
 - Linux with systemd, Docker, and the `docker compose` plugin (`docker compose version`
   should work — the standalone `docker-compose` binary is not enough).
-- Python 3.11+.
+- Python 3.11+. Tested on Ubuntu 24.04 (Python 3.12, sudo) and Ubuntu 26.04 (Python 3.14, sudo-rs, the default
+  there). PE's sudoers rules behave the same under sudo and sudo-rs.
 - The `acl` package (`setfacl`): `deploy.sh` uses it to give the dashboard's separate
   `planetexpress-web` user read-only access to exactly the files it needs.
 - One or more stacks under a single directory, each with its own `docker-compose.yml`
@@ -506,6 +507,18 @@ For a code-only upgrade (nothing in `systemd/`, `deploy.sh` or the init scripts 
 after the checkout replaces `bash deploy.sh`. From 4.9 the units run the venv's `pe-*` commands
 (`ExecStart=.../venv/bin/pe-farnsworth`); units rendered before 4.9 run the old `casa_*.py` names, which keep working
 until v5. Rerun `deploy.sh` to move them to the new commands.
+
+**After an OS upgrade that changes Python** (Ubuntu 24.04 to 26.04 replaces 3.12 with 3.14), the venv still points at the
+old interpreter and stops working. Rebuild it as the core user, with both units stopped, before the reboot if you can:
+
+```bash
+mv venv venv.old
+python3 -m venv venv                      # needs the python3-venv package
+venv/bin/pip install -e .
+venv/bin/python scripts/web_access.py     # re-applies the dashboard's read access (asks for sudo)
+```
+
+Then start both units and check the journal's first line: `Planet Express <version> starting (Python <x.y.z>, ...)`.
 
 Always stop **both** units before checking out another tag: the dashboard renders templates
 from disk, so changing the checkout while it runs can mix old code with new templates.

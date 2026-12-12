@@ -58,7 +58,7 @@ def test_the_project_is_declared_with_its_backend_scripts_and_extras():
 def test_the_version_is_one_number_the_code_can_read_without_an_install():
     import planet_express
     assert re.fullmatch(r"\d+\.\d+\.\d+", planet_express.__version__)
-    assert planet_express.__version__ == "4.9.0"
+    assert planet_express.__version__ == "4.10.0"
 
 
 # -- criterion 3: scripts and dispatcher agree, and every target survives a rollback ----------------------------------
@@ -205,3 +205,92 @@ def test_the_mos_init_script_falls_back_to_dash_m_before_the_venv_has_the_comman
 def test_the_mos_init_script_hands_the_command_on_quoted():
     text = (ROOT / "scripts" / "casa-planetexpress.init.d").read_text()
     assert 'envfile_exec.py "$ENV_FILE" -- "$@"' in text and "-- $PE_FARNSWORTH" not in text
+
+
+# -- 4.10: the running version is visible, and the dashboard's refusals stop ---------------------------------------------
+
+
+def test_core_logs_its_version_and_interpreter_once_at_start(monkeypatch, caplog):
+    import logging
+    import platform
+
+    import planet_express
+    from planet_express.agents import farnsworth
+    monkeypatch.setattr(logging, "basicConfig", lambda **kw: None)       # no file handler in the real log dir
+    monkeypatch.setattr(farnsworth.config, "ensure_dirs", lambda: None)
+    monkeypatch.setattr(farnsworth, "run_bot", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["pe-farnsworth"])
+    with caplog.at_level(logging.INFO, logger="planetexpress.farnsworth"):
+        farnsworth.main()
+    starts = [r.getMessage() for r in caplog.records if "starting (Python" in r.getMessage()]
+    expected = f"Planet Express {planet_express.__version__} starting (Python {platform.python_version()}, {sys.executable})"
+    assert starts == [expected]
+
+
+def test_status_reply_ends_its_first_line_with_the_version():
+    import planet_express
+    from planet_express.agents import farnsworth
+    from planet_express.core.state_models import MonitorSnapshot
+
+    class Notes:
+        def __init__(self):
+            self.texts = []
+
+        def notify(self, text, *a, **kw):
+            self.texts.append(text)
+
+    notes = Notes()
+    scan = MonitorSnapshot.model_validate({"timestamp": "2026-12-11T20:00:00", "containers": [], "disk": [], "services": {}})
+    farnsworth._send_status_report(notes, scan, "status")
+    first = notes.texts[0].split("\n", 1)[0]
+    assert first.startswith("📊 *Quick Status — 2026-12-11T20:00*")
+    assert first.endswith(f"· PE {farnsworth.TelegramClient.s(planet_express.__version__)}")
+
+
+def test_the_planner_prompt_names_both_sudo_refusals():
+    from planet_express.agents import farnsworth
+    prompt = " ".join(farnsworth.PLAN_SYSTEM_PROMPT.split())
+    assert ('will fail (sudo: "a password is required"; sudo-rs: "I\'m afraid I can\'t do that"; systemctl: '
+            '"Interactive authentication required")') in prompt
+
+
+SHORT_SECRET = {"PE_DASHBOARD_SECRET_KEY": "too-short", "PE_OPERATORS": "alice"}
+
+
+def test_gunicorn_halts_on_a_dashboard_refusal_instead_of_respawning_workers():
+    """The 4.9 review measured 16 workers in 8 s when create_app() raised SystemExit. An ordinary exception makes gunicorn
+    report "Worker failed to boot" and exit 3, which systemd then counts against the unit's start limit."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PE_")} | SHORT_SECRET
+    import signal
+    proc = subprocess.Popen([sys.executable, "-m", "gunicorn", "--workers", "1", "--bind", "127.0.0.1:0",
+                             "planet_express.web.scruffy:create_app()"],
+                            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)              # its own group: a timeout takes the workers down too
+    try:
+        _out, err = proc.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        pytest.fail("gunicorn kept running: the refusal did not stop it")
+    assert proc.returncode == 3, err[-2000:]
+    assert "Worker failed to boot" in err
+    assert err.count("Booting worker") == 1
+    assert "too-short" not in err
+
+
+@pytest.mark.parametrize("case", ["short secret", "not a checkout"])
+def test_pe_scruffy_refuses_in_one_line(case, monkeypatch, tmp_path):
+    from planet_express.web import scruffy
+    if case == "short secret":
+        for key in [k for k in os.environ if k.startswith("PE_")]:
+            monkeypatch.delenv(key)
+        for key, value in SHORT_SECRET.items():
+            monkeypatch.setenv(key, value)
+        expected = "PE_DASHBOARD_SECRET_KEY must contain at least 32 characters"
+    else:
+        monkeypatch.setattr(scruffy.config, "REPO_ROOT", tmp_path)
+        expected = "pip install -e"
+    monkeypatch.setattr(scruffy.Flask, "run", lambda *a, **kw: pytest.fail("the server started"))
+    with pytest.raises(SystemExit) as stopped:
+        scruffy.main()
+    assert isinstance(stopped.value.code, str) and expected in stopped.value.code

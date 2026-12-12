@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Loose ends after packaging, and the reference host's move to Ubuntu 26.04. Spec: `docs/designs/v4.10-after-packaging.md`.
+
+### Added
+- **The running version is visible.** Core logs `Planet Express <version> starting (Python <x.y.z>, <interpreter>)` once per
+  start, the signed-in dashboard's footer shows it, and the Telegram `/status` reply ends its first line with `· PE <version>`.
+  The login page does not show it.
+
+### Fixed
+- **A dashboard that refuses to start now stops.** A short `PE_DASHBOARD_SECRET_KEY`, bad operator variables or no operators
+  made gunicorn start new workers forever while the unit showed "active" and nothing answered. `create_app()` now raises
+  `DashboardConfigError`, so gunicorn halts ("Worker failed to boot") and systemd marks the unit failed after its start
+  limit. Same messages as before; `pe-scruffy` prints one line instead of a traceback.
+
+### Changed
+- **sudo-rs is understood.** Ubuntu 26.04's default sudo refuses with "I'm afraid I can't do that" and logs nothing. The
+  planner's prompt names both wordings. PE's sudoers rules, setup's `visudo` check and the launcher preflight already
+  behaved the same under both, and are unchanged. `INSTALL.md` notes both tested systems and how to rebuild the venv after
+  an OS upgrade changes Python.
+
 ## [4.9.0] - 2026-12-11
 
 The refactor's packaging step: the checkout is an installable project. The venv gets real commands, and the units run

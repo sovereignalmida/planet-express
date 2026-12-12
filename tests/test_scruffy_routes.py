@@ -531,11 +531,32 @@ def test_notify_and_logout():
                                          ({"PE_DASHBOARD_SECRET_KEY": "short-secret"}, "PE_DASHBOARD_SECRET_KEY"),
                                          ({"PE_OPERATORS": ""}, "PE_OPERATORS")])
 def test_creation_fails_closed(env, variable):
-    with pytest.raises(SystemExit) as error:
+    # DashboardConfigError, not SystemExit: gunicorn halts on an ordinary exception and re-spawns workers forever on
+    # SystemExit (4.10).
+    with pytest.raises(casa_scruffy.DashboardConfigError) as error:
         casa_scruffy.create_app(ENV | env)
     assert variable in str(error.value)
     assert "short-secret" not in str(error.value)
     assert ENV["PE_DASHBOARD_SECRET_KEY"] not in str(error.value)
+
+
+def test_creation_refusals_are_not_system_exit():
+    """SystemExit is a BaseException, not an Exception: a refusal that is one escapes gunicorn's worker-boot handling."""
+    assert issubclass(casa_scruffy.DashboardConfigError, Exception)
+    assert not issubclass(casa_scruffy.DashboardConfigError, SystemExit)
+
+
+def test_the_signed_in_footer_shows_the_version_and_the_login_page_does_not(tmp_path, monkeypatch):
+    import planet_express
+    for attr in ("STATE_MONITOR", "STATE_FINDINGS", "STATE_STATUS", "UPDATE_HISTORY_FILE"):
+        monkeypatch.setattr(config, attr, tmp_path / f"{attr}_missing.json")
+    client, _rpc, now = make_client()
+    page = client.get("/login").get_data(as_text=True)
+    assert planet_express.__version__ not in page
+    assert login(client, now).status_code == 302
+    page = client.get("/").get_data(as_text=True)
+    footer = page[page.index("<footer>"):page.index("</footer>")]
+    assert f"Planet Express {planet_express.__version__} — authenticated LAN dashboard" in footer
 
 
 def test_all_operator_hashes_checked_and_bob_identified(monkeypatch):
@@ -570,10 +591,10 @@ def test_trusted_expiry_and_outer_rpc_error():
 def test_missing_secret_and_invalid_operator_configuration():
     env = dict(ENV)
     del env["PE_DASHBOARD_SECRET_KEY"]
-    with pytest.raises(SystemExit, match="PE_DASHBOARD_SECRET_KEY"):
+    with pytest.raises(casa_scruffy.DashboardConfigError, match="PE_DASHBOARD_SECRET_KEY"):
         casa_scruffy.create_app(env)
     env = ENV | {"PE_OPERATOR_ALICE_TOTP_SECRET": "bad-secret-value"}
-    with pytest.raises(SystemExit) as error:
+    with pytest.raises(casa_scruffy.DashboardConfigError) as error:
         casa_scruffy.create_app(env)
     assert "PE_OPERATOR_" in str(error.value)
     assert "bad-secret-value" not in str(error.value)

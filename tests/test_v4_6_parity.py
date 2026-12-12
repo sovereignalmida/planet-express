@@ -31,6 +31,15 @@ def _not_cert_errors(findings):
     return [f for f in findings if f["kind"] != "cert_error"] if isinstance(findings, list) else findings
 
 
+# 4.10 ends /status's first line with the running version (docs/designs/v4.10-after-packaging.md). The goldens are the 4.5
+# capture, so that one suffix is taken off before comparing; the rest of every message must still match exactly.
+_VERSION_SUFFIX = re.compile(r"\* · PE \d+\.\d+\.\d+(?=\n|$)")
+
+
+def _without_version(texts):
+    return [_VERSION_SUFFIX.sub("*", t, count=1) for t in texts]
+
+
 @pytest.mark.parametrize("name", sorted(GOLDEN))
 def test_every_consumer_gives_what_it_gave_on_the_dict(name):
     scan, golden = GOLDEN[name]["scan"], GOLDEN[name]["outputs"]
@@ -38,6 +47,10 @@ def test_every_consumer_gives_what_it_gave_on_the_dict(name):
     assert set(now) == set(golden)
     for key in golden:
         if key == "baseline":
+            continue
+        if key == "report_status":
+            assert all(_VERSION_SUFFIX.search(t.split("\n", 1)[0]) for t in now[key]), "the version ends the first line"
+            assert _without_version(now[key]) == golden[key], key
             continue
         assert now[key] == golden[key], key
     # The baseline too, except cert errors: their key is the one intended change (criterion 4, below).

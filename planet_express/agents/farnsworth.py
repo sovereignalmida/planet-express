@@ -20,6 +20,7 @@ import html
 import json
 import logging
 import os
+import platform
 import pwd
 import re
 import shlex
@@ -36,6 +37,7 @@ from pathlib import Path
 
 import yaml
 
+from planet_express import __version__
 from planet_express.agents import amy, bender, fry, hermes, leela, stackctl, zoidberg
 from planet_express.application import compose_plans, planner
 from planet_express.application.chat_service import (
@@ -183,9 +185,9 @@ PLANNING RULES:
   Any other privileged command — a different systemd service, a `*.automount` unit
   (note: this is a different unit type than `*.mount` and is NOT covered by the mount
   grant), raw `mount`/`umount`/`mount -a`, `systemctl reset-failed`, fstab edits, disk/
-  partition tools, anything else needing root — will fail with "Interactive
-  authentication required" or "a password is required" since Bender has no other
-  passwordless grant and cannot type one interactively. Do NOT propose any such action.
+  partition tools, anything else needing root — will fail (sudo: "a password is required";
+  sudo-rs: "I'm afraid I can't do that"; systemctl: "Interactive authentication required")
+  since Bender has no other passwordless grant and cannot type one interactively. Do NOT propose any such action.
   Make a diagnostic-only plan (or no plan) instead, and note in the title that it needs
   human action.
 - A mount path configured as `<name>.automount` is never fixed through its `.mount` unit.
@@ -1711,7 +1713,7 @@ def _send_status_report(notifier: Notifier, monitor: MonitorSnapshot, mode: str)
         down_svcs = [k for k, v in monitor.services.items() if v != "active"]
 
         s = TelegramClient.s
-        lines = [f"📊 *Quick Status — {monitor.timestamp[:16]}*"]
+        lines = [f"📊 *Quick Status — {monitor.timestamp[:16]}* · PE {s(__version__)}"]
         lines.append(f"Containers: {len(containers)} total, {len(issues)} issues")
         for c in issues:
             lines.append(f"  \u274c `{c.name}` - {s(c.issue)}")
@@ -3377,6 +3379,10 @@ def main() -> None:
             ) if config.LOG_DIR.exists() else logging.StreamHandler(sys.stdout),
         ],
     )
+
+    # Which release and which interpreter this unit runs: after a deploy, a rollback or an OS upgrade that rebuilt the venv
+    # (4.10). Once per start, before anything else is logged.
+    log.info("Planet Express %s starting (Python %s, %s)", __version__, platform.python_version(), sys.executable)
 
     parser = argparse.ArgumentParser(description="Farnsworth — Planet Express orchestrator")
     parser.add_argument("--debug", action="store_true")

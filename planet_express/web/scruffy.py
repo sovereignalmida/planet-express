@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import signal
+import sys
 import time
 from functools import partial
 from pathlib import Path
@@ -29,6 +30,7 @@ from flask import (
 from flask.sessions import SecureCookieSessionInterface
 from itsdangerous import BadData, URLSafeSerializer
 
+from planet_express import __version__
 from planet_express.application import web_auth
 from planet_express.application.mission_service import (
     MISSION_ID_RE,
@@ -40,7 +42,7 @@ from planet_express.application.record import (
     ORIGINS as RECORD_ORIGINS,
     OUTCOMES as RECORD_OUTCOMES,
 )
-from planet_express.checkout import check_checkout
+from planet_express.checkout import NotACheckout, check_checkout
 from planet_express.core import config
 from planet_express.core.config_io import validate_config_text
 from planet_express.execution.actions import LOG_CURSOR_HASH_LIMIT, LOG_TIMESTAMP_RE
@@ -122,9 +124,15 @@ def register_template_helpers(app) -> None:
     app.jinja_env.globals["missions_enabled"] = lambda: bool(config.MISSIONS_ENABLED)
     # The install's own LAN domain for the topbar (it was hard-coded to the author's: every install showed it).
     app.jinja_env.globals["lan_domain"] = lambda: config.LAN_ONLY_DOMAIN
+    app.jinja_env.globals["pe_version"] = __version__     # the signed-in footer (4.10); /login does not show it
     app.jinja_env.globals["console_enabled"] = lambda: bool(config.MISSIONS_ENABLED and config.MISSIONS.console.enabled)
     app.add_template_filter(extract_host)
     app.add_template_filter(_extra_host_count, "extra_host_count")
+
+
+class DashboardConfigError(RuntimeError):
+    """The dashboard's environment is unusable (secret or operator variables). An ordinary exception, not SystemExit:
+    gunicorn re-spawns a worker that raised SystemExit forever, and halts on this one ("Worker failed to boot", 4.10)."""
 
 
 def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None) -> Flask:
@@ -132,13 +140,13 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
     environ = os.environ if environ is None else environ
     secret = environ.get("PE_DASHBOARD_SECRET_KEY", "")
     if len(secret) < 32:
-        raise SystemExit("PE_DASHBOARD_SECRET_KEY must contain at least 32 characters")
+        raise DashboardConfigError("PE_DASHBOARD_SECRET_KEY must contain at least 32 characters")
     try:
         operators = web_auth.load_operators(environ)
     except ValueError:
-        raise SystemExit("Invalid PE_OPERATORS or PE_OPERATOR_* credential variables") from None
+        raise DashboardConfigError("Invalid PE_OPERATORS or PE_OPERATOR_* credential variables") from None
     if not operators:
-        raise SystemExit("PE_OPERATORS must name at least one operator")
+        raise DashboardConfigError("PE_OPERATORS must name at least one operator")
     # The repo root, not this module's directory: templates/ and static/ sit at the top of the checkout, and Flask looks for them
     # beside the module that names the app. Before 4.8 that was the root itself (docs/designs/v4.8-package-the-agents.md).
     app = Flask(__name__, root_path=str(config.REPO_ROOT))
@@ -1554,7 +1562,11 @@ def main() -> None:
     # debug=False is a deliberate, explicit choice, not Flask's implicit default --
     # Werkzeug's interactive debugger is a known RCE vector once reachable off
     # localhost, and this process binds 0.0.0.0.
-    create_app().run(host="0.0.0.0", port=port, threaded=True, debug=False)
+    try:
+        app = create_app()
+    except (NotACheckout, DashboardConfigError) as exc:
+        sys.exit(str(exc))                      # one line, not a traceback (4.10)
+    app.run(host="0.0.0.0", port=port, threaded=True, debug=False)
 
 
 if __name__ == "__main__":
