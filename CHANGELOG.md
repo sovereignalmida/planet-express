@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.12.2] - 2026-12-13
+
+### Changed
+- **The stack drawer is readable** (operator, 4.12.1 live: "so small and hard to read", "the white is too dim"). A
+  run's status is its own line under the row (or under UP/DOWN), wrapped, not cut short inline beside the buttons. The
+  foot is 12 px semibold in the brightest ink. Names are 13 px in that ink, and the container and host lines, filters,
+  notes and buttons are a size up and brighter.
+
+### Fixed
+- **Losing contact with a host while PE verifies a change there gives an unknown outcome, not a failed check.** A read
+  that gets no answer (ssh exit 255, or no answer in time) is retried until the usual verify timeout (90 s for a
+  container, 180 s for a stack), and the check passes if the host answers in time and stays stable. If PE cannot see
+  enough of the window (no answer to the end, an answer too late to fill the stability window, or a restart count that
+  moved while it could not see), the step's effect is `unknown`. The host's next good read settles it as applied or
+  not applied, as §8 of the level 3 spec says, and the step keeps its failed status. An error the host does answer (the
+  Docker daemon down) is still a failed check at once. Before, the first unanswered read ended the check: a restart
+  that landed on a healthy host was recorded as a failed verification (live acceptance step 6, CASALAB).
+
 ## [4.12.1] - 2026-12-13
 
 ### Changed

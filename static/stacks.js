@@ -53,18 +53,20 @@
     return members.length ? members : [button];
   }
 
+  // The status is a line of its own under what it belongs to (operator, 4.12.1 live: inline it crowded the row and was
+  // cut short): the last child of the row, or of the stack's UP/DOWN bar; CSS gives it the full width there.
   function slot(button) {
-    const members = group(button);
-    const parent = button.parentElement;
-    let span = parent && parent.querySelector ? parent.querySelector(".pe-act-live") : null;
-    if (!span && button.previousElementSibling && button.previousElementSibling.classList
-        && button.previousElementSibling.classList.contains("pe-act-live")) span = button.previousElementSibling;
-    if (!span) {
-      span = document.createElement("span");
-      span.className = "pe-act-live";
-      members[0].before(span);          // before the group's first button, never between UP and DOWN
+    const home = (button.closest && (button.closest(".pe-drawer-row") || button.closest(".pe-drawer-filters")))
+      || button.parentElement;
+    // The template renders each line empty (CSS hides it) so a screen reader announces the first status too.
+    let line = home && home.querySelector ? home.querySelector(".pe-act-live") : null;
+    if (!line) {
+      line = document.createElement("div");
+      line.className = "pe-act-live";
+      if (line.setAttribute) line.setAttribute("role", "status");
+      if (home) home.append(line);
     }
-    return span;
+    return line;
   }
 
   function show(button, text, level) {

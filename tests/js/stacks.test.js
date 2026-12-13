@@ -44,12 +44,12 @@ function makeGroup() {
     foot, buttons: [], live: null,
     querySelectorAll: () => parent.buttons,
     querySelector: sel => (sel === ".pe-act-live" ? parent.live : null),
+    append: line => { parent.live = line; },     // the status is the group's own line, appended (4.12.2)
   };
   parent.add = (attribute, dataset) => {
     const el = {
       dataset, disabled: false, parentElement: parent, previousElementSibling: null, isConnected: true,
       closest: sel => (sel === `[${attribute}]` ? el : sel === "[data-drawer]" ? drawer : null),
-      before: s => { parent.live = s; },
     };
     parent.buttons.push(el);
     drawn.push(el);

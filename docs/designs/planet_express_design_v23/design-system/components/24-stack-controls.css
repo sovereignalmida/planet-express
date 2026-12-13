@@ -5,17 +5,17 @@
    stack down; the difference is carried by the warn colour and the passphrase prompt, not by
    making the button loud. */
 .pe-stack-act, .pe-svc-act {
-  font-family: var(--pe-font-mono); font-size: 10px; letter-spacing: .08em;
+  font-family: var(--pe-font-mono); font-size: 11px; letter-spacing: .08em;
   padding: 4px 9px; border-radius: var(--pe-r-sm); cursor: pointer;
   border: 1px solid var(--pe-border-strong); background: var(--pe-well);
-  color: var(--pe-ink-dim);
+  color: var(--pe-ink-2);
 }
 .pe-stack-act:hover, .pe-svc-act:hover { color: var(--pe-ink-2); border-color: var(--pe-accent); }
 .pe-stack-act.warn { color: var(--pe-warn-ink); border-color: var(--pe-warn-line); }
 .pe-stack-act.warn:hover { border-color: var(--pe-warn); }
 .pe-stack-act[disabled], .pe-svc-act[disabled] { opacity: .45; cursor: default; }
 .pe-stack-act[disabled]:hover, .pe-svc-act[disabled]:hover {
-  color: var(--pe-ink-dim); border-color: var(--pe-border-strong);
+  color: var(--pe-ink-2); border-color: var(--pe-border-strong);
 }
 
 /* ---------- other hosts (T48 S5) ---------- */

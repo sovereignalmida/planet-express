@@ -41,6 +41,16 @@ class RemoteError(actions.TargetError):
     """The other host could not be read, or answered something PE will not act on."""
 
 
+class RemoteUnreachable(RemoteError):
+    """ssh's own failure (exit 255): no answer from the host at all, as opposed to an answer that is an error."""
+
+
+def _no_answer(exc: Exception) -> bool:
+    """A read that got no answer (ssh exit 255, or no answer in time). Verification retries only these; an error the host
+    itself answered (the daemon down, an unreadable inspect) stays a verdict (4.12.2 review)."""
+    return isinstance(exc, (RemoteUnreachable, actions.TargetTimeout))
+
+
 def _clip(text: str) -> str:
     return redact((text or "").strip())[:REASON_LIMIT]
 
@@ -122,7 +132,8 @@ class RemoteDocker:
         if rc == ssh_act.TIMEOUT_EXIT:
             raise actions.TargetTimeout(f"{self.alias} slow, retry")
         if rc != 0:
-            raise RemoteError(f"could not read {what} on {self.alias}: {_clip(err) or f'exit {rc}'}")
+            kind = RemoteUnreachable if rc == 255 else RemoteError
+            raise kind(f"could not read {what} on {self.alias}: {_clip(err) or f'exit {rc}'}")
         return out
 
     def act(self, argv: list[str], timeout: float) -> tuple[int, str, str]:
@@ -156,7 +167,8 @@ class RemoteDocker:
         if rc != 0:
             if "no such object" in (err or "").lower() or "no such container" in (err or "").lower():
                 return None
-            raise RemoteError(f"could not inspect {ref} on {self.alias}: {_clip(err) or f'exit {rc}'}")
+            kind = RemoteUnreachable if rc == 255 else RemoteError
+            raise kind(f"could not inspect {ref} on {self.alias}: {_clip(err) or f'exit {rc}'}")
         try:
             data = json.loads(out.strip().splitlines()[0])
         except (ValueError, IndexError):
@@ -440,23 +452,45 @@ def _pre(container: Container, engine_id: str) -> dict:
             "started": container.started, "restarts": container.restarts, "image": container.image}
 
 
+def _lost(exc: Exception) -> str:
+    return f"lost contact while verifying: {_clip(str(exc))}"
+
+
+GAP_TIMEOUT = "contact came back too late to finish verifying"
+GAP_RESTARTS = "its restart count changed while PE could not see it"
+
+
 def _watch(docker: RemoteDocker, ref: str, clock: _Clock, *, started_after: str | None,
-           timeout: float = VERIFY_TIMEOUT_SECONDS) -> tuple[bool, str]:
+           restarts_before: int | None = None, timeout: float = VERIFY_TIMEOUT_SECONDS) -> tuple[bool | None, str]:
     """`actions.verify_after_restart` over the act channel, plus (for a restart) the check that it actually restarted: a
-    StartedAt later than the one recorded before (the rc13.2 rule)."""
+    StartedAt later than the one recorded before (the rc13.2 rule).
+
+    Returns True (verified), False (the host said no) or None: PE could not see enough of the window to say, so the
+    outcome is unknown and the next good read of that host settles it (§8). A read that got no answer is retried until
+    the timeout and restarts the stability window; a timeout after any such gap is None, never "not healthy". When the
+    gap came before the first good read, the restart baseline is `restarts_before` (recorded before the act): a change
+    there could be a crash loop PE did not see, so it is None too (4.12.2, live acceptance step 6 and its review)."""
     start = clock.monotonic()
     good_since = None
     baseline = None
+    gap = None
     while True:
         clock.sleep(POLL_SECONDS)
         now = clock.monotonic()
         try:
             reading = docker.inspect(ref)
         except actions.TargetError as exc:
-            return False, f"could not read it back: {_clip(str(exc))}"
+            if not _no_answer(exc):
+                return False, f"could not read it back: {_clip(str(exc))}"
+            gap, good_since = exc, None
+            if clock.monotonic() - start >= timeout:      # a read with no answer can itself take its whole timeout
+                return None, _lost(exc)
+            continue
         if reading is None:
             return False, "the container is gone"
         if baseline is None:
+            if gap is not None and restarts_before is not None and reading.restarts != restarts_before:
+                return None, f"{GAP_RESTARTS} ({_lost(gap)})"
             baseline = reading.restarts
         if started_after is not None and not started_later(reading.started, started_after):
             if now - start >= timeout:
@@ -476,6 +510,8 @@ def _watch(docker: RemoteDocker, ref: str, clock: _Clock, *, started_after: str 
         else:
             good_since = None
         if now - start >= timeout:
+            if gap is not None:
+                return None, f"{GAP_TIMEOUT} ({_lost(gap)})"
             return False, f"not healthy within {int(timeout)}s (health={reading.health})"
 
 
@@ -529,7 +565,10 @@ def execute(engine, execution_id: str, n: int, step, params: dict, dispatch):
         if rc != 0:
             return StepOutcome("failed", "unknown", f"restart on {alias} failed (exit {rc}): {_clip(err or out)}")
         verifying()
-        ok, reason = _watch(docker, binding["container_id"], clock, started_after=container.started)
+        ok, reason = _watch(docker, binding["container_id"], clock, started_after=container.started,
+                            restarts_before=container.restarts)
+        if ok is None:
+            return StepOutcome("failed", "unknown", reason)
         # The command said yes; the host says whether it happened. The same start time means it did not restart.
         return StepOutcome("passed" if ok else "failed", "not_applied" if "same start time" in reason else "applied",
                            reason)
@@ -545,7 +584,10 @@ def execute(engine, execution_id: str, n: int, step, params: dict, dispatch):
             return StepOutcome("failed", "unknown", f"{verb} on {alias} failed (exit {rc}): {_clip(err or out)}")
         verifying()
         if verb == "start":
-            ok, reason = _watch(docker, binding["container_id"], clock, started_after=None)
+            ok, reason = _watch(docker, binding["container_id"], clock, started_after=None,
+                                restarts_before=container.restarts)
+            if ok is None:
+                return StepOutcome("failed", "unknown", reason)
             return StepOutcome("passed" if ok else "failed", "not_applied" if was_running else "applied", reason)
         try:
             after = docker.inspect(binding["container_id"])
@@ -570,8 +612,10 @@ def execute(engine, execution_id: str, n: int, step, params: dict, dispatch):
     verifying()
     if step.type == "stack.down":
         ok, reason = _stack_down(docker, project, files, clock)
-        return StepOutcome("passed" if ok else "failed", "applied", reason)
+        return StepOutcome("passed" if ok else "failed", "applied" if ok is not None else "unknown", reason)
     ok, reason = _stack_up(docker, project, files, clock)
+    if ok is None:
+        return StepOutcome("failed", "unknown", reason)
     if not ok:
         return StepOutcome("failed", "applied", reason)
     try:
@@ -592,9 +636,13 @@ def _project_states(docker: RemoteDocker, project: str, files: tuple[list[str], 
     return states
 
 
-def _stack_up(docker, project, files, clock: _Clock, timeout: float = STACK_VERIFY_TIMEOUT_SECONDS) -> tuple[bool, str]:
+def _stack_up(docker, project, files, clock: _Clock,
+              timeout: float = STACK_VERIFY_TIMEOUT_SECONDS) -> tuple[bool | None, str]:
+    """True, False, or None when PE could not see enough of the window to say (see `_watch`). The restart baselines come
+    from the first good read; when a gap in contact came before it, a crash loop in the gap cannot be ruled out, so a
+    pass is None."""
     start = clock.monotonic()
-    good_since, baselines = None, {}
+    good_since, baselines, gap, blind_start = None, {}, None, False
     while True:
         now = clock.monotonic()
         try:
@@ -606,6 +654,8 @@ def _stack_up(docker, project, files, clock: _Clock, timeout: float = STACK_VERI
                 c = docker.inspect(ref)
                 if c is None:
                     return False, f"{ref[:12]} disappeared"
+                if c.id not in baselines and gap is not None:
+                    blind_start = True
                 baseline = baselines.setdefault(c.id, c.restarts)
                 if c.state != "running":
                     return False, f"{c.name}: status={c.state}"
@@ -616,28 +666,49 @@ def _stack_up(docker, project, files, clock: _Clock, timeout: float = STACK_VERI
                 if c.health not in ("healthy", "none"):
                     waiting.append(f"{c.name}={c.health}")
         except actions.TargetError as exc:
-            return False, f"could not read it back: {_clip(str(exc))}"
+            if not _no_answer(exc):
+                return False, f"could not read it back: {_clip(str(exc))}"
+            gap, good_since = exc, None
+            if clock.monotonic() - start >= timeout:
+                return None, _lost(exc)
+            clock.sleep(POLL_SECONDS)
+            continue
         if not waiting:
             good_since = now if good_since is None else good_since
             if now - good_since >= VERIFY_STABLE_SECONDS:
+                if blind_start:
+                    return None, f"all {len(refs)} containers up, but {GAP_RESTARTS.replace('its', 'a')} ({_lost(gap)})"
                 return True, f"all {len(refs)} containers stable for {int(now - good_since)}s"
         else:
             good_since = None
         if now - start >= timeout:
+            if gap is not None:
+                return None, f"{GAP_TIMEOUT} ({_lost(gap)})"
             return False, f"not healthy within {int(timeout)}s ({', '.join(waiting) or 'stability window not reached'})"
         clock.sleep(POLL_SECONDS)
 
 
-def _stack_down(docker, project, files, clock: _Clock, timeout: float = STACK_VERIFY_TIMEOUT_SECONDS) -> tuple[bool, str]:
+def _stack_down(docker, project, files, clock: _Clock,
+                timeout: float = STACK_VERIFY_TIMEOUT_SECONDS) -> tuple[bool | None, str]:
+    """True, False, or None when the host gave no answer until the timeout (see `_watch`)."""
     start = clock.monotonic()
+    gap = None
     while True:
         try:
             refs = docker.ps(project, *files)
         except actions.TargetError as exc:
-            return False, f"could not read it back: {_clip(str(exc))}"
+            if not _no_answer(exc):
+                return False, f"could not read it back: {_clip(str(exc))}"
+            gap = exc
+            if clock.monotonic() - start >= timeout:
+                return None, _lost(exc)
+            clock.sleep(POLL_SECONDS)
+            continue
         if not refs:
             return True, "no containers remain"
         if clock.monotonic() - start >= timeout:
+            if gap is not None:
+                return None, f"{GAP_TIMEOUT} ({_lost(gap)})"
             return False, f"containers still present after {int(timeout)}s"
         clock.sleep(POLL_SECONDS)
 

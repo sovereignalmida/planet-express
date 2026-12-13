@@ -367,4 +367,14 @@ were fixed: the Amy hook on remote failures, the incident lock held over SSH, th
 the project directory and env file, the incident staying open after a fix, stack up after a down, the button for an
 unusable project name, the settled reason, and the hint ignoring forbidden risks.
 
-**Live acceptance (§12) is not run yet.** It needs the deploy.
+**Live acceptance (§12), 2026-12-13, CASALAB and UNRAID.** Steps 1 to 5 passed on 4.11.x and 4.12.0: a drawer
+restart (Sonarr), the card path (Radarr killed, incident card approved, the incident resolved by the post-poke scan),
+a plain restart (Homepage), a stack up (Paperless with tika stopped) and a guarded AdGuard with no buttons. Step 6 (PE's
+SSH to CASALAB dropped for 45 s once `docker compose restart` started) found a gap. The restart's answer got out, so
+the act said yes, and then the first unanswered read ended verification as a failure on a healthy host. Fixed in 4.12.2.
+Only a read with no answer (`RemoteUnreachable`, ssh exit 255, or `TargetTimeout`) is retried, until the verify
+timeout. An error the host answers is still a verdict. `_watch`, `_stack_up` and `_stack_down` return None (effect
+`unknown`, for the host's next good read to settle) when PE could not see enough of the window: no answer to the end,
+an answer too late to fill the stability window, or a gap before the first good read with a restart count that moved
+against the one recorded before the act (a container), or at all (a stack, whose pre-act counts are not recorded).
+Codex was unavailable (usage limit); `/code-review high` found six, all fixed.

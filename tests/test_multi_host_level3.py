@@ -64,6 +64,11 @@ class FakeHost:
         self.lines: list[str] = []              # every remote line received
         self.drop_next_act = False              # the connection drops: ssh exits 255 (the act may or may not land)
         self.apply_dropped = True
+        self.quiet_after_act = 0                # this many reads after the next act get no answer (live step 6)
+        self.quiet = 0
+        self.quiet_delay = 0                    # ...after this many reads that do answer
+        self.daemon_down_after_act = False      # the host answers, but Docker does not
+        self.on_act = None                      # called after the next act (a crash loop PE does not see)
         self.clock = 0
 
     @staticmethod
@@ -98,6 +103,22 @@ class FakeHost:
             if self.apply_dropped:
                 self._act(argv)
             return 255, "", "Connection to casalab closed by remote host."
+        if kind == "act":
+            self.quiet, self.quiet_after_act = self.quiet_after_act, 0
+            self.daemon_down, self.daemon_down_after_act = self.daemon_down_after_act, False
+            result = self._act(argv) if argv[:2] == ["docker", "restart"] or _compose_tail(argv)[0] in (
+                "restart", "start", "stop", "up", "down") else None
+            if result is not None:
+                if self.on_act:
+                    self.on_act(), setattr(self, "on_act", None)
+                return result
+        elif getattr(self, "daemon_down", False):
+            return 1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+        elif self.quiet and self.quiet_delay:
+            self.quiet_delay -= 1
+        elif self.quiet:
+            self.quiet -= 1
+            return 255, "", "ssh: connect to host casalab port 22: Connection timed out"
         if argv[:2] == ["docker", "info"]:
             return 0, json.dumps(self.engine) + "\n", ""
         if argv[:2] == ["docker", "inspect"]:
@@ -513,6 +534,90 @@ def test_a_dropped_connection_after_dispatch_is_unknown_and_settles_when_the_hos
     step = _steps(env, result)[0]
     assert step["effect"] == "applied" and "restarted" in step["reason"] and "settled" in sent[0]
     assert remote.reconcile_host(env.store, "casalab", docker=docker_for(host)("casalab")) == 0     # once only
+
+
+def test_a_short_loss_of_contact_while_verifying_is_ridden_out(env, host):
+    # Live acceptance step 6 (4.12.1): the restart landed, then the next reads got no answer. A failed read is not a
+    # verdict: verification keeps trying and passes once the host answers again.
+    host.quiet_after_act = 3
+    result = env.service.request_remote("service.restart", "casalab", container="CASA4K_SONARR", operator="chris")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("passed", "applied"), step["reason"]
+    assert host.quiet == 0
+
+
+def test_no_contact_until_the_verify_timeout_is_unknown_never_a_failure_and_settles(env, host):
+    host.quiet_after_act = 10_000
+    result = env.service.request_remote("service.restart", "casalab", container="CASA4K_SONARR", operator="chris")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("failed", "unknown")
+    assert step["reason"].startswith("lost contact while verifying") and "timed out" in step["reason"]
+    host.quiet = 0                                                         # the host answers again
+    assert remote.reconcile_host(env.store, "casalab", docker=docker_for(host)("casalab")) == 1
+    step = _steps(env, result)[0]
+    assert step["effect"] == "applied" and "lost contact while verifying" in step["reason"]   # why it was unknown, kept
+
+
+@pytest.mark.parametrize("kind", ["stack.up", "stack.down"])
+def test_no_contact_while_verifying_a_stack_is_unknown(env, host, kind):
+    host.containers[_id(2)]["state"] = "exited"
+    host.quiet_after_act = 10_000
+    result = env.service.request_remote(kind, "casalab", stack="arr4k", operator="chris", elevated=kind == "stack.down")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("failed", "unknown")
+    assert step["reason"].startswith("lost contact while verifying")
+
+
+def test_a_short_loss_of_contact_while_taking_a_stack_down_is_ridden_out(env, host):
+    host.quiet_after_act = 2
+    result = env.service.request_remote("stack.down", "casalab", stack="arr4k", operator="chris", elevated=True)
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("passed", "applied"), step["reason"]
+
+
+def test_a_short_loss_of_contact_after_a_stack_was_first_read_is_ridden_out(env, host):
+    host.containers[_id(2)]["state"] = "exited"
+    host.quiet_after_act, host.quiet_delay = 3, 3        # the first full read (ps + two inspects) answers, then a gap
+    result = env.service.request_remote("stack.up", "casalab", stack="arr4k", operator="chris")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("passed", "applied"), step["reason"]
+
+
+def test_a_gap_before_a_stacks_first_read_cannot_be_a_pass(env, host):
+    # A crash loop during the gap would be in the baselines: up and stable after it is unknown, not verified.
+    host.containers[_id(2)]["state"] = "exited"
+    host.quiet_after_act = 2
+    result = env.service.request_remote("stack.up", "casalab", stack="arr4k", operator="chris")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("failed", "unknown")
+    assert "restart count changed while PE could not see it" in step["reason"]
+
+
+def test_a_restart_count_changed_during_the_gap_is_unknown(env, host):
+    def crash_loop():
+        host.containers[_id(1)]["restarts"] += 3
+    host.quiet_after_act, host.on_act = 2, crash_loop
+    result = env.service.request_remote("service.restart", "casalab", container="CASA4K_SONARR", operator="chris")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("failed", "unknown")
+    assert step["reason"].startswith("its restart count changed while PE could not see it")
+
+
+def test_contact_back_too_late_to_fill_the_stability_window_is_unknown_not_unhealthy(env, host):
+    host.quiet_after_act = 16                            # reads at 5..80 s get no answer; 85 and 90 answer, healthy
+    result = env.service.request_remote("service.restart", "casalab", container="CASA4K_SONARR", operator="chris")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("failed", "unknown")
+    assert step["reason"].startswith("contact came back too late to finish verifying")
+
+
+def test_an_error_the_host_answers_is_a_verdict_not_lost_contact(env, host):
+    host.daemon_down_after_act = True
+    result = env.service.request_remote("service.restart", "casalab", container="CASA4K_SONARR", operator="chris")
+    step = _steps(env, result)[0]
+    assert (step["status"], step["effect"]) == ("failed", "applied")
+    assert "could not read it back" in step["reason"] and "Docker daemon" in step["reason"]
+    assert "lost contact" not in step["reason"]
 
 
 def test_a_dropped_connection_that_never_landed_settles_as_not_applied(env, host):
