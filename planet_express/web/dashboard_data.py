@@ -383,10 +383,28 @@ def summarize_remote_stacks() -> list:
     """The other hosts' containers as Overview stack cards (rc14.12), [] when none or unreadable. Never raises."""
     try:
         from planet_express.application.multi_host import remote_stacks
-        return remote_stacks(config.MULTI_HOST, config.STATE_HOSTS)
+        stacks = remote_stacks(config.MULTI_HOST, config.STATE_HOSTS, lan_domain=config.LAN_ONLY_DOMAIN)
+        for stack in stacks:
+            for member in stack["members"]:
+                member["mono"] = icon_monogram(member.get("service") or member["name"])   # the drawer's frame, as here
+        return stacks
     except Exception:
         log.warning("could not summarise the other hosts' stacks", exc_info=True)
         return []
+
+
+def stack_tiles(services: dict, remote: list) -> list[dict]:
+    """Overview's one stack grid (docs/designs/multi-host-level-3-ui.md): this host's stacks and the other hosts', worst
+    first by the same rule. A remote tile is marked `remote` and keyed `<alias>/<project>`; a local one by its name."""
+    # The same dicts, marked, never copies: the route adds launch links to this host's stacks after the context is built.
+    local = [stack for stack in (services.get("stacks") or []) if services.get("available")]
+    for stack in local:
+        stack.update(remote=False, key=stack["name"])
+    others = list(remote or [])
+    for stack in others:
+        stack["remote"] = True
+    return sorted(local + others, key=lambda s: (_SERVICE_LEVEL_RANK.get(s["level"], 0), -s["total"], s["remote"],
+                                                 s.get("host") or "", s["name"]))
 
 
 def remote_hosts_line(remote: dict | None, summed: bool = True) -> str | None:
@@ -1424,6 +1442,9 @@ def build_dashboard_context(enforced: dict | None = None, core=None) -> dict:
         "remote_hosts": summarize_remote_hosts(),
         "remote_stacks": summarize_remote_stacks(),
     }
+    ctx["stack_tiles"] = stack_tiles(ctx["services"], ctx["remote_stacks"])
+    # The header counts every tile in the grid it heads: a crit tile from another host is never under "ATTENTION 0".
+    ctx["stack_attention"] = sum(1 for tile in ctx["stack_tiles"] if tile["level"] != "ok")
     # Live network values are intentionally unavailable here; the route replaces
     # these placeholders after its explicit Traefik/AdGuard fetches.
     ctx["overview_tiles"] = summarize_overview_tiles(

@@ -9,6 +9,7 @@ import json
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from planet_express.core.config_schema import MultiHostConfig
 from planet_express.core.hosts import (
@@ -165,7 +166,7 @@ def load_routes_file(path) -> dict[str, dict]:
         for item in ((data.get(key) or []) if isinstance(data, dict) else []):
             if isinstance(item, dict) and isinstance(item.get("host"), str):
                 out.setdefault(item["host"], {"routes": [], "unrouted": []})[kind].append(
-                    {k: item.get(k) for k in ("container", "router", "hosts", "url", "reason", "kept")})
+                    {k: item.get(k) for k in ("container", "router", "hosts", "url", "reason", "kept", "entry_points")})
     return out
 
 
@@ -304,11 +305,41 @@ def local_card(record: dict | None, now: float, *, name: str, containers: int | 
     return dataclasses.replace(card, source=LOCAL, containers=None, ssh=None, local_containers=containers)
 
 
-def remote_stacks(inventory: MultiHostConfig, hosts_file, *, wall=time.time) -> list[dict]:
+_ENTRYPOINT_SCHEME = {"websecure": "https", "web": "http"}          # web/scruffy_net.py's rule for this host's routers
+_PLAIN_HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*")
+
+
+def _launch_links(route: dict, lan_domain: str | None) -> list[tuple[str, str]]:
+    """(zone, href) for a route PE wrote for another host, built as this host's launch links are (scruffy_net.launch_urls):
+    the scheme from its entry point, one link per plain hostname, LAN when the hostname's domain is the LAN-only one. Never
+    the route's `url`: that is the backend address, and a link to it would go around Traefik (Codex, level 3 UI)."""
+    scheme = next((_ENTRYPOINT_SCHEME[e] for e in route.get("entry_points") or [] if e in _ENTRYPOINT_SCHEME), None)
+    if scheme is None:
+        return []                         # no known entry point (or a record from before 4.12): no guess
+    out = []
+    for host in route.get("hosts") or []:
+        if isinstance(host, str) and _PLAIN_HOST.fullmatch(host):
+            lan = bool(lan_domain) and ".".join(host.lower().split(".")[-2:]) == lan_domain
+            out.append(("lan" if lan else "web", f"{scheme}://{host}"))
+    return out
+
+
+_LEVEL_RANK = {"crit": 0, "warn": 1, "idle": 2, "ok": 3}      # dashboard_data._SERVICE_LEVEL_RANK, the Overview's one order
+
+
+def remote_stacks(inventory: MultiHostConfig, hosts_file, *, wall=time.time, lan_domain: str | None = None) -> list[dict]:
     """The other hosts' containers grouped as Overview's stack cards: by Compose project, else one card per container. Only hosts
-    reading now; worst first. Problems by the alerts' rule (remote_health.container_issue)."""
+    reading now; worst first. Problems by the alerts' rule (remote_health.container_issue).
+
+    Each card also says what the Overview drawer may offer for it (docs/designs/multi-host-level-3-ui.md): `controls` is
+    `compose` (UP/DOWN and a Compose RESTART per row), `plain` (a container with no Compose project: a plain RESTART) or
+    `none` (a project name PE does not act on). `guarded` withholds UP/DOWN and the row's RESTART for a network-guarded
+    service, as Core would refuse them anyway. `key` is `<alias>/<project>`: unique across hosts, and never a local stack's
+    name (those hold no `/`)."""
     from planet_express.application.remote_health import _read_at, container_issue
+    from planet_express.execution.actions import is_network_guarded
     records, now, out = load_hosts_file(hosts_file), wall(), []
+    routes = load_routes_file(Path(hosts_file).parent / "remote_routes.json") if inventory.ingress.enabled else {}
     for entry in inventory.hosts:
         if not (entry.ssh and entry.docker):
             continue
@@ -316,22 +347,44 @@ def remote_stacks(inventory: MultiHostConfig, hosts_file, *, wall=time.time) -> 
         card = _safe_card(entry, record, now)
         if card.liveness.state != "current" or not isinstance((record or {}).get("containers"), list):
             continue
-        groups: dict[str, list] = {}
+        links: dict[str, dict] = {}
+        for route in (routes.get(entry.ssh) or {}).get("routes") or []:
+            name = route.get("container")
+            if isinstance(name, str):
+                for zone, href in _launch_links(route, lan_domain):
+                    links.setdefault(name, {}).setdefault(zone, href)
+        # A Compose project and a standalone container may share a name: they are separate groups, never one card.
+        groups: dict[tuple[str, str], list] = {}
         for c in record["containers"]:
             if not isinstance(c, dict) or not isinstance(c.get("name"), str):
                 continue
             labels = c.get("labels") if isinstance(c.get("labels"), dict) else {}
-            project = labels.get("com.docker.compose.project") or c["name"]
+            label = labels.get("com.docker.compose.project")
+            group = ("compose", str(label)) if label is not None else ("plain", c["name"])
             issue, crash = container_issue(c, now, _read_at(record))
             # The Overview's own words for a dot (crit / warn / idle / ok), so these cards read like this host's.
             level = ("crit" if crash or (issue and c.get("state") != "running") else "warn" if issue
                      else "idle" if c.get("state") == "exited" else "ok")
-            groups.setdefault(str(project), []).append({"name": c["name"], "level": level, "issue": issue})
-        for project, members in groups.items():
-            members.sort(key=lambda x: ({"crit": 0, "warn": 1, "idle": 2, "ok": 3}[x["level"]], x["name"]))
-            up = sum(1 for x in members if x["level"] in ("ok", "idle"))
-            level = "crit" if any(x["level"] == "crit" for x in members) else "warn" if any(x["level"] == "warn" for x in members) else "ok"
+            usable = _project(c)
+            service = labels.get("com.docker.compose.service") if isinstance(labels.get("com.docker.compose.service"), str) else None
+            groups.setdefault(group, []).append({
+                "name": c["name"], "level": level, "issue": issue, "project": usable, "service": service,
+                "compose": _is_compose(c),
+                "guarded": bool(is_network_guarded(usable or c["name"], service or "")),
+                **links.get(c["name"], {}),
+            })
+        for (kind, project), members in groups.items():
+            members.sort(key=lambda x: (_LEVEL_RANK[x["level"]], x["name"]))
+            # This host's rule (dashboard_data.summarize_services): the worst member's level, and only `ok` counts as up, so
+            # an exited stack reads idle 0/3 here as it does there, and sorts with it in the one grid.
+            up = sum(1 for x in members if x["level"] == "ok")
+            level = min((x["level"] for x in members), key=_LEVEL_RANK.get)
+            compose = kind == "compose"
+            controls = ("none" if compose and not all(x["project"] for x in members) else "compose" if compose else "plain")
+            # A plain container's key cannot equal a project's (`container:` is not a Compose project name).
+            key = f"{entry.ssh}/{project}" if compose else f"{entry.ssh}/container:{project}"
             out.append({"name": project, "host": entry.name, "ssh": entry.ssh, "up": up, "total": len(members), "level": level,
-                        "members": members})
-    rank = {"crit": 0, "warn": 1, "ok": 2}
-    return sorted(out, key=lambda x: (rank[x["level"]], x["host"], x["name"]))
+                        "members": members, "key": key, "controls": controls,
+                        "guarded": any(x["guarded"] for x in members) or bool(compose and is_network_guarded(project, "")),
+                        "launchable": sum(1 for x in members if x.get("lan") or x.get("web"))})
+    return sorted(out, key=lambda x: (_LEVEL_RANK[x["level"]], x["host"], x["name"]))

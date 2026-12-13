@@ -64,20 +64,34 @@
   // Delegated from document, not from the drawer: #dashboard-live's contents are replaced
   // wholesale every 60 seconds, and a listener bound to anything inside it dies with the
   // swap while a listener bound to a fresh copy each time would stack up.
+  //
+  // A control on another host's stack carries `data-host` (multi-host level 3): the same buttons, sent to that host's
+  // routes. Core decides there too; this file only picks the address.
+  const enc = encodeURIComponent;
   document.addEventListener("click", event => {
     const stack = event.target.closest("[data-stack-act]");
     if (stack) {
       const what = stack.dataset.stackAct;
       const name = stack.dataset.stack;
+      const host = stack.dataset.host;
       if (what === "down" && !window.confirm(
-          "Take the " + name + " stack down?\n\nEvery container in it stops.")) return;
-      ask(stack, "/api/stacks/" + encodeURIComponent(name) + "/" + encodeURIComponent(what),
-          name + " " + what.toUpperCase());
+          "Take the " + name + " stack down" + (host ? " on " + host : "") +
+          "?\n\nEvery container in it stops.")) return;
+      const url = host
+        ? "/api/hosts/" + enc(host) + "/stacks/" + enc(name) + "/" + enc(what)
+        : "/api/stacks/" + enc(name) + "/" + enc(what);
+      ask(stack, url, name + " " + what.toUpperCase());
       return;
     }
     const service = event.target.closest("[data-svc-restart]");
     if (service) {
-      const { stack: parent, service: name } = service.dataset;
+      const { stack: parent, service: name, host, container } = service.dataset;
+      if (host) {
+        const verb = "plain" in service.dataset ? "restart-plain" : "restart";
+        ask(service, "/api/hosts/" + enc(host) + "/containers/" + enc(container) + "/" + verb,
+            container + " RESTART");
+        return;
+      }
       ask(service,
           "/api/containers/" + encodeURIComponent(parent) + "/" +
           encodeURIComponent(name) + "/restart",

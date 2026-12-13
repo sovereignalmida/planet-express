@@ -269,8 +269,10 @@ def plan_routes(hosts: list[dict], traefik: TraefikState, addresses: dict[str, s
             continue
         plan.routers[rkey] = {**router, "service": sname}
         plan.services[sname] = service
+        # `url` is the backend (address:published port), never a link; the Overview builds launch links from `hosts` and
+        # the scheme of `entry_points`, as it does for this host's routers (level 3 UI review).
         plan.routes.append({"host": alias, "container": name, "router": rkey, "service": sname, "hosts": sorted(hosts_),
-                            "url": url, "label": rname})
+                            "url": url, "label": rname, "entry_points": list(router.get("entryPoints") or [])})
     return plan
 
 

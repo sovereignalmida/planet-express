@@ -53,7 +53,7 @@ def test_the_live_homepage_labels_become_one_prefixed_route_to_the_hosts_publish
     assert plan.services == {"pe-unraid--homepage--3000": {"loadBalancer": {"servers": [{"url": "http://192.168.1.171:3000"}]}}}
     assert plan.routes == [{"host": "unraid", "container": "homepage", "router": "pe-unraid--homepage--app",
                             "service": "pe-unraid--homepage--3000", "hosts": ["app.casaalmida.com"], "url": "http://192.168.1.171:3000",
-                            "label": "app"}]
+                            "label": "app", "entry_points": ["websecure"]}]
 
 
 def _reason(plan):

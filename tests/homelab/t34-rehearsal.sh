@@ -79,7 +79,9 @@ page = open(sys.argv[1], encoding="utf-8").read()
 panel = page[page.index('aria-label="Services"'):page.index("<!-- Hull Diagnostics -->")]
 
 assert monitor["mode"] == "full", monitor["mode"]
-names = re.findall(r'data-stack-name="([^"]+)"', panel)
+tiles = re.findall(r'data-stack-name="([^"]+)"', panel)
+# Another host's tile shares the grid since the level 3 UI; its key is `<alias>/<project>`, which no local stack has.
+names = [n for n in tiles if "/" not in n]
 expected = {s["stack"] for s in monitor["stack_completeness"]}
 assert set(names) == expected, (names, expected)
 assert "running(healthy)" not in panel, "a chip rendered running(healthy)"
@@ -87,8 +89,8 @@ assert "running(healthy)" not in panel, "a chip rendered running(healthy)"
 levels = {name: level for level, name in re.findall(
     r'class="pe-card pe-stack-card (\w+)[^"]*"\s+data-stack-name="([^"]+)"', panel)}
 rank = {"crit": 0, "warn": 1, "idle": 2, "ok": 3}
-order = [rank[levels[n]] for n in names]
-assert order == sorted(order), f"not worst-first: {list(zip(names, order))}"
+order = [rank[levels[n]] for n in tiles]                       # one order across every host's tiles
+assert order == sorted(order), f"not worst-first: {list(zip(tiles, order))}"
 
 services = {(s["stack"], svc) for s in monitor["stack_completeness"] for svc in s.get("services", {})}
 for stack, svc in services:

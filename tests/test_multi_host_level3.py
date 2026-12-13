@@ -754,7 +754,7 @@ def test_engine_reconcile_after_a_core_restart_leaves_a_remote_step_unknown_for_
     assert env.store.list_steps(eid)[0]["effect"] == "applied"
 
 
-def test_a_compose_container_with_an_unusable_project_name_gets_no_plain_restart():
+def test_a_compose_container_with_an_unusable_project_name_is_still_compose():
     from planet_express.application import multi_host
     odd = {"name": "x", "labels": {"com.docker.compose.project": "Has Spaces"}}
     plain = {"name": "homepage", "labels": {}}
@@ -762,16 +762,23 @@ def test_a_compose_container_with_an_unusable_project_name_gets_no_plain_restart
     assert (multi_host._project(odd), multi_host._is_compose(odd)) == (None, True)
     assert (multi_host._project(plain), multi_host._is_compose(plain)) == (None, False)
     assert (multi_host._project(normal), multi_host._is_compose(normal)) == ("arr4k", True)
-    template = (Path(__file__).resolve().parent.parent / "templates" / "hosts.html").read_text()
-    assert template.index("{% elif container.compose %}") < template.index('data-remote-container="restart-plain"')
 
 
-def test_the_controls_are_shown_on_the_card_not_folded_away():
-    # 4.11.1 live: folded into a <details> with a faint footnote summary, the operator saw "nothing to click".
-    template = (Path(__file__).resolve().parent.parent / "templates" / "hosts.html").read_text()
-    start = template.index("data-remote-controls")
-    block = template[start:template.index("data-remote-foot")]
-    assert "<details" not in template[start - 200:start] and "<summary" not in block
-    assert "READ-ONLY" not in template and "the others are read-only" not in template
-    js = (Path(__file__).resolve().parent.parent / "static" / "remote_controls.js").read_text()
-    assert "[data-remote-controls]" in js and "[data-drawer]" not in js
+def test_the_hosts_tab_is_the_inventory_and_the_controls_live_in_the_overview_drawer():
+    # docs/designs/multi-host-level-3-ui.md: no one-off control set; the Overview drawer's buttons carry data-host.
+    root = Path(__file__).resolve().parent.parent
+    hosts = (root / "templates" / "hosts.html").read_text()
+    assert "data-remote-" not in hosts and "remote_controls.js" not in hosts and "READ-ONLY" not in hosts
+    assert not (root / "static" / "remote_controls.js").exists()
+    overview = (root / "templates" / "dashboard.html").read_text()
+    assert 'data-drawer-for="{{ stack.key }}"' in overview and 'data-host="{{ stack.ssh }}"' in overview
+
+
+def test_stacks_js_sends_a_control_with_a_host_to_that_hosts_route():
+    import shutil
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed")
+    root = Path(__file__).resolve().parent.parent
+    run = subprocess.run(["node", str(root / "tests/js/stacks.test.js")], capture_output=True, text=True, timeout=60, cwd=root,
+                         check=False)
+    assert run.returncode == 0 and "all passed" in run.stdout, run.stdout + run.stderr

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.12.0] - 2026-12-13
+
+Other hosts in the existing UI. Spec: `docs/designs/multi-host-level-3-ui.md`.
+
+### Changed
+- **Every host's stacks are in the Overview's one stack grid**, worst first by one rule; a tile from another host names it
+  on its dots line. It opens the same stack drawer with the same UP, DOWN and per-row RESTART, from the same
+  `stacks.js`, sent to that host. A guarded stack says "guarded" and offers none; a container with no Compose project
+  gets the plain restart; a project name PE does not act on gets none. A row's LAN/WEB link comes from the routes PE
+  wrote for that host (release D).
+- **The Hosts tab is the inventory again.** The 4.11 CONTROLS block and `static/remote_controls.js` are gone.
+
 ## [4.11.2] - 2026-12-13
 
 ### Fixed

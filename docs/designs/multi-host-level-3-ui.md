@@ -1,6 +1,6 @@
 # Multi-host level 3: other hosts in the existing UI
 
-Status: spec, 2026-12-13. Awaiting "build". Follows 4.11.2. UI only: Core, the act channel, the routes and the RPC stay
+Status: built 2026-12-13 (see "As built" at the end). Follows 4.11.2. UI only: Core, the act channel, the routes and the RPC stay
 as they are.
 
 ## 1. The problem
@@ -81,3 +81,23 @@ routes the Hosts tab calls today, so the live acceptance of 4.11 still holds for
 
 S to M: one template, one JS file, one data function, tests. It does not touch execution scope, so the second-review gate
 is the ordinary one: Codex, if available, and `/code-review`.
+
+## As built
+
+- The host name sits on the tile's dots line (right-aligned), not on a line of its own, so a remote tile is as tall as
+  its neighbours.
+- A remote row's icon is the same monogram frame (`icon_monogram` of the service); app icons come from Core for this
+  host's containers only, so remote rows have none yet.
+- `stack_tiles` marks this host's stack dicts in place rather than copying them: the route attaches launch links to them
+  after the context is built.
+- The Hosts tab chip reads INVENTORY, and every card has an anchor `#host-<alias>` that a remote dot or row links to.
+- Tests: `tests/js/stacks.test.js` (both addresses, encoding, the DOWN confirm), the rendered Overview with a remote
+  compose, plain and guarded stack (`tests/test_scruffy_routes.py`), `remote_stacks`' new fields and route links
+  (`tests/test_fleet_wide.py`), and the Hosts tab having no control set (`tests/test_multi_host_level3.py`).
+- A remote row's LAN/WEB link is built from the route's hostnames and the scheme of its entry point, as this host's links
+  are (`multi_host._launch_links`); `remote_ingress` now records `entry_points` on each route. The route's `url` is the
+  backend address and is never a link (Codex). A route recorded before 4.12 has no entry points and gets no link until
+  the next collector pass rewrites the record.
+- Review: Claude `/code-review high` (6 findings, all fixed: the level and up rule shared with this host, a standalone
+  container named like a project, no Compose restart without a service label, the attention count over every tile, the
+  T34 rehearsal, dead CSS) and Codex (1 finding, fixed; re-review clean).

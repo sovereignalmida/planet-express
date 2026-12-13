@@ -1676,6 +1676,63 @@ def test_the_overview_tile_counts_launchable_containers_and_carries_the_drawer(t
     assert "— no route" in html                                   # db has none
 
 
+def test_the_other_hosts_stacks_open_the_same_drawer_with_their_host_on_every_control(tmp_path, monkeypatch):
+    """docs/designs/multi-host-level-3-ui.md: one grid, one drawer, one stacks.js; a remote control carries data-host."""
+    import time as _time
+
+    from test_fleet_ssh import _container, _record
+
+    from config_schema import HostEntry, MultiHostConfig
+    from planet_express.integrations import ssh_hosts
+    client, _ = _ui_client(tmp_path, monkeypatch, [_ACTUAL])
+    arr = {"com.docker.compose.project": "arr4k", "com.docker.compose.service": "sonarr4k"}
+    guard = {"com.docker.compose.project": "adguardsecondary", "com.docker.compose.service": "adguardhome-secondary"}
+    containers = ssh_hosts.parse_containers("\n".join([
+        _container("CASA4K_SONARR", labels=arr), _container("homepage", labels={}),
+        _container("CASA_ADGUARD_SECONDARY", labels=guard)]))
+    hosts = tmp_path / "hosts.json"
+    hosts.write_text(json.dumps({"hosts": [_record(_time.time() - 5, containers=containers)]}))
+    monkeypatch.setattr(config, "MULTI_HOST", MultiHostConfig(hosts=[HostEntry(name="CASALAB", ssh="casalab")]))
+    monkeypatch.setattr(config, "STATE_HOSTS", hosts)
+    html = client.get("/").data.decode()
+    assert "ON OTHER HOSTS" not in html and html.count("data-services-grid") == 1
+    assert 'data-drawer-open="casalab/arr4k"' in html and 'data-drawer-for="casalab/arr4k"' in html
+    assert 'data-drawer-for="money"' in html                                         # this host's drawer is unchanged
+    arr4k = html[html.index('data-drawer-for="casalab/arr4k"'):]
+    arr4k = arr4k[:arr4k.index("</template>")]
+    assert 'data-stack-act="up" data-host="casalab"' in arr4k and 'data-stack-act="down" data-host="casalab"' in arr4k
+    assert 'data-svc-restart data-host="casalab"' in arr4k and 'data-container="CASA4K_SONARR"' in arr4k
+    plain = html[html.index('data-drawer-for="casalab/container:homepage"'):]
+    plain = plain[:plain.index("</template>")]
+    assert "data-plain" in plain and "data-stack-act" not in plain
+    guarded = html[html.index('data-drawer-for="casalab/adguardsecondary"'):]
+    guarded = guarded[:guarded.index("</template>")]
+    assert "data-stack-act" not in guarded and "data-svc-restart" not in guarded and ">guarded<" in guarded
+    assert "ATTENTION 0" in html                                                   # all healthy here
+
+
+def test_a_remote_row_without_a_service_label_gets_no_compose_restart(tmp_path, monkeypatch):
+    """Core refuses a Compose restart without the service label; the drawer must not offer a button that always fails."""
+    import time as _time
+
+    from test_fleet_ssh import _container, _record
+
+    from config_schema import HostEntry, MultiHostConfig
+    from planet_express.integrations import ssh_hosts
+    client, _ = _ui_client(tmp_path, monkeypatch, [_ACTUAL])
+    labels = {"com.docker.compose.project": "arr4k"}
+    hosts = tmp_path / "hosts.json"
+    hosts.write_text(json.dumps({"hosts": [_record(_time.time() - 5, containers=ssh_hosts.parse_containers(
+        _container("CASA4K_ODD", labels=labels, state="exited")))]}))
+    monkeypatch.setattr(config, "MULTI_HOST", MultiHostConfig(hosts=[HostEntry(name="CASALAB", ssh="casalab")]))
+    monkeypatch.setattr(config, "STATE_HOSTS", hosts)
+    html = client.get("/").data.decode()
+    drawer = html[html.index('data-drawer-for="casalab/arr4k"'):]
+    drawer = drawer[:drawer.index("</template>")]
+    assert "data-svc-restart" not in drawer and 'data-stack-act="up"' in drawer
+    assert "ATTENTION 1" in html                                                   # the idle remote tile is counted
+
+
 def test_a_network_pill_is_a_split_link(tmp_path, monkeypatch):
     client, _ = _ui_client(tmp_path, monkeypatch, [_ACTUAL])
     html = client.get("/").data.decode()

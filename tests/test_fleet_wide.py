@@ -22,7 +22,7 @@ from test_fleet_ssh import (
 )
 
 import dashboard_data
-from config_schema import HostEntry
+from config_schema import HostEntry, MultiHostConfig
 from planet_express.application import fleet_collector as fc
 from planet_express.application.multi_host import (
     Fleet,
@@ -117,7 +117,8 @@ def test_the_other_hosts_stacks_are_grouped_by_compose_project_worst_first(tmp_p
     by = {s["name"]: s for s in stacks}
     assert stacks[0]["name"] == "arr4k" and by["arr4k"]["level"] == "warn" and (by["arr4k"]["up"], by["arr4k"]["total"]) == (1, 2)
     assert [m["level"] for m in by["arr4k"]["members"]] == ["warn", "ok"]
-    assert by["oneshot"]["members"][0]["level"] == "idle" and by["oneshot"]["level"] == "ok"
+    # This host's rule: an exited stack is idle and 0 up, not green (level 3 UI review).
+    assert by["oneshot"]["members"][0]["level"] == "idle" and by["oneshot"]["level"] == "idle" and by["oneshot"]["up"] == 0
     assert all(s["host"] == "CASALAB" for s in stacks)
     assert remote_stacks(inv, path, wall=lambda: 990.0 + 300) == []                        # not current: not shown
 
@@ -147,14 +148,85 @@ def test_the_network_line_says_how_many_routes_pe_wrote_for_other_hosts():
 
 
 def test_the_other_hosts_stacks_do_not_depend_on_this_hosts_stack_data():
-    """Codex, rc14.12: inside the local-stacks conditional, a scan without this host's stacks hid failing remote containers."""
+    """Codex, rc14.12: a scan without this host's stacks must not hide failing remote containers. Since the level 3 UI there is
+    one grid, built from `stack_tiles`: the other hosts' tiles are in it whether or not this host's stacks were collected."""
+    remote = [{"name": "arr4k", "host": "CASALAB", "ssh": "casalab", "key": "casalab/arr4k", "level": "crit", "up": 0, "total": 1,
+               "members": []}]
+    unavailable = {"available": False, "stacks": [{"name": "stale", "level": "ok", "total": 1}]}
+    assert [t["key"] for t in dashboard_data.stack_tiles(unavailable, remote)] == ["casalab/arr4k"]
     tpl = (Path(__file__).resolve().parent.parent / "templates" / "dashboard.html").read_text()
-    local_end = tpl.index("No compose stacks found.")
-    remote = tpl.rindex("{% if ctx.remote_stacks %}")                      # the block, not the header count
-    section_end = tpl.index("</section>", remote)
-    between = tpl[local_end:remote]
-    # the services conditional closes (its last endif) before the remote block opens, and the remote block is in the panel
-    assert between.rstrip().endswith("{% endif %}") and "{% else %}" in between and tpl.index("ON OTHER HOSTS") < section_end
+    grid = tpl.index("{% if ctx.stack_tiles %}")
+    # the "no data" messages close before the grid opens: they never gate it
+    assert tpl.rindex("{% endif %}", 0, grid) > tpl.index("No compose stacks found")
+
+
+def test_one_grid_worst_first_across_hosts_and_the_same_dicts_for_this_host():
+    local = [{"name": "money", "level": "ok", "total": 2}, {"name": "media", "level": "warn", "total": 3}]
+    remote = [{"name": "arr4k", "host": "CASALAB", "ssh": "casalab", "key": "casalab/arr4k", "level": "crit", "total": 3},
+              {"name": "paperless", "host": "MAC", "ssh": "mac", "key": "mac/paperless", "level": "ok", "total": 5}]
+    tiles = dashboard_data.stack_tiles({"available": True, "stacks": local}, remote)
+    assert [t["key"] for t in tiles] == ["casalab/arr4k", "media", "mac/paperless", "money"]
+    assert tiles[1] is local[1] and tiles[1]["remote"] is False and tiles[0]["remote"] is True
+
+
+def test_each_remote_stack_says_which_controls_the_drawer_may_offer(tmp_path):
+    inv = _inventory({"name": "CASALAB", "ssh": "casalab"})
+    path = tmp_path / "hosts.json"
+    arr = {"com.docker.compose.project": "arr4k", "com.docker.compose.service": "sonarr"}
+    guard = {"com.docker.compose.project": "adguardsecondary", "com.docker.compose.service": "adguardhome-secondary"}
+    odd = {"com.docker.compose.project": "Odd Name", "com.docker.compose.service": "x"}
+    containers = ssh_hosts.parse_containers("\n".join([
+        _container("CASA4K_SONARR", labels=arr), _container("homepage", labels={}),
+        _container("CASA_ADGUARD_SECONDARY", labels=guard), _container("weird", labels=odd)]))
+    path.write_text(json.dumps({"hosts": [_record(990.0, containers=containers)]}))
+    by = {s["name"]: s for s in remote_stacks(inv, path, wall=lambda: 1000.0)}
+    assert (by["arr4k"]["key"], by["arr4k"]["controls"], by["arr4k"]["guarded"]) == ("casalab/arr4k", "compose", False)
+    member = by["arr4k"]["members"][0]
+    assert {k: member[k] for k in ("project", "service", "compose", "guarded")} == {
+        "project": "arr4k", "service": "sonarr", "compose": True, "guarded": False}
+    assert (by["homepage"]["controls"], by["homepage"]["members"][0]["compose"]) == ("plain", False)
+    assert by["homepage"]["key"] == "casalab/container:homepage"
+    assert by["adguardsecondary"]["guarded"] and by["adguardsecondary"]["members"][0]["guarded"]
+    assert by["Odd Name"]["controls"] == "none"
+
+
+def test_a_standalone_container_named_like_a_project_is_its_own_card(tmp_path):
+    inv = _inventory({"name": "CASALAB", "ssh": "casalab"})
+    path = tmp_path / "hosts.json"
+    app = {"com.docker.compose.project": "homepage", "com.docker.compose.service": "app"}
+    path.write_text(json.dumps({"hosts": [_record(990.0, containers=ssh_hosts.parse_containers("\n".join([
+        _container("homepage-app", labels=app), _container("homepage", labels={})])))]}))
+    cards = {s["key"]: s for s in remote_stacks(inv, path, wall=lambda: 1000.0)}
+    assert set(cards) == {"casalab/homepage", "casalab/container:homepage"}
+    assert (cards["casalab/homepage"]["controls"], cards["casalab/container:homepage"]["controls"]) == ("compose", "plain")
+
+
+def test_the_attention_count_heads_every_tile_in_the_grid():
+    local = [{"name": "money", "level": "ok", "total": 2}]
+    remote = [{"name": "arr4k", "host": "CASALAB", "ssh": "casalab", "key": "casalab/arr4k", "level": "crit", "total": 3}]
+    tiles = dashboard_data.stack_tiles({"available": True, "stacks": local}, remote)
+    assert sum(1 for t in tiles if t["level"] != "ok") == 1
+    tpl = (Path(__file__).resolve().parent.parent / "templates" / "dashboard.html").read_text()
+    assert "ctx.services.attention" not in tpl and tpl.count("ctx.stack_attention") >= 2
+
+
+def test_a_remote_route_becomes_the_rows_launch_link(tmp_path):
+    inv = MultiHostConfig(hosts=[HostEntry(name="CASALAB", ssh="casalab")], ingress={"enabled": True, "directory": str(tmp_path)})
+    path = tmp_path / "hosts.json"
+    arr = {"com.docker.compose.project": "arr4k", "com.docker.compose.service": "sonarr"}
+    path.write_text(json.dumps({"hosts": [_record(990.0, containers=ssh_hosts.parse_containers(
+        _container("CASA4K_SONARR", labels=arr)))]}))
+    # `url` is the backend: never the link (Codex). Links come from `hosts` and the entry point's scheme.
+    (tmp_path / "remote_routes.json").write_text(json.dumps({"routes": [
+        {"host": "casalab", "container": "CASA4K_SONARR", "hosts": ["sonarr4k.lan.example", "x@evil.example"],
+         "url": "http://192.0.2.10:8989", "entry_points": ["websecure"]},
+        {"host": "casalab", "container": "CASA4K_SONARR", "hosts": ["sonarr.example.org"], "url": "http://192.0.2.10:8989",
+         "entry_points": ["web"]},
+        {"host": "casalab", "container": "CASA4K_SONARR", "hosts": ["old.example.org"], "url": "http://192.0.2.10:8989"}]}))
+    stack = remote_stacks(inv, path, wall=lambda: 1000.0, lan_domain="lan.example")[0]
+    member = stack["members"][0]
+    assert (member["lan"], member["web"]) == ("https://sonarr4k.lan.example", "http://sonarr.example.org")
+    assert "192.0.2.10" not in json.dumps(stack) and stack["launchable"] == 1
 
 
 def test_the_console_agent_is_told_the_other_hosts_are_in_inventory_md():

@@ -94,22 +94,32 @@
 
         <div class="overview-control-grid">
           <section class="panel pe-services-panel overview-services is-density-dots" aria-label="Services" data-services-panel
-                   data-attention-count="{{ ctx.services.attention }}">
+                   data-attention-count="{{ ctx.stack_attention }}">
             <div class="pe-services-head">
               <h2>SERVICES</h2>
               {% if ctx.services.available %}
               <span class="pe-services-summary">{{ ctx.services.total_stacks }} stacks · {{ ctx.services.up }} of {{ ctx.services.total }} online{% if ctx.services.launchable %} · {{ ctx.services.launchable }} launchable{% endif %}{% if ctx.remote_stacks %} · + {{ ctx.remote_stacks|length }} stacks on other hosts{% endif %} · worst first</span>
               <span class="pe-services-spacer"></span>
-              <span class="overview-attention">ATTENTION {{ ctx.services.attention }}</span>
+              <span class="overview-attention">ATTENTION {{ ctx.stack_attention }}</span>
+              {% elif ctx.remote_stacks %}
+              {# This host's stacks were not collected (a quick scan); the other hosts' tiles still show, and are counted. #}
+              <span class="pe-services-summary">{{ ctx.remote_stacks|length }} stacks on other hosts · worst first</span>
+              <span class="pe-services-spacer"></span>
+              <span class="overview-attention">ATTENTION {{ ctx.stack_attention }}</span>
               {% endif %}
             </div>
             {% if not ctx.services.available %}
             <p class="muted-body">Service details need a full scan; mode {{ ctx.health.last_scan_mode or "?" }} did not collect them.</p>
             {% elif not ctx.services.total_stacks %}
-            <p class="muted-body">No compose stacks found.</p>
-            {% else %}
+            <p class="muted-body">No compose stacks found{{ ' on this host' if ctx.remote_stacks }}.</p>
+            {% endif %}
+            {# One grid for every host (docs/designs/multi-host-level-3-ui.md): this host's stacks and the other hosts', worst
+               first by one rule. The other hosts' tiles do not depend on this host's stack data (Codex, rc14.12): a scan
+               without this host's stacks still shows them. #}
+            {% if ctx.stack_tiles %}
             <div class="pe-stack-grid" data-services-grid>
-              {% for stack in ctx.services.stacks %}
+              {% for stack in ctx.stack_tiles %}
+              {% if not stack.remote %}
               <article class="pe-card pe-stack-card {{ stack.level }}" data-stack-name="{{ stack.name }}"
                        {% if stack.members %}data-drawer-open="{{ stack.name }}"{% endif %}>
                 <div class="pe-stack-head">
@@ -129,6 +139,19 @@
                 <p class="pe-stack-note">{{ stack.note or "no services reported" }}</p>
                 {% endif %}
               </article>
+              {% else %}
+              <article class="pe-card pe-stack-card {{ stack.level }}" data-stack-name="{{ stack.key }}" data-drawer-open="{{ stack.key }}">
+                <div class="pe-stack-head">
+                  <button type="button" class="pe-stack-name pe-stack-open" aria-label="{{ stack.name }} on {{ stack.host }}: open the stack drawer">{{ stack.name }}</button><span class="pe-stack-spacer"></span>
+                  {% if stack.launchable %}<span class="pe-tile-links" title="{{ stack.launchable }} launchable">↗ {{ stack.launchable }}</span>{% endif %}
+                  <span class="pe-stack-tally {{ stack.level }}">{{ stack.up }}/{{ stack.total }}</span>
+                </div>
+                {# The host sits on the dots' line, so a remote tile is as tall as its neighbours. #}
+                <div class="pe-service-dots">
+                  {% for member in stack.members %}<a class="pe-dot-svc {{ member.level }}" href="/hosts#host-{{ stack.ssh }}" title="{{ member.name }}{{ ' · ' ~ member.issue if member.issue }}" aria-label="{{ member.name }}"></a>{% endfor %}<span class="pe-stack-host">{{ stack.host }}</span>
+                </div>
+              </article>
+              {% endif %}
               {% endfor %}
             </div>
             {# One drawer; each stack's rows ride along as a template and are cloned in on open. #}
@@ -181,25 +204,56 @@
               <div class="pe-drawer-foot" data-drawer-foot>No button means no Traefik route (databases, workers). ◉ means a live widget in the detail view.</div>
             </template>
             {% endfor %}
-            {% endif %}
-            {% if ctx.remote_stacks %}
-            {# rc14.12: the other hosts' stacks, outside the local-stacks conditional (Codex: a scan without this host's stacks must not hide them), grouped by Compose project. Read-only: no drawer and no UP/DOWN, since PE does
-               not change other hosts; a dot opens Hosts. #}
-            <div class="pe-services-sub">ON OTHER HOSTS</div>
-            <div class="pe-stack-grid">
-              {% for stack in ctx.remote_stacks %}
-              <article class="pe-card pe-stack-card {{ stack.level }}" data-stack-name="{{ stack.ssh }}/{{ stack.name }}">
-                <div class="pe-stack-head">
-                  <span class="pe-stack-name">{{ stack.name }}</span><span class="pe-stack-spacer"></span>
-                  <span class="pe-stack-tally {{ stack.level }}">{{ stack.up }}/{{ stack.total }}</span>
+            {% for stack in ctx.remote_stacks %}
+            {# Another host's stack: the same drawer, the same buttons and stacks.js; `data-host` sends them to that host's
+               routes. What is withheld says why, as the ingress stack does here. #}
+            <template data-drawer-for="{{ stack.key }}">
+              <div class="pe-drawer-head">
+                <span class="pe-drawer-led head {{ stack.level }}"></span>
+                <div class="pe-drawer-title"><strong>{{ stack.name }}</strong>
+                  <span>{{ stack.host }} · {{ stack.total }} container{{ '' if stack.total == 1 else 's' }}{{ ' · ' ~ stack.launchable ~ ' launchable' if stack.launchable }} · {{ stack.up }}/{{ stack.total }} online</span></div>
+                <button class="pe-drawer-close" type="button" data-drawer-close aria-label="Close">×</button>
+              </div>
+              <div class="pe-drawer-filters">
+                <button type="button" class="pe-drawer-filter active" data-drawer-filter="all">ALL {{ stack.total }}</button>
+                <button type="button" class="pe-drawer-filter" data-drawer-filter="launchable">LAUNCHABLE {{ stack.launchable }}</button>
+                <span class="pe-drawer-spacer"></span>
+                {% if stack.controls == 'compose' and not stack.guarded %}
+                <button type="button" class="pe-stack-act" data-stack-act="up" data-host="{{ stack.ssh }}"
+                        data-stack="{{ stack.name }}">UP</button>
+                <button type="button" class="pe-stack-act warn" data-stack-act="down" data-host="{{ stack.ssh }}"
+                        data-stack="{{ stack.name }}">DOWN</button>
+                {% elif stack.guarded %}
+                <span class="pe-drawer-note" title="PE does not change this stack">guarded</span>
+                {% elif stack.controls == 'none' %}
+                <span class="pe-drawer-note" title="Its Compose project name is not one PE acts on">name PE does not act on</span>
+                {% endif %}
+              </div>
+              <div class="pe-drawer-rows">
+                {% for member in stack.members %}
+                <div class="pe-drawer-row {{ member.level }}" data-launchable="{{ 'yes' if member.lan or member.web else 'no' }}">
+                  <span class="pe-icon sm"><span class="pe-icon-mono">{{ member.mono }}</span><span class="pe-icon-led {{ member.level }}"></span></span>
+                  <a class="pe-drawer-name" href="/hosts#host-{{ stack.ssh }}">
+                    <span>{{ member.service or member.name }}</span>
+                    <span class="pe-drawer-host {{ '' if member.lan or member.web else 'none' }}">{{ member.issue or member.name }}</span>
+                  </a>
+                  <span class="pe-drawer-actions">
+                    {% if member.lan %}<a class="pe-launch primary" href="{{ member.lan }}" target="_blank" rel="noopener">LAN ↗</a>{% endif %}
+                    {% if member.web %}<a class="pe-launch neutral" href="{{ member.web }}" target="_blank" rel="noopener">WEB ↗</a>{% endif %}
+                    {% if not member.guarded and stack.controls == 'compose' and member.service %}
+                    <button type="button" class="pe-svc-act" data-svc-restart data-host="{{ stack.ssh }}"
+                            data-container="{{ member.name }}" title="Restart {{ member.name }} on {{ stack.host }}">RESTART</button>
+                    {% elif not member.guarded and stack.controls == 'plain' %}
+                    <button type="button" class="pe-svc-act" data-svc-restart data-host="{{ stack.ssh }}" data-plain
+                            data-container="{{ member.name }}" title="No Compose project: docker restart">RESTART</button>
+                    {% endif %}
+                  </span>
                 </div>
-                <div class="pe-stack-host">{{ stack.host }}</div>
-                <div class="pe-service-dots">
-                  {% for member in stack.members %}<a class="pe-dot-svc {{ member.level }}" href="/hosts" title="{{ member.name }}{{ ' · ' ~ member.issue if member.issue }}" aria-label="{{ member.name }}"></a>{% endfor %}
-                </div>
-              </article>
-              {% endfor %}
-            </div>
+                {% endfor %}
+              </div>
+              <div class="pe-drawer-foot" data-drawer-foot>On {{ stack.host }}. Each button is a typed step there, checked against what PE read and verified after.</div>
+            </template>
+            {% endfor %}
             {% endif %}
           </section>
 
