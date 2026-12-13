@@ -546,7 +546,7 @@ State: 2065 tests pass, ruff clean, no open Codex findings.
 
 ## Live-host checks, 2026-09-28
 
-All read-only against `casaroot@192.168.1.94`, running this branch's own code over the real
+All read-only against `casaroot@192.0.2.94`, running this branch's own code over the real
 Traefik API, the real `docker inspect` output and a copy of the live snapshot.
 
 ### 1 · Router coverage — pass

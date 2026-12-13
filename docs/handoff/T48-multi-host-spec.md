@@ -15,10 +15,10 @@ beszel is already deployed and already watching four hosts:
 
 | system id         | name                 | address       | agent  | containers reported |
 |-------------------|----------------------|---------------|--------|---------------------|
-| `n7n7ppta55karj9` | casamediaserver      | 192.168.1.94  | 0.20.0 | 85 — **this host**  |
-| `ptf3tn2gzpg913i` | CASA UNRAID          | 192.168.1.171 | 0.17.0 | 5                   |
-| `vw53pk01zei80wt` | CASA MAC MINI        | 192.168.1.79  | 0.20.0 | 6                   |
-| `7y4fosy0ebhtk9x` | CASA SOLAR ASSISTANT | 192.168.1.154 | 0.20.0 | 0 (stats only)      |
+| `n7n7ppta55karj9` | casamediaserver      | 192.0.2.94  | 0.20.0 | 85 — **this host**  |
+| `ptf3tn2gzpg913i` | CASA UNRAID          | 192.0.2.171 | 0.17.0 | 5                   |
+| `vw53pk01zei80wt` | CASA MAC MINI        | 192.0.2.79  | 0.20.0 | 6                   |
+| `7y4fosy0ebhtk9x` | CASA SOLAR ASSISTANT | 192.0.2.154 | 0.20.0 | 0 (stats only)      |
 
 Those ids are `systems.id` and are the stable handle. The name is editable in
 beszel's UI and the address can change, so neither is an identity.
@@ -31,7 +31,7 @@ The hub runs in the `services` stack on :8090, behind traefik at
 
 ```
 INFO Starting SSH server addr=:45876 network=tcp
-INFO WebSocket connected host=192.168.1.94:8090
+INFO WebSocket connected host=192.0.2.94:8090
 INFO Stopping SSH server
 ```
 
@@ -138,7 +138,7 @@ from the local docker socket, which does not depend on beszel at all.
   socket directly and must not start depending on beszel.
 
   **And it must not appear twice.** The hub's own system list includes
-  `casamediaserver` at 192.168.1.94, which is this machine — the same host PE
+  `casamediaserver` at 192.0.2.94, which is this machine — the same host PE
   already renders from the docker socket with working controls. Taking every
   `list_hosts()` result as a remote entry shows this host twice: once controllable
   and once as read-only remote data, with two sets of numbers collected different

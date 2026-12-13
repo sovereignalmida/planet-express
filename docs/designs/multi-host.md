@@ -1,7 +1,15 @@
 # PE knows every Docker host: design (draft 2, 2026-11-12)
 
-Status: releases A (rc14.9), B and C (rc14.10, rc14.10.1 metrics-only hosts) and D (rc14.11, ingress off by default) built. D writes the file only; the Network tab does not yet join these routes to their remote containers (the Hosts tab lists them). Release C took the Console route (the other hosts in INVENTORY.md), not a `fleet.read` tool: Console sessions are granted no brokered tools. Nothing here is built. T48 (`docs/handoff/T48-multi-host-spec.md`,
-observe-only via Beszel) stays the running design until release A ships.
+Status (2026-12-13): levels 1, 2 and 2b are built and live.
+- Release A: rc14.9.
+- Releases B and C: rc14.10, plus metrics-only hosts in rc14.10.1.
+- Release D: rc14.11, with ingress off by default. rc14.11.1 put remote routes on the Network tab, and rc14.12 put the
+  whole fleet on every tab.
+
+Release C took the Console route (the other hosts in INVENTORY.md), not a `fleet.read` tool: Console sessions are granted
+no brokered tools. Level 3, acting on another host, is not designed yet; §7 holds its starting position, and it needs
+its own design doc. T48 (`docs/handoff/T48-multi-host-spec.md`, observe-only via Beszel) is history: Beszel was removed
+in release C.
 
 ## 1. The problem
 
@@ -34,7 +42,7 @@ The operator chose SSH: level 3 will need a channel that can change the host, an
 second transport later. One channel, from the start.
 
 - **Docker over SSH** (`docker -H ssh://<alias>` / the API through `docker system dial-stdio`) for containers, and plain commands for
-  host metrics. The existing aliases are the model: `unraid` (root@192.168.1.171) and `casamacmini` (casamac@192.168.1.156) are
+  host metrics. The existing aliases are the model: `unraid` (root@192.0.2.171) and `casamacmini` (casamac@192.0.2.156) are
   already in Core's `~/.ssh/config`; CASALAB has one too (`casalab`).
 - **What it grants, said plainly:** Docker access over SSH is root-equivalent on that host. The key is held by Core only, like the
   model key: never in a session's environment (sessions already drop `DOCKER_HOST`, `grants.py:144`), never logged. Host keys are
@@ -68,7 +76,7 @@ multi_host:
     - name: CASALAB
       ssh: casalab
     - name: CASA SOLAR ASSISTANT  # no Docker: metrics only, or a link only
-      link: http://192.168.1.154
+      link: http://192.0.2.154
 ```
 
 `system_id` (Beszel) stays accepted during the move and is dropped once release A's metrics are live (decision 4). No database
@@ -136,7 +144,7 @@ mid-change leaves the change `unknown` and is re-scanned when it returns. Its ow
 ## 8. Decisions (operator, 2026-11-12)
 
 1. Transport: **SSH**, one channel for every level.
-2. Docker hosts: **CASALAB (192.168.1.80), the Mac mini (192.168.1.156), Unraid (192.168.1.171)**. Solar Assistant: no Docker.
+2. Docker hosts: **CASALAB (192.0.2.80), the Mac mini (192.0.2.156), Unraid (192.0.2.171)**. Solar Assistant: no Docker.
 3. TLS: **not needed with SSH** (keys and pinned host keys do that job).
 4. Beszel: **dropped** once release A's metrics are live.
 5. Ingress: **PE forwards remote labels into Traefik** (level 2b) instead of a per-daemon Traefik setup.

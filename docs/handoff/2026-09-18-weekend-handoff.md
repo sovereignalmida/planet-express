@@ -8,7 +8,7 @@ the repo and the live host; where I'm unsure, I say so.
 - **Branch `v2`**, all work pushed, CI green on every commit. Latest: `ea65ed4` (T30).
 - **1085 tests pass**, `ruff check .` clean. Run the suite with
   `CASA_CONFIG=config.example.yaml .venv/bin/pytest -q`.
-- **Live host** (`casaroot@192.168.1.94`, install `/home/casaroot/apps/planetexpress`, branch
+- **Live host** (`casaroot@192.0.2.94`, install `/home/casaroot/apps/planetexpress`, branch
   `live/deployed`) runs **`v2.0.0-2c`** + the host-only disk-monitoring commit. Healthy as of the last
   check: both units active, dashboard answering, no errors, 15 stacks complete.
 - **Tags:** `v2.0.0-1a … 1c`, `2a`, `2b`, `2c`. T29/T30 are on `v2` but **not tagged or deployed**.

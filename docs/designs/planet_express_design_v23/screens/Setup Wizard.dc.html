@@ -617,7 +617,7 @@ class Component extends DCLogic {
       title: uninst ? 'PLANET EXPRESS REMOVED' : scnKey === 'repair' ? 'REPAIRED AND VERIFIED' : 'PLANET EXPRESS IS ABOARD',
       detail: uninst ? 'Services stopped, grants and files removed. Your stacks are untouched and still running.' : 'Everything below was tested just now, not assumed.',
       checks: uninst ? [chk('Units stopped and disabled', 'inactive'), chk('Sudoers entry removed', 'gone'), chk('Your stacks still running', '24 of 24 online')] : [
-        chk('Core service running', 'casa-planetexpress · active'), chk('Dashboard reachable', 'http://192.168.1.20:8421 · 200 OK'),
+        chk('Core service running', 'casa-planetexpress · active'), chk('Dashboard reachable', 'http://192.0.2.20:8421 · 200 OK'),
         ...(sc.isAdopt || scnKey === 'repair' ? [chk('First scan complete', '15 stacks · 88 containers read')] : [chk('First scan complete', '1 stack · 1 container read')]),
         chk('Test message delivered', S.tgSkipped ? 'skipped' : 'Telegram · 0.4s'), chk('Operator can sign in', 'passphrase + TOTP verified'), chk('Setup mode closed', 'port closed, token revoked')],
       passed: uninst ? 3 : 6,
@@ -655,7 +655,7 @@ class Component extends DCLogic {
     };
 
     return {
-      window: { left: '28:41', addr: '192.168.1.20:8421' }, ex: S.ex,
+      window: { left: '28:41', addr: '192.0.2.20:8421' }, ex: S.ex,
       progress: (S.step + 1) + ' / ' + ST.length, stages, head, at, scn: sc, rep: { repairCls: 'pe-btn' + (!uninst ? ' accent' : ''), uninstCls: 'pe-btn' + (uninst ? ' warn' : ''), setRepair: () => set({ repMode: 'repair' }), setUninst: () => set({ repMode: 'uninstall' }) },
       scan, where, caps, powersNote, tg, op, llm, plan, inst, done, nav, pv
     };

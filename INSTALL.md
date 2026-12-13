@@ -210,7 +210,7 @@ For each host, as the user Core runs as (for example `casaroot`):
 
    ```
    Host casalab
-       HostName 192.168.1.80
+       HostName 192.0.2.80
        User casaroot
        IdentityFile ~/.ssh/casalab_deploy_key
        IdentitiesOnly yes
@@ -233,7 +233,7 @@ multi_host:
     - name: SOLAR ASSISTANT               # SSH and no Docker: metrics only
       ssh: solar
       docker: false
-      link: http://192.168.1.154
+      link: http://192.0.2.154
 ```
 
 A host with SSH and no Docker (an appliance) takes `docker: false`: Core reads its metrics only, and a

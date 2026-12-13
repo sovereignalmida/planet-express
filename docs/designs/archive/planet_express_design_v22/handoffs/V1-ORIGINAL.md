@@ -58,7 +58,7 @@ Vertical stack, gap 18px.
   - `/home` · `/dev/sdb3` · **37%**
   - `/media/casaroot/CMSSTORAGE` · `/dev/sda` · **4%**
   - `/home/casaroot/casafast` · `/dev/sdc` · **18%**
-  - `/casamedia` · `//192.168.1.171/data` · **54%**
+  - `/casamedia` · `//192.0.2.171/data` · **54%**
   - Each row: mount (JetBrains Mono 12.5px `#c3ccd8`), source (12px `#7c8a9a`), then a bar (7px tall, track `#0e1622`, radius 4px) filled to `used%` + the % label (`#b6c1cf`). **Bar color by threshold:** `>=80` → `#e2554a`, `>=60` → `#f4b942`, else `#46c95a`.
 - **System panel** — has **two states**, driven by whether the last scan was a full scan (see 🆕 **System panel — populated** below):
   - *Empty (mode: status):* header `SYSTEM` + amber `SENSOR OFFLINE` chip. Body: `Not available — last scan (mode: status) didn't collect system data. Available after the next full scan.` `(mode: status)` in mono.

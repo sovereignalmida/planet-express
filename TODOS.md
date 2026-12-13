@@ -2,14 +2,28 @@
 
 ## Fleet
 
-### PE knows every Docker host, not only its own (design first)
+### PE acts on other hosts: multi-host level 3 (design first)
 
-**What:** Today Leela, Hermes, the container count, Network, repairs and updates see only the local Docker socket; the other hosts are
-read-only metrics and container lists from Beszel on the Hosts tab, and nothing else in PE knows they exist (a crashed container on
-another host is never a finding). Design in `docs/designs/multi-host.md`: how PE reaches each host, one inventory, one health picture,
-and where acting on another host would draw its lines.
+**What:** Levels 1 to 2b of `docs/designs/multi-host.md` are built (rc14.9 to rc14.12).
+- **Inventory and metrics:** every SSH host's containers and metrics on the Hosts tab, with the Overview counting all of
+  them.
+- **Health:** Leela judges their containers; their problems become `remote_container`/`remote_host` incidents, Telegram
+  alerts and NEEDS YOU items.
+- **Console:** sessions can read them through INVENTORY.md.
+- **Routes:** their `traefik.*` labels become routes in `pe-remote.yml`, shown on the Network tab.
 
-**Effort:** L (design first, then one level per release)
+What is not built is level 3, acting on another host. A problem there is seen but never fixed: its incident card says "fix
+it there". Zoidberg's updates, Bender's repairs and the planner change only this host. §7 gives the starting position:
+- the same SSH channel, with a wider allowlist of typed runbook steps only (restart, compose up, canary update);
+- one mutation lock per host;
+- every remote change R3 (approved each time) until live use says otherwise;
+- checkpoints taken on the remote host and recorded in Core;
+- trust-mode sessions stay on this host;
+- a host that vanishes mid-change leaves the change `unknown`, and it is re-scanned when the host returns.
+
+Its own design doc comes first, and it gets the second-review gate (execution scope).
+
+**Effort:** L (design first)
 **Priority:** P1
 
 ### `lan_only_domain` defaults to the author's domain

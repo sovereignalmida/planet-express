@@ -568,10 +568,10 @@ class Component extends DCLogic {
       {mount:'/home',source:'/dev/sdb3',pct:37},
       {mount:'/media/casaroot/CMSSTORAGE',source:'/dev/sda',pct:4},
       {mount:'/home/casaroot/casafast',source:'/dev/sdc',pct:18},
-      {mount:'/casamedia',source:'//192.168.1.171/data',pct:54},
-      {mount:'/erugo',source:'//192.168.1.171/erugo',pct:54},
-      {mount:'/immichPhotos',source:'//192.168.1.171/immichPhotos',pct:58},
-      {mount:'/urphotos',source:'//192.168.1.171/urphotos',pct:58},
+      {mount:'/casamedia',source:'//192.0.2.171/data',pct:54},
+      {mount:'/erugo',source:'//192.0.2.171/erugo',pct:54},
+      {mount:'/immichPhotos',source:'//192.0.2.171/immichPhotos',pct:58},
+      {mount:'/urphotos',source:'//192.0.2.171/urphotos',pct:58},
     ].map(d=>({...d,width:d.pct+'%',pctText:d.pct+'%',color:this.diskColor(d.pct)}));
 
     const allRouters=[

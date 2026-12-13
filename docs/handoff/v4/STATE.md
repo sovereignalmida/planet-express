@@ -1,5 +1,22 @@
 # v4 STATE (update at every checkpoint, commit with it)
 
+## Current (2026-12-13)
+
+**Live:** 4.10.1, released and deployed 2026-12-12. `main` is at the `v4.10.1` tag; `v4-next` is ahead only by test and
+doc commits. The slice table and the notes below are the v4.0 history, kept as they were.
+
+**Done since v4.0:** the 4.x refactor, 4.3 to 4.10.1, each spec in `docs/designs/v4.N-*.md` with an "As built" section.
+Every module now lives in `planet_express/`, with the top-level `casa_*.py` files as shims until v5. The checkout is
+installed editable, and the units run the `pe-*` commands. The privileged suite is green in Docker mode again
+(`docs/designs/privileged-suite-in-docker.md`).
+
+**Next, in order (operator, 2026-12-13):**
+1. **Multi-host level 3: PE acts on other hosts.** Design doc first. Levels 1, 2 and 2b are built (rc14.9 to rc14.12).
+   The starting position is `docs/designs/multi-host.md` §7, and the TODOS.md entry is "PE acts on other hosts".
+2. **The upgrade question, before v5:** a locked, hashed runtime install, so dependency upgrades become explicit
+   releases (`docs/designs/v4.9-packaging.md`, "Out of scope / next"). Confirm the scope with the operator first.
+3. **v5:** remove the shims, `requirements.txt`, the legacy unit forms in the docs, and the legacy cert aliases.
+
 Branch: `v4-next` (cut from `v3-next` @ d861838). v3-production is live; no deploy without an
 operator go. Protocol: `docs/designs/v4-orchestration.md`.
 
@@ -198,7 +215,7 @@ Left: Evidence has no per-container levels or "context used %" from the design (
 
 ### v4.0.0-rc8 (2026-10-27): tagged on `v4-next`, NOT deployed. Live host is still on `v4.0.0-rc7`.
 Adds, since rc7: Console P2 (plans, Confirm, the run in the thread), Telegram parity, memory candidates, the context panel. Verified: unit suite 7120 passed; privileged suite 271 passed / 17 skipped in Docker and
-283 passed / 5 skipped on the Ubuntu test VM (`PE_PYTHON=/opt/pe-venv/bin/python PE_VM_DIR=/opt/pe-privileged-tests scripts/run_privileged_tests.sh --vm 192.168.122.142`; the MOS VM was off and was not run).
+283 passed / 5 skipped on the Ubuntu test VM (`PE_PYTHON=/opt/pe-venv/bin/python PE_VM_DIR=/opt/pe-privileged-tests scripts/run_privileged_tests.sh --vm 192.0.2.142`; the MOS VM was off and was not run).
 **Not verified live:** a real Telegram send from the console code; a real conversation where the agent offers a lesson; the context panel in a real browser; the first live Repair from the Console (the P2 acceptance test).
 **Not built (next):** P4 retire old Chat/Missions pages (Work log folded in); incident -> conversation button.
 

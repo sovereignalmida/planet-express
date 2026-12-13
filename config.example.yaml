@@ -149,7 +149,7 @@ multi_host:
 #     - name: CASA SOLAR ASSISTANT        # SSH and no Docker: metrics only
 #       ssh: solar
 #       docker: false
-#       link: http://192.168.1.154
+#       link: http://192.0.2.154
 
 # v4 mission control (off by default). With it on, the dashboard gains Missions and Memory pages and
 # Telegram gains /missions, /mission <id> and /cancel_mission <id>. Observe and Propose missions investigate
