@@ -21,7 +21,7 @@ companion for when you are away: scan reports, approve-or-cancel cards and quick
 - **Routes for every host.** Traefik on this host sees only this host's containers. PE turns the other hosts' Traefik
   labels into routes, carefully, so one proxy serves the whole lab.
 
-**Status:** 4.12.2, dogfooded every day on the author's five-machine homelab.
+**Status:** 4.13.0, dogfooded every day on the author's five-machine homelab.
 See [CHANGELOG.md](CHANGELOG.md).
 
 ## The dashboard
@@ -105,7 +105,9 @@ Planet Express is built on the idea that an automated sysadmin earns trust by be
 - **Other hosts change only by typed steps.** They are read with three fixed read-only commands over SSH with pinned host
   keys. Since 4.11 PE can restart, start, stop, bring up or take down their containers. Each command matches a closed list
   of shapes before SSH starts, is bound to the Docker engine and container you approved, and is checked by reading the host
-  back. Only you or an incident card you approve can start one; nothing on another host runs by itself. Routes for them are written only where they
+  back. Since 4.13 it can also update their images through an approval card, keeping the old image with a `pe-hold/` tag
+  until the rollback window ends. Only you or a card you approve can start a change there; the one exception is the weekly
+  update pass, and only on a host whose config says `updates: weekly` (off by default). Routes for them are written only where they
   cannot take traffic from anything that already works, checked against Traefik, and put back if Traefik refuses them.
 - **The dashboard cannot reach the database.** It runs as its own user and asks Core over a socket; every change it
   asks for needs the same approval Telegram would.
@@ -132,7 +134,7 @@ gets an independent second review. [CHANGELOG.md](CHANGELOG.md) lists what those
 
 ## Project status
 
-`main` is the latest release (4.12.2). Development continues on `v4-next`, where release candidates are tagged and run on the
+`main` is the latest release (4.13.0). Development continues on `v4-next`, where release candidates are tagged and run on the
 author's homelab before they reach `main`. `v3-production` keeps the v3 line for emergency fixes.
 
 ## License

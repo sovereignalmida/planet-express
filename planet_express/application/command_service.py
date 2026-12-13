@@ -152,6 +152,18 @@ def remote_host_name(alias: str) -> str:
     return alias
 
 
+def update_preface(alias: str | None, stack: str, service: str | None) -> str | None:
+    """What a person reads, just before the card, when an update would recreate a guarded AdGuard (this host's, or another
+    host's in 3B). None for every other service."""
+    if not service or not actions.is_network_guarded(stack, service):
+        return None
+    where = f"<code>{_s(alias + ': ' if alias else '')}{_s(stack)}/{_s(service)}</code>"
+    return (f"⚠️ <b>{where} carries your network.</b> If you approve, PE pulls the new image first (while DNS "
+            f"still works), then recreates it. For those few seconds this instance does not answer; another "
+            f"instance still does if you run one. If it does not come up healthy, PE restores the previous "
+            f"image from the {'copy it held on that host' if alias else 'local copy'}, which needs no network.")
+
+
 def remote_incident_step(alias: str, name: str) -> tuple[str | None, dict]:
     """Which typed restart fits a container on another host, from the collector's last read of it: the Compose restart for a
     Compose container, `container.restart` for one with no project (decision 4). (None, {"reason"}) when neither applies."""
@@ -407,6 +419,26 @@ class CommandService:
         """The same binder the service uses, so a caller's runbook carries bindings the engine
         will recognise (slice 5b-2)."""
         return self._binder
+
+    def propose_update(self, stack: str, service: str, *, host: str | None = None, requested_via: str,
+                       requested_by: str | None, timeout: float = 12.0) -> ProposeResult:
+        """The drawer's UPDATE (3B §9): an approval card for one service's canary update, on this host or another. The
+        same checks as `/update`: a digest-pinned, build-only or (except AdGuard) guarded service is refused, with no card."""
+        if host:
+            return self.propose_remote("update.canary", host, stack=stack, service=service, requested_via=requested_via,
+                                       requested_by=requested_by, timeout=timeout, allow_guarded_update=True,
+                                       preface=update_preface(host, stack, service))
+        from planet_express.agents import zoidberg
+        try:
+            actions.resolve_target(stack, service, for_mutation=True, allow_guarded_update=True)
+            stack_dir = actions.compose_file(stack).parent
+        except actions.TargetError as exc:
+            return ProposeResult(False, None, False, redact(str(exc))[:300])
+        runbook, why_not = zoidberg.build_canary_runbook(stack_dir, service, self, allow_guarded=True)
+        if runbook is None:
+            return ProposeResult(False, None, False, redact(why_not or "not updatable")[:300])
+        return self.propose_plan(runbook, requested_by=requested_by, origin=requested_via,
+                                 preface=update_preface(None, stack, service))
 
     def propose_plan(
         self, runbook: runbooks.Runbook, *, requested_by: str | None = None,
@@ -854,8 +886,10 @@ class CommandService:
 
     def build_remote_runbook(self, step_type: str, alias: str, *, stack: str | None = None,
                              service: str | None = None, container: str | None = None,
-                             timeout: float = REMOTE_BIND_SECONDS) -> runbooks.Runbook:
-        """A one-step runbook on another host, bound live within `timeout`. Raises TargetError / TargetTimeout."""
+                             timeout: float = REMOTE_BIND_SECONDS,
+                             allow_guarded_update: bool = False) -> runbooks.Runbook:
+        """A one-step runbook on another host, bound live within `timeout`. Raises TargetError / TargetTimeout.
+        `allow_guarded_update` is the AdGuard exception for a person's update card (3B §2.4); nothing else sets it."""
         from planet_express.execution import remote
         docker = self._docker(alias)
         docker.deadline = time.monotonic() + timeout
@@ -870,6 +904,12 @@ class CommandService:
         elif step_type == "container.restart":
             binding = remote.bind_container(alias, container, docker=docker)
             params = {"host": alias, "container": binding["container"]}
+        elif step_type == "update.canary":
+            if container is None:
+                container = remote.container_for(alias, stack, service)
+            binding = remote.bind_service(alias, container, docker=docker, allow_guarded_update=allow_guarded_update)
+            remote.canary_reference(docker, binding)     # a card is never shown for a service that cannot be canaried
+            params = {"host": alias, "stack": binding["project"], "service": binding["service"]}
         else:
             raise actions.TargetError(f"{step_type} cannot run on another host")
         step = {"type": step_type, "params": params, "binding": binding}
@@ -942,11 +982,13 @@ class CommandService:
         self, step_type: str, alias: str, *, stack: str | None = None, service: str | None = None,
         container: str | None = None, requested_via: str, requested_by: str | None,
         incident_id: str | None = None, incident_scan_id: str | None = None, timeout: float = REMOTE_BIND_SECONDS,
+        allow_guarded_update: bool = False, preface: str | None = None,
     ) -> ProposeResult:
-        """An approval card for a change on another host (an incident's PROPOSE, a Telegram request)."""
+        """An approval card for a change on another host (an incident's PROPOSE, a Telegram request, the drawer's UPDATE).
+        `preface` is sent just before a new card, as `propose_plan` does (the AdGuard update)."""
         try:
             plan = self.build_remote_runbook(step_type, alias, stack=stack, service=service, container=container,
-                                             timeout=timeout)
+                                             timeout=timeout, allow_guarded_update=allow_guarded_update)
         except actions.TargetTimeout:
             return ProposeResult(False, None, False, f"{alias} slow, retry")
         except (actions.TargetError, ValueError) as exc:
@@ -1004,12 +1046,17 @@ class CommandService:
                 return ProposeResult(False, None, False, "host slow, retry")
             if created or row["message_id"] is None:
                 try:
+                    if preface:
+                        self._notifier.notify(preface)
                     message_id = self._notifier.request_approval(
                         self._plan_card_text(row, plan, requested_by), row["id"], "action")
                     self._store.set_message_id(row["id"], message_id)
                 except Exception:  # noqa: BLE001 -- Telegram errors can carry the bot token
                     log.warning(f"Failed to send the approval card for {row['id']}")
                     self._store.record_event("proposal.card_failed", approval_id=row["id"])
+                    if preface:
+                        self._notify_quietly("⚠️ That change was <b>not</b> proposed — its approval "
+                                             "card could not be sent. Nothing is awaiting you.")
                     return ProposeResult(False, row["id"], created,
                                          "could not send the approval card; propose it again")
                 return ProposeResult(True, row["id"], created, "awaiting approval")
@@ -1360,9 +1407,13 @@ class CommandService:
         if result is None:
             return AutomaticResult("refused", "host slow, retry")
         execution_id = result["execution"]["id"]
+        # Another host (the 3B weekly pass): never Amy's hook, which would investigate THIS host, and its containers are
+        # marked changing while it runs, as an approved remote run's are (`_run_execution`).
+        remote_run = runbooks.runbook_host(runbook) is not None
         try:
-            outcome = engine.RunbookEngine(self, on_failure=self._on_failure, is_abort_requested=abort_check).run(
-                execution_id, runbook, origin=origin)
+            with self._marking_changing(runbook, execution_id):
+                outcome = engine.RunbookEngine(self, on_failure=None if remote_run else self._on_failure,
+                                               is_abort_requested=abort_check).run(execution_id, runbook, origin=origin)
             status, reason = outcome.status, outcome.reason
         except Exception as exc:
             log.exception(f"Automatic runbook {execution_id} crashed")

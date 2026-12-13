@@ -39,7 +39,7 @@ import yaml
 
 from planet_express import __version__
 from planet_express.agents import amy, bender, fry, hermes, leela, stackctl, zoidberg
-from planet_express.application import compose_plans, planner
+from planet_express.application import command_service, compose_plans, planner
 from planet_express.application.chat_service import (
     MAX_ANSWER_CHARS,
     ChatResult,
@@ -1352,7 +1352,8 @@ def _blocked_prune_message(disk_alert: DiskRow, commands: CommandService) -> tup
     only a canary inside its ordinary grace period, which closes by itself in minutes and is not
     news. An unreadable table is news: the block is real and nobody can see why."""
     try:
-        windows = commands._store.open_rollback_candidates(time.time())
+        # Only this host's windows block its prune (3B §7); one on another host is held there by a tag.
+        windows = [row for row in commands._store.open_rollback_candidates(time.time()) if not row.get("host")]
     except Exception:
         log.exception("Could not read the rollback windows to explain a blocked prune")
         return "unreadable", (
@@ -1903,15 +1904,15 @@ def handle_message(
     elif cmd == "/backups":
         threading.Thread(target=_run_backups_check, args=(notifier,), daemon=True).start()
 
-    elif cmd in ("/restart", "/up", "/down") and len(text.split()) > 1 and text.split()[1].startswith("@"):
+    elif cmd in ("/restart", "/up", "/down", "/update") and len(text.split()) > 1 and text.split()[1].startswith("@"):
         # Another host (multi-host level 3): `/restart @<alias> <project> <service>`, `/up @<alias> <project>`,
-        # `/down @<alias> <project>`. Each is a card, as the local commands are.
+        # `/down @<alias> <project>`, and (3B) `/update @<alias> <project> <service>`. Each is a card, as locally.
         parts = text.split()
-        want = 4 if cmd == "/restart" else 3
+        want = 4 if cmd in ("/restart", "/update") else 3
         if commands is None:
             notifier.notify("⚠️ Typed actions are unavailable (command service not started).")
         elif len(parts) != want:
-            notifier.notify(_plain(f"Usage: `{cmd} @<host> <project>{' <service>' if cmd == '/restart' else ''}`"))
+            notifier.notify(_plain(f"Usage: `{cmd} @<host> <project>{' <service>' if want == 4 else ''}`"))
         else:
             threading.Thread(
                 target=_run_remote_request,
@@ -2231,11 +2232,13 @@ def _run_restart_request(
 def _run_remote_request(commands: CommandService, notifier: Notifier, cmd: str, alias: str, project: str,
                         service: str | None, requested_by: str) -> None:
     """A Telegram request for a change on another host: an approval card, like the local commands."""
-    step_type = {"/restart": "service.restart", "/up": "stack.up", "/down": "stack.down"}[cmd]
+    step_type = {"/restart": "service.restart", "/up": "stack.up", "/down": "stack.down", "/update": "update.canary"}[cmd]
     where = f"<code>{TelegramClient.s(alias)}: {TelegramClient.s(project)}{'/' + TelegramClient.s(service) if service else ''}</code>"
     try:
+        update = {"allow_guarded_update": True, "preface": command_service.update_preface(alias, project, service)} \
+            if step_type == "update.canary" else {}
         result = commands.propose_remote(step_type, alias, stack=project, service=service, requested_via="telegram",
-                                         requested_by=requested_by)
+                                         requested_by=requested_by, **update)
     except Exception:
         log.exception("remote request crashed")
         notifier.notify(f"🚫 {cmd[1:].capitalize()} of {where} failed unexpectedly.")
@@ -2275,12 +2278,7 @@ def _run_update_request(
             detail = "" if hint == (why_not or "")[:100] else f" ({TelegramClient.s(why_not or '')})"   # never say it twice
             notifier.notify(f"🚫 Update of {where} refused: {TelegramClient.s(hint)}{detail}")
         return
-    preface = None
-    if actions.is_network_guarded(stack, service):
-        preface = (f"⚠️ <b>{where} carries your network.</b> If you approve, PE pulls the new image first (while DNS "
-                   f"still works), then recreates it. For those few seconds this instance does not answer; another "
-                   f"instance still does if you run one. If it does not come up healthy, PE restores the previous "
-                   f"image from the local copy, which needs no network.")
+    preface = command_service.update_preface(None, stack, service)
     result = commands.propose_plan(runbook, requested_by=requested_by, origin="telegram", preface=preface)
     if not result.ok:
         notifier.notify(f"🚫 Update of {where} refused: {TelegramClient.s(result.reason)}")
@@ -2997,6 +2995,8 @@ def _run_scheduled_update_pass(tg: TelegramClient | None, state: PipelineState, 
                 f"Skipping scheduled update pass: host still busy ({busy}) after "
                 f"{waited // 60} minutes; next attempt is next week's window"
             )
+            if commands is not None:
+                _run_remote_weekly(tg, state, commands, sleep)     # the other hosts need only their own slots
             return "skipped"
         log.info(
             f"Scheduled update pass waiting: host busy ({busy}), "
@@ -3012,12 +3012,32 @@ def _run_scheduled_update_pass(tg: TelegramClient | None, state: PipelineState, 
         results = zoidberg.run_update_pass(tg=tg, commands=commands)
         if any(r.get("status") in CHANGED_THE_HOST for r in (results or [])):
             state.request_rescan("the update pass changed something")     # one scan for the whole pass
-        return "ran"
+        outcome = "ran"
     except Exception:
         log.exception("Scheduled update pass error")
-        return "failed"
+        outcome = "failed"
     finally:
         state.end_mutation(owner)
+    if commands is not None:
+        _run_remote_weekly(tg, state, commands, sleep)
+    return outcome
+
+
+def _run_remote_weekly(tg: TelegramClient | None, state: PipelineState, commands: CommandService, sleep) -> None:
+    """3B §10: after this host's pass (its lock released: another host's update needs only that host's slot), the hosts
+    whose config says `updates: weekly`. Nothing at all when none does (the default)."""
+    if not zoidberg.weekly_hosts():
+        return
+    try:
+        results = zoidberg.run_remote_update_pass(state, commands, sleep=sleep)
+    except Exception:
+        log.exception("Weekly update pass on the other hosts crashed")
+        return
+    if tg is not None and results:
+        try:
+            tg.send(zoidberg.summarize_pass(results, title="Weekly update pass, other hosts"))
+        except Exception:
+            log.exception("could not send the other hosts' weekly update digest")
 
 
 def update_scheduler_loop(tg: TelegramClient, state: PipelineState,
@@ -3424,9 +3444,12 @@ def run_bot() -> None:
     from planet_express.execution import remote as remote_steps
     collector.changing = commands.remote_changing
     state.set_host_released(collector.poke)
-    collector.on_host_read = lambda alias: remote_steps.reconcile_host(
-        store, alias, docker=commands._docker(alias),
-        announce=lambda text: notifier.notify("🌐 " + TelegramClient.s(text)))
+    def on_host_read(alias: str) -> None:
+        announce = lambda text: notifier.notify("🌐 " + TelegramClient.s(text))  # noqa: E731
+        remote_steps.reconcile_host(store, alias, docker=commands._docker(alias), announce=announce)
+        if alias not in state.host_mutations():                # never beside a change running on that host (3B §7)
+            remote_steps.release_holds(store, alias, docker=commands._docker(alias), announce=announce)
+    collector.on_host_read = on_host_read
     collector.after_poke = lambda aliases: state.request_rescan(f"a change on {', '.join(aliases)} finished")
     ingress_runs = config.MULTI_HOST.ingress.enabled and any(e.ssh and e.docker for e in config.MULTI_HOST.hosts)
     if ingress_runs:

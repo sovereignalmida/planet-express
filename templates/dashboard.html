@@ -198,6 +198,11 @@
                     <button type="button" class="pe-svc-act" data-svc-restart
                             data-stack="{{ stack.name }}" data-service="{{ member.service }}"
                             title="Restart {{ member.service }}">RESTART</button>
+                    {% if member.updatable %}
+                    <button type="button" class="pe-svc-act" data-svc-update
+                            data-stack="{{ stack.name }}" data-service="{{ member.service }}"
+                            title="Propose an update of {{ member.service }} to the current image (an approval card)">UPDATE</button>
+                    {% endif %}
                   </span>
                   <div class="pe-act-live" role="status"></div>
                 </div>
@@ -246,7 +251,13 @@
                     {% if not member.guarded and stack.controls == 'compose' and member.service %}
                     <button type="button" class="pe-svc-act" data-svc-restart data-host="{{ stack.ssh }}"
                             data-container="{{ member.name }}" title="Restart {{ member.name }} on {{ stack.host }}">RESTART</button>
-                    {% elif not member.guarded and stack.controls == 'plain' %}
+                    {% endif %}
+                    {% if member.updatable and stack.controls == 'compose' %}
+                    <button type="button" class="pe-svc-act" data-svc-update data-host="{{ stack.ssh }}"
+                            data-stack="{{ member.project }}" data-service="{{ member.service }}"
+                            title="Propose an update of {{ member.name }} on {{ stack.host }} (an approval card)">UPDATE</button>
+                    {% endif %}
+                    {% if not member.guarded and stack.controls == 'plain' %}
                     <button type="button" class="pe-svc-act" data-svc-restart data-host="{{ stack.ssh }}" data-plain
                             data-container="{{ member.name }}" title="No Compose project: docker restart">RESTART</button>
                     {% endif %}

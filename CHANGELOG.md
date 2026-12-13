@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.13.0] - 2026-12-13
+
+Multi-host level 3B: updates on other hosts. Spec: `docs/designs/multi-host-level-3b.md`.
+
+### Added
+- **`update.canary` on another host**, the same two-phase canary as here (pull, re-check, tag, `up -d --pull never`, a 90 s
+  watch, the automatic inverse), through new act-channel shapes, each matched exactly before SSH starts. Before the
+  pull PE tags the running image `pe-hold/<project>-<service>:<run>` on that host, so the host's own cleanup cannot remove
+  it. The inverse runs only if that tag still names the old image; otherwise PE says the old image is gone and holds the
+  window. A recreate that gets no answer is `unknown`. The host's next good read settles it only by the local rule: still
+  on the old image is not applied; a new image nobody watched (or an old one restored mid-rollback) stays unknown, with
+  its window held for you. Compose's config is read for the service's image only; the environment it prints is never kept.
+- **UPDATE in the stack drawer**, on every host this one included, next to RESTART. It proposes an approval card (never
+  a direct run); the row's status line says "card proposed", "already awaiting approval" or why not (digest-pinned, built
+  locally, a reference compose does not configure). Telegram: `/update @<host> <project> <service>`. AdGuard keeps its
+  update exception, with its preface, on any host; Traefik and the rest of the network guard stay manual.
+- **The weekly pass per host**: `multi_host.hosts[].updates: off | weekly`, default `off`. A `weekly` host's compose
+  services that are running (minus the network guard and `EXCLUDE_SERVICES`) are updated after this host's pass, one
+  host slot at a time, in a report of their own, even in a week this host was too busy for its own. A busy host is skipped
+  for the week. Amy never investigates this host for a failure there. It is the one remote change that runs unattended.
+
+### Changed
+- **Schema 7**: a rollback window records its host and hold tag. This host's safe prune counts only this host's
+  windows. NEEDS YOU says "on <host>" for a remote window. A hold tag is removed on that host's first good read after
+  its window ends (never forced; one the host refuses is said once). The upgrade needs the usual snapshot marker.
+
 ## [4.12.2] - 2026-12-13
 
 ### Changed

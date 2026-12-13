@@ -70,6 +70,13 @@ class FakeHost:
         self.daemon_down_after_act = False      # the host answers, but Docker does not
         self.on_act = None                      # called after the next act (a crash loop PE does not see)
         self.clock = 0
+        # 3B: the image cache (reference or hold tag -> image ID), the registry a pull reads, what compose configures, and
+        # images that crash-loop when a container is created from them.
+        self.tags = {"lscr.io/linuxserver/sonarr4k:latest": "c" * 64, "lscr.io/linuxserver/radarr4k:latest": "c" * 64}
+        self.registry: dict[str, str] = {}
+        self.compose_image: dict[str, str] = {}
+        self.bad_images: set[str] = set()
+        self.on_up = None
 
     @staticmethod
     def _c(cid, name, project, service):
@@ -79,7 +86,8 @@ class FakeHost:
                       "com.docker.compose.project.config_files": FILE, "com.docker.compose.project.working_dir": ROOT,
                       "com.docker.compose.oneoff": "False", "secret.thing": "hunter2"}
         return {"id": cid, "name": "/" + name, "state": "running", "health": None, "restarts": 0,
-                "started": "2026-12-13T10:00:00.000000001Z", "image": "sha256:" + "c" * 64, "labels": labels}
+                "started": "2026-12-13T10:00:00.000000001Z", "image": "sha256:" + "c" * 64, "labels": labels,
+                "config_image": f"lscr.io/linuxserver/{service}:latest" if service else "ghcr.io/gethomepage/homepage:latest"}
 
     def bump(self, c):
         self.clock += 1
@@ -104,14 +112,13 @@ class FakeHost:
                 self._act(argv)
             return 255, "", "Connection to casalab closed by remote host."
         if kind == "act":
-            self.quiet, self.quiet_after_act = self.quiet_after_act, 0
-            self.daemon_down, self.daemon_down_after_act = self.daemon_down_after_act, False
-            result = self._act(argv) if argv[:2] == ["docker", "restart"] or _compose_tail(argv)[0] in (
-                "restart", "start", "stop", "up", "down") else None
-            if result is not None:
-                if self.on_act:
-                    self.on_act(), setattr(self, "on_act", None)
-                return result
+            if self.quiet_after_act or self.daemon_down_after_act or self.on_act:
+                self.quiet, self.quiet_after_act = self.quiet_after_act, 0
+                self.daemon_down, self.daemon_down_after_act = self.daemon_down_after_act, False
+            result = self._act(argv)
+            if self.on_act:
+                self.on_act(), setattr(self, "on_act", None)
+            return result
         elif getattr(self, "daemon_down", False):
             return 1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
         elif self.quiet and self.quiet_delay:
@@ -121,6 +128,10 @@ class FakeHost:
             return 255, "", "ssh: connect to host casalab port 22: Connection timed out"
         if argv[:2] == ["docker", "info"]:
             return 0, json.dumps(self.engine) + "\n", ""
+        if argv[:3] == ["docker", "image", "inspect"]:
+            if argv[5] not in self.tags:
+                return 1, "", f"Error: No such image: {argv[5]}"
+            return 0, json.dumps("sha256:" + self.tags[argv[5]]) + "\n", ""
         if argv[:2] == ["docker", "inspect"]:
             c = self.by_ref(argv[4])
             if c is None:
@@ -140,9 +151,22 @@ class FakeHost:
         if tail[:3] == ["ps", "-a", "-q"]:
             ids = [c["id"] for c in members if len(tail) == 3 or c["labels"]["com.docker.compose.service"] == tail[3]]
             return 0, "".join(f"{i}\n" for i in ids), ""
-        return self._act(argv)
+        if tail[:3] == ["config", "--format", "json"]:
+            return 0, json.dumps({"services": {tail[3]: {"image": self.configured(tail[3]),
+                                                         "environment": {"API_KEY": "hunter2-secret"}}}}), ""
+        raise AssertionError(argv)
+
+    def configured(self, service):
+        return self.compose_image.get(service, f"lscr.io/linuxserver/{service}:latest")
 
     def _act(self, argv):
+        if argv[:2] == ["docker", "tag"]:
+            self.tags[argv[3]] = argv[2]
+            return 0, "", ""
+        if argv[:3] == ["docker", "image", "rm"]:
+            if self.tags.pop(argv[3], None) is None:
+                return 1, "", f"Error: No such image: {argv[3]}"
+            return 0, f"Untagged: {argv[3]}\n", ""
         if argv[:2] == ["docker", "restart"]:
             self.bump(self.by_ref(argv[2]))
             return 0, argv[2] + "\n", ""
@@ -155,6 +179,23 @@ class FakeHost:
                         c["state"] = "exited"
                     elif tail[0] == "restart" or c["state"] != "running":
                         self.bump(c)
+            return 0, "", ""
+        if tail[0] == "pull":
+            ref = self.configured(tail[1])
+            if ref in self.registry:
+                self.tags[ref] = self.registry[ref]
+            return 0, "", ""
+        if tail[:4] == ["up", "-d", "--pull", "never"]:
+            for old in [c for c in members if c["labels"]["com.docker.compose.service"] == tail[4]]:
+                image = self.tags[self.configured(tail[4])]
+                del self.containers[old["id"]]
+                self.clock += 1
+                new = dict(old, id=f"{int(old['id'], 16) + 5000 + self.clock:064x}", image="sha256:" + image, restarts=0,
+                           state="exited" if image in self.bad_images else "running")
+                self.containers[new["id"]] = new
+                new["started"] = f"2026-12-13T12:00:{self.clock:02d}.123456789Z"
+            if self.on_up:
+                self.on_up()
             return 0, "", ""
         if tail == ["up", "-d"]:
             for old in self.downed.pop(project, []) if not members else []:
@@ -288,7 +329,7 @@ ALLOWED = [
 REFUSED = [
     [*C, "down", "-v"], [*C, "down", "--rmi", "all"], [*C, "up", "-d", "--remove-orphans"], [*C, "exec", "sonarr4k", "sh"],
     [*C, "restart", "-t0"], [*C, "restart", "sonarr4k;id"], [*C, "restart", "$(id)"], [*C, "restart", "a`id`"],
-    [*C, "restart", "a\nb"], [*C, "pull", "sonarr4k"],
+    [*C, "restart", "a\nb"], [*C, "pull", "-q"], [*C, "pull", "a", "b"],
     ["docker", "compose", "-p", "Arr4k", "--project-directory", ROOT, "-f", FILE, "down"],   # not a Compose project name
     ["docker", "compose", "-p", "arr4k", "--project-directory", ROOT, "-f", "relative.yml", "down"],
     ["docker", "compose", "-p", "arr4k", "--project-directory", ROOT, "-f", f"{ROOT}/../etc/x.yml", "down"],
@@ -357,8 +398,8 @@ def _plan(*steps):
 def test_only_the_listed_steps_may_go_to_another_host():
     remote_capable = {k for k, v in runbooks.STEP_TYPES.items() if v.remote_binding is not None}
     assert remote_capable == {"service.restart", "service.start", "service.stop", "stack.up", "stack.down",
-                              "check.container", "container.restart"}
-    for kind in ("compose.write", "unit.action", "prune.safe", "update.canary", "stack.down_all", "check.log_since_start"):
+                              "check.container", "container.restart", "update.canary"}     # 3B: update.canary
+    for kind in ("compose.write", "unit.action", "prune.safe", "stack.down_all", "check.log_since_start"):
         with pytest.raises(ValueError, match="cannot run on another host"):
             _plan({"type": kind, "params": {"host": "casalab", "stack": "arr4k"}, "binding": {}})
 
@@ -887,3 +928,384 @@ def test_stacks_js_sends_a_control_with_a_host_to_that_hosts_route():
     run = subprocess.run(["node", str(root / "tests/js/stacks.test.js")], capture_output=True, text=True, timeout=60, cwd=root,
                          check=False)
     assert run.returncode == 0 and "all passed" in run.stdout, run.stdout + run.stderr
+
+
+# ── 3B: update.canary on another host (docs/designs/multi-host-level-3b.md) ─────────────────────────────────────────────
+
+SONARR_REF = "lscr.io/linuxserver/sonarr4k:latest"
+NEW = "d" * 64
+OLD = "c" * 64
+
+
+def _update(env, *, approve=True):
+    proposed = env.service.propose_update("arr4k", "sonarr4k", host="casalab", requested_via="dashboard",
+                                          requested_by="chris")
+    assert proposed.ok and proposed.created, proposed.reason
+    if not approve:
+        return proposed, None
+    decided = env.service.decide(proposed.approval_id, approve=True, decided_by="chris")
+    assert decided.outcome == "started", decided.message
+    return proposed, env.store.list_steps(decided.execution_id)[0]
+
+
+def _hold(step):
+    return step["pre_state"]["hold_tag"]
+
+
+def _window(env, step):
+    with env.store._connect() as conn:
+        return dict(conn.execute("SELECT * FROM rollback_candidates WHERE execution_id=?",
+                                 (step["execution_id"],)).fetchone())
+
+
+@pytest.mark.parametrize("argv, kind", [
+    (["docker", "image", "inspect", "--format", "{{json .Id}}", SONARR_REF], "read"),
+    (["docker", "image", "inspect", "--format", "{{json .Id}}", "pe-hold/arr4k-sonarr4k:0123abcd"], "read"),
+    (["docker", "tag", OLD, SONARR_REF], "act"),
+    (["docker", "tag", OLD, "pe-hold/arr4k-sonarr4k:0123abcd"], "act"),
+    (["docker", "image", "rm", "pe-hold/arr4k-sonarr4k:0123abcd"], "act"),
+    ([*["docker", "compose", "-p", "arr4k", "--project-directory", ROOT, "-f", FILE], "config", "--format", "json", "sonarr4k"],
+     "read"),
+    ([*["docker", "compose", "-p", "arr4k", "--project-directory", ROOT, "-f", FILE], "pull", "sonarr4k"], "act"),
+    ([*["docker", "compose", "-p", "arr4k", "--project-directory", ROOT, "-f", FILE], "up", "-d", "--pull", "never",
+      "sonarr4k"], "act"),
+])
+def test_the_3b_shapes_are_accepted_exactly(argv, kind):
+    assert ssh_act.classify(argv) == kind
+
+
+C3 = ["docker", "compose", "-p", "arr4k", "--project-directory", ROOT, "-f", FILE]
+
+
+@pytest.mark.parametrize("argv", [
+    ["docker", "image", "rm", "-f", "pe-hold/arr4k-sonarr4k:0123abcd"],
+    ["docker", "image", "rm", SONARR_REF],                                 # never another repository
+    ["docker", "image", "rm", "pe-hold/arr4k-sonarr4k:latest"],
+    ["docker", "rmi", "pe-hold/arr4k-sonarr4k:0123abcd"],
+    ["docker", "tag", "short", SONARR_REF],
+    ["docker", "tag", OLD, "-f"],
+    ["docker", "tag", OLD, "repo@sha256:" + "a" * 64],                     # a digest is not a tag to move
+    ["docker", "tag", OLD, "a/../b:latest"],
+    ["docker", "tag", OLD, SONARR_REF, "extra"],
+    ["docker", "image", "inspect", "--format", "{{.Id}}", SONARR_REF],
+    ["docker", "image", "inspect", "--format", "{{json .Id}}", "--", SONARR_REF],
+    [*C3, "config", "--format", "json"],
+    [*C3, "config", "--format", "yaml", "sonarr4k"],
+    [*C3, "pull"], [*C3, "pull", "--quiet", "sonarr4k"],
+    [*C3, "up", "-d", "--pull", "always", "sonarr4k"], [*C3, "up", "-d", "--pull", "never"],
+    [*C3, "up", "-d", "--pull", "never", "sonarr4k", "radarr4k"],
+])
+def test_the_3b_shapes_refuse_anything_else(argv):
+    assert ssh_act.classify(argv) is None
+
+
+def test_a_hold_tag_is_a_valid_lowercase_repository_for_any_service_name():
+    assert ssh_act.hold_tag("arr4k", "Sonarr_4K..x", "8d791a2fd692") == "pe-hold/arr4k-sonarr-4k-x:8d791a2f"
+    assert ssh_act.is_hold(ssh_act.hold_tag("a", "b", "0123456789ab"))
+
+
+def test_the_compose_config_is_read_for_its_image_only(host):
+    docker = docker_for(host)("casalab")
+    assert docker.compose_image("arr4k", [FILE], ROOT, "sonarr4k") == SONARR_REF
+
+
+def test_a_clean_update_holds_the_old_image_then_releases_it_when_the_window_ends(env, host):
+    host.registry[SONARR_REF] = NEW
+    proposed, step = _update(env)
+    card = env.notifier.approval_requests[-1][0]
+    assert "CASALAB" in card and "Update" in card
+    assert (step["status"], step["effect"]) == ("passed", "applied"), step["reason"]
+    assert step["output"] == {"image_reference": SONARR_REF, "old_image_id": OLD, "new_image_id": NEW}
+    assert host.by_ref("CASA4K_SONARR")["image"] == "sha256:" + NEW
+    hold = _hold(step)
+    assert host.tags[hold] == OLD                                        # the old image is held on that host
+    window = _window(env, step)
+    assert window["host"] == "casalab" and window["hold_tag"] == hold and window["closed_at"] is None
+    # Not released while the window is open (the grace period), released on the next good read after it ends.
+    assert remote.release_holds(env.store, "casalab", docker=docker_for(host)("casalab")) == 0 and hold in host.tags
+    env.store.close_rollback_candidate(step["execution_id"], step["n"])
+    assert remote.release_holds(env.store, "casalab", docker=docker_for(host)("casalab")) == 1
+    assert hold not in host.tags and remote.release_holds(env.store, "casalab", docker=docker_for(host)("casalab")) == 0
+    # The compose config carries the environment (a secret here): none of it is kept anywhere PE writes.
+    with env.store._connect() as conn:
+        dump = json.dumps([dict(r) for r in conn.execute("SELECT * FROM execution_steps")]) + json.dumps(
+            [dict(r) for r in conn.execute("SELECT * FROM events")])
+    assert "hunter2" not in dump
+
+
+def test_no_newer_image_changes_nothing(env, host):
+    _, step = _update(env)
+    assert (step["status"], step["effect"]) == ("passed", "not_applied") and "already on the current" in step["reason"]
+    assert _window(env, step)["closed_at"] is not None
+
+
+def test_a_failed_watch_rolls_back_to_the_held_image(env, host):
+    host.registry[SONARR_REF] = NEW
+    host.bad_images.add(NEW)
+    _, step = _update(env)
+    assert (step["status"], step["effect"]) == ("failed", "not_applied"), step["reason"]
+    assert "rolled back" in step["reason"]
+    assert host.by_ref("CASA4K_SONARR")["image"] == "sha256:" + OLD and host.tags[SONARR_REF] == OLD
+    assert _window(env, step)["closed_at"] is not None
+
+
+def test_a_missing_hold_stops_the_inverse_loudly(env, host):
+    host.registry[SONARR_REF] = NEW
+    host.bad_images.add(NEW)
+
+    def remove_hold():
+        for tag in [t for t in host.tags if t.startswith("pe-hold/")]:
+            del host.tags[tag]
+    host.on_up = remove_hold                       # something on the host removes PE's tag during the watch
+    _, step = _update(env)
+    assert (step["status"], step["effect"]) == ("failed", "unknown")
+    assert "the old image is gone from casalab" in step["reason"] and "roll back by hand" in step["reason"]
+    assert host.tags[SONARR_REF] == NEW                                   # no retag onto whatever is left
+    window = _window(env, step)
+    assert window["closed_at"] is None and window["expires_at"] >= 4e9      # held until a person settles it
+
+
+def test_drift_during_the_pull_deploys_nothing(env, host):
+    host.registry[SONARR_REF] = NEW
+    real = host._act
+
+    def pull_then_edit(argv):
+        out = real(argv)
+        if "pull" in argv:
+            host.files[FILE] += "# edited\n"
+        return out
+    host._act = pull_then_edit
+    _, step = _update(env)
+    assert (step["status"], step["effect"]) == ("failed", "not_applied") and "compose file changed" in step["reason"]
+    assert host.by_ref("CASA4K_SONARR")["image"] == "sha256:" + OLD
+
+
+def test_no_answer_to_the_recreate_is_unknown_held_and_settled_by_the_next_read(env, host):
+    host.registry[SONARR_REF] = NEW
+    real = host.handle
+
+    def drop_up(argv):
+        if "never" in argv:
+            real(argv)                                                    # it landed; the answer did not come back
+            return 255, "", "Connection to casalab closed by remote host."
+        return real(argv)
+    host.handle = drop_up
+    _, step = _update(env)
+    assert (step["status"], step["effect"]) == ("failed", "unknown") and "got no answer" in step["reason"]
+    assert _window(env, step)["expires_at"] >= 4e9
+    host.handle = real
+    assert remote.reconcile_host(env.store, "casalab", docker=docker_for(host)("casalab")) == 1
+    settled = env.store.list_steps(step["execution_id"])[0]
+    # The local rule: it runs the new image, but nobody watched it, so it stays unknown and held for a person.
+    assert settled["effect"] == "unknown" and "never watched" in settled["reason"] and "by hand" in settled["reason"]
+    assert _window(env, step)["expires_at"] >= 4e9
+
+
+@pytest.mark.parametrize("phase, image, effect", [
+    ("deploying", OLD, "not_applied"), ("rolling_back", OLD, "unknown"), ("deploying", NEW, "unknown"),
+    ("pulled", "e" * 64, "unknown")])
+def test_settling_a_remote_canary_follows_the_local_rule(host, phase, image, effect):
+    host.by_ref("CASA4K_SONARR")["image"] = "sha256:" + image
+    row = {"type": "update.canary", "params": {"host": "casalab", "stack": "arr4k", "service": "sonarr4k"},
+           "binding": {"container": "CASA4K_SONARR"},
+           "pre_state": {"engine_id": ENGINE, "phase": phase, "running_image_id": OLD, "pulled_image_id": NEW}}
+    assert remote.settle_reason(row, docker_for(host)("casalab"))[0] == effect
+
+
+def test_the_weekly_pass_never_runs_amy_on_this_host_and_marks_the_container_changing(env, host, monkeypatch):
+    from planet_express.agents import zoidberg
+    host.registry[SONARR_REF] = NEW
+    host.bad_images.add(NEW)                                     # it fails, which is when Amy's hook would fire
+    _weekly(monkeypatch)
+    monkeypatch.setattr(env.service, "_on_failure", lambda *a, **k: pytest.fail("Amy investigated this host"))
+    changing = []
+    real = host._act
+
+    def seen(argv):
+        changing.append(env.service.remote_changing())
+        return real(argv)
+    host._act = seen
+    results = zoidberg.run_remote_update_pass(env.state, env.service, sleep=lambda s: None)
+    assert {r["service"]: r["status"] for r in results}["sonarr4k"] == "rolled_back"
+    assert any("CASA4K_SONARR" in (c.get("casalab") or []) for c in changing)
+
+
+def test_the_weekly_pass_leaves_a_stopped_container_stopped(env, host, monkeypatch):
+    from planet_express.agents import zoidberg
+    host.by_ref("CASA4K_RADARR")["state"] = "exited"
+    host.write_snapshot()
+    assert [s for _p, s, _c in zoidberg.remote_services("casalab")] == ["sonarr4k"]
+
+
+def test_a_hold_is_kept_for_the_next_read_when_docker_there_is_down(env, host):
+    host.registry[SONARR_REF] = NEW
+    _, step = _update(env)
+    env.store.close_rollback_candidate(step["execution_id"], step["n"])
+    real = host._act
+    host._act = lambda argv: ((1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock")
+                              if argv[:3] == ["docker", "image", "rm"] else real(argv))
+    assert remote.release_holds(env.store, "casalab", docker=docker_for(host)("casalab")) == 0
+    host._act = real
+    assert remote.release_holds(env.store, "casalab", docker=docker_for(host)("casalab")) == 1
+
+
+def test_an_unexpected_error_after_the_recreate_keeps_the_window_held(env, host, monkeypatch):
+    host.registry[SONARR_REF] = NEW
+    monkeypatch.setattr(remote, "_watch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk I/O error")))
+    proposed = env.service.propose_update("arr4k", "sonarr4k", host="casalab", requested_via="dashboard",
+                                          requested_by="chris")
+    decided = env.service.decide(proposed.approval_id, approve=True, decided_by="chris")
+    with env.store._connect() as conn:
+        window = dict(conn.execute("SELECT * FROM rollback_candidates WHERE execution_id=?",
+                                   (decided.execution_id,)).fetchone())
+    assert window["closed_at"] is None and window["expires_at"] >= 4e9
+
+
+def test_a_bare_yaml_off_reads_as_off():
+    import yaml
+    entry = HostEntry.model_validate({"name": "X", "ssh": "x", **yaml.safe_load("updates: off")})
+    assert entry.updates == "off"
+    with pytest.raises(ValueError):
+        HostEntry.model_validate({"name": "X", "ssh": "x", **yaml.safe_load("updates: on")})
+
+
+def test_a_digest_pinned_service_gets_no_card(env, host):
+    host.by_ref("CASA4K_SONARR")["config_image"] = "lscr.io/linuxserver/sonarr4k@sha256:" + "a" * 64
+    host.compose_image["sonarr4k"] = "lscr.io/linuxserver/sonarr4k@sha256:" + "a" * 64
+    proposed = env.service.propose_update("arr4k", "sonarr4k", host="casalab", requested_via="dashboard",
+                                          requested_by="chris")
+    assert not proposed.ok and "not a canary-eligible" in proposed.reason
+    assert not env.notifier.approval_requests
+
+
+def test_a_reference_compose_does_not_configure_gets_no_card(env, host):
+    host.compose_image["sonarr4k"] = "lscr.io/linuxserver/sonarr4k:4.0"
+    proposed = env.service.propose_update("arr4k", "sonarr4k", host="casalab", requested_via="dashboard",
+                                          requested_by="chris")
+    assert not proposed.ok and "compose configures" in proposed.reason
+
+
+def test_a_remote_window_does_not_block_this_hosts_prune(env, host):
+    host.registry[SONARR_REF] = NEW
+    _update(env)
+    assert env.store.open_rollback_candidates(env.store._clock() + 1)          # the remote window is open...
+    assert env.store.any_open_rollback_candidate(env.store._clock() + 1) is False   # ...and this host may prune
+
+
+def test_startup_reconcile_never_inspects_a_remote_canary_locally(env, host, monkeypatch):
+    monkeypatch.setattr(engine, "_reconcile_canary", lambda *a: pytest.fail("inspected locally"))
+    row = {"execution_id": "e" * 12, "n": 1, "status": "dispatched", "type": "update.canary",
+           "params": {"host": "casalab", "stack": "arr4k", "service": "sonarr4k"}}
+    finished, held = [], []
+
+    class S:
+        def unfinished_steps(self):
+            return [row]
+
+        def finish_step(self, *a, **k):
+            finished.append(k)
+
+        def hold_rollback_candidate(self, *a):
+            held.append(a)
+
+        def close_rollback_candidate(self, *a):
+            pytest.fail("closed a remote window")
+
+        def reconcile_reserved_attempts(self):
+            return {}
+    engine.startup_reconcile(S())
+    assert finished[0]["effect"] == "unknown" and "casalab" in finished[0]["reason"] and held
+
+
+def test_guarded_adguard_on_another_host_is_a_card_with_its_preface_and_never_weekly(env, host, monkeypatch):
+    host.containers[_id(7)] = host._c(_id(7), "adguard-secondary", "adguard", "adguardhome")
+    host.containers[_id(7)]["labels"]["com.docker.compose.project.config_files"] = FILE
+    host.tags["lscr.io/linuxserver/adguardhome:latest"] = OLD
+    host.write_snapshot()
+    proposed = env.service.propose_update("adguard", "adguardhome", host="casalab", requested_via="dashboard",
+                                          requested_by="chris")
+    assert proposed.ok, proposed.reason
+    assert any("carries your network" in text for text in env.notifier.notifications)
+    plan = env.service.build_remote_runbook("update.canary", "casalab", stack="adguard", service="adguardhome",
+                                            allow_guarded_update=True)
+    assert not policy.decide_runbook(plan, "zoidberg").allowed
+    assert not policy.decide_runbook(plan, "dashboard-direct").allowed      # a card, never a direct run
+    with pytest.raises(remote.RemoteError, match="network-guarded"):
+        env.service.build_remote_runbook("update.canary", "casalab", stack="adguard", service="adguardhome")
+
+
+def _weekly(monkeypatch, value="weekly"):
+    monkeypatch.setattr(config, "MULTI_HOST", MultiHostConfig(hosts=[HostEntry(name="CASALAB", ssh="casalab",
+                                                                                updates=value)]))
+
+
+def test_the_one_remote_automatic_rule(env, host, monkeypatch):
+    plan = env.service.build_remote_runbook("update.canary", "casalab", stack="arr4k", service="sonarr4k")
+    assert not policy.decide_runbook(plan, "zoidberg").allowed            # off by default
+    _weekly(monkeypatch)
+    decision = policy.decide_runbook(plan, "zoidberg")
+    assert decision.allowed and decision.automatic
+    restart = env.service.build_remote_runbook("service.restart", "casalab", stack="arr4k", service="sonarr4k")
+    assert not policy.decide_runbook(restart, "zoidberg").allowed         # only updates
+    for origin in ("system", "planner", "amy", "mission", "dashboard", "telegram"):
+        assert not policy.decide_runbook(plan, origin).automatic
+
+
+def test_updates_weekly_needs_a_docker_host():
+    with pytest.raises(ValueError):
+        HostEntry(name="SOLAR", ssh="solar", docker=False, updates="weekly")
+    with pytest.raises(ValueError):
+        HostEntry(name="X", updates="weekly")
+    with pytest.raises(ValueError):
+        HostEntry(name="X", ssh="x", updates="daily")
+    assert HostEntry(name="X", ssh="x").updates == "off"
+
+
+def test_the_weekly_pass_on_another_host_takes_its_slot_and_updates_each_service(env, host, monkeypatch):
+    from planet_express.agents import zoidberg
+    host.registry[SONARR_REF] = NEW
+    assert zoidberg.weekly_hosts() == []                                  # off: never read
+    _weekly(monkeypatch)
+    seen = []
+    real = env.service.run_automatic
+
+    def run(*a, **k):
+        seen.append(env.state.host_mutations())
+        return real(*a, **k)
+    monkeypatch.setattr(env.service, "run_automatic", run)
+    results = zoidberg.run_remote_update_pass(env.state, env.service, sleep=lambda s: None)
+    by = {r["service"]: r for r in results}
+    assert by["sonarr4k"]["status"] == "updated" and by["sonarr4k"]["host"] == "casalab"
+    assert by["radarr4k"]["status"] == "no_change"
+    assert all(s == {"casalab": "zoidberg-weekly"} for s in seen) and env.state.host_mutations() == {}
+    assert "casalab: arr4k/sonarr4k" in zoidberg.summarize_pass(results, title="Weekly update pass, other hosts")
+
+
+def test_a_busy_host_is_skipped_for_the_week(env, host, monkeypatch):
+    from planet_express.agents import zoidberg
+    _weekly(monkeypatch)
+    assert env.state.try_begin_host_mutation("casalab", "someone")
+    results = zoidberg.run_remote_update_pass(env.state, env.service, sleep=lambda s: None)
+    assert results == [{"host": "casalab", "stack": "*", "service": "*", "status": "skipped",
+                        "reason": "casalab was busy; next week's pass tries again"}]
+
+
+def test_migration_6_to_7_reads_existing_windows_as_local(tmp_path):
+    import sqlite3
+    from planet_express.core.store import write_snapshot_marker
+    path = tmp_path / "pe.db"
+    store = Store(path)
+    store.init()
+    with sqlite3.connect(path) as conn:                    # make it a v6 database with one window from before
+        for column in ("host", "hold_tag", "hold_released_at", "hold_note"):
+            conn.execute(f"ALTER TABLE rollback_candidates DROP COLUMN {column}")
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("INSERT INTO rollback_candidates (execution_id, step_n, stack, service, image_reference, old_image_id,"
+                     " created_at, expires_at) VALUES ('e', 1, 's', 'v', 'r:1', ?, 1, 4e9)", ("a" * 64,))
+        conn.execute("PRAGMA user_version = 6")
+    write_snapshot_marker(path)
+    Store(path).init()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("SELECT host, hold_tag FROM rollback_candidates").fetchall() == [(None, None)]
+    assert Store(path).any_open_rollback_candidate(2) is True                # an old window still blocks this host's prune

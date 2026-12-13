@@ -251,6 +251,7 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
                 or request.path.startswith("/api/elevate")
                 or request.path.startswith("/api/stacks/")
                 or request.path.startswith("/api/hosts/")          # level 3: another host's controls (CSRF, JSON 401)
+                or request.path.startswith("/api/updates/")        # 3B: the drawer's UPDATE (CSRF, JSON 401)
                 or request.path.startswith("/api/config"))
 
     def check_csrf():
@@ -371,6 +372,10 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
             status, message = {"bad_request": (400, "Invalid stack request"),
                                "not_found": (404, "Stack not found")}.get(
                                    error.code, (503, "host slow, retry"))
+            return jsonify(error=message), status
+        if request.path.startswith("/api/updates/"):
+            status, message = {"bad_request": (400, "Invalid update request"),
+                               "not_found": (404, "Not found")}.get(error.code, (503, "host slow, retry"))
             return jsonify(error=message), status
         if request.path.startswith("/api/hosts/"):
             status, message = {"bad_request": (400, "Invalid request for another host"),
@@ -814,6 +819,21 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
         return _requested(core("action.remote", {
             "step": step, "host": host, "stack": stack, "operator": g.operator,
             "elevated": elevated_operator() is not None}, timeout=REMOTE_RPC_SECONDS))
+
+    # 3B §9: the drawer's UPDATE asks Core for an approval card (never a direct run), here or on another host.
+    def _update(stack, service, host=None):
+        if not all(re.fullmatch(_REMOTE_NAME, v) for v in (stack, service, *((host,) if host else ()))):
+            raise RpcError("Not found", "not_found")
+        params = {"stack": stack, "service": service, "operator": g.operator} | ({"host": host} if host else {})
+        return jsonify(core("update.propose", params, timeout=REMOTE_RPC_SECONDS))
+
+    @app.post("/api/updates/<stack>/<service>")
+    def update_propose(stack, service):
+        return _update(stack, service)
+
+    @app.post("/api/hosts/<host>/updates/<stack>/<service>")
+    def remote_update_propose(host, stack, service):
+        return _update(stack, service, host)
 
     def action_id(value, kind):
         if re.fullmatch(r"[0-9a-f]{12}", value) is None:

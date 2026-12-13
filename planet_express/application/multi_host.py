@@ -337,7 +337,7 @@ def remote_stacks(inventory: MultiHostConfig, hosts_file, *, wall=time.time, lan
     service, as Core would refuse them anyway. `key` is `<alias>/<project>`: unique across hosts, and never a local stack's
     name (those hold no `/`)."""
     from planet_express.application.remote_health import _read_at, container_issue
-    from planet_express.execution.actions import is_network_guarded
+    from planet_express.execution.actions import guarded_update_allowed, is_network_guarded
     records, now, out = load_hosts_file(hosts_file), wall(), []
     routes = load_routes_file(Path(hosts_file).parent / "remote_routes.json") if inventory.ingress.enabled else {}
     for entry in inventory.hosts:
@@ -371,6 +371,9 @@ def remote_stacks(inventory: MultiHostConfig, hosts_file, *, wall=time.time, lan
                 "name": c["name"], "level": level, "issue": issue, "project": usable, "service": service,
                 "compose": _is_compose(c),
                 "guarded": bool(is_network_guarded(usable or c["name"], service or "")),
+                # 3B: the drawer offers UPDATE (a card) for a compose service PE may update: not guarded, except AdGuard.
+                "updatable": bool(_is_compose(c) and usable and service and (
+                    not is_network_guarded(usable, service) or guarded_update_allowed(usable, service))),
                 **links.get(c["name"], {}),
             })
         for (kind, project), members in groups.items():

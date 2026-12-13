@@ -94,7 +94,7 @@ def test_fresh_database_gets_full_v5_schema(tmp_path):
     store = Store(tmp_path / "data" / "state.db")
     assert store.init() == {"expired_approvals": [], "interrupted_executions": []}
     with sqlite3.connect(store.path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 7
         tables = {row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
@@ -113,7 +113,7 @@ def test_v4_migration_preserves_rows_and_returns_cutover(tmp_path):
     assert [row["id"] for row in cutover["interrupted_executions"]] == ["exec-running"]
     with sqlite3.connect(path) as conn:
         conn.row_factory = sqlite3.Row
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
         assert conn.execute("SELECT status FROM approvals WHERE id='pending'").fetchone()[0] == "expired"
         running = conn.execute("SELECT * FROM executions WHERE id='exec-running'").fetchone()
         assert running["status"] == "interrupted"
@@ -154,7 +154,7 @@ def test_forced_migration_failure_rolls_back_byte_for_byte(tmp_path, monkeypatch
 def test_v6_refused_and_v5_reinit_is_noop(tmp_path):
     path = tmp_path / "state.db"
     with sqlite3.connect(path) as conn:
-        conn.execute("PRAGMA user_version=7")
+        conn.execute("PRAGMA user_version=8")
     before = path.read_bytes()
     with pytest.raises(SchemaTooNewError):
         Store(path).init()

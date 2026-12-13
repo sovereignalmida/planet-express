@@ -154,6 +154,18 @@ def test_scheduled_update_retries_every_5_minutes_then_skips(monkeypatch, caplog
     assert s.mutation_owner == "plan:p1"
 
 
+def test_the_other_hosts_weekly_pass_runs_when_this_host_stays_busy(monkeypatch):
+    """3B review: another host's update needs only its own slot, so a busy week here does not cost it its week."""
+    monkeypatch.setattr(fw.zoidberg, "run_update_pass", lambda **kw: pytest.fail("ran while busy"))
+    ran = []
+    monkeypatch.setattr(fw.zoidberg, "weekly_hosts", lambda: ["casalab"])
+    monkeypatch.setattr(fw.zoidberg, "run_remote_update_pass", lambda state, commands, sleep: ran.append(1) or [])
+    s = _state()
+    assert s.try_begin_mutation("plan:p1")
+    assert fw._run_scheduled_update_pass(None, s, sleep=lambda _s: None, commands=COMMANDS) == "skipped"
+    assert ran == [1]
+
+
 def test_scheduled_update_runs_once_the_lock_frees(monkeypatch):
     s = _state()
     assert s.try_begin_mutation("plan:p1")

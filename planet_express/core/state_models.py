@@ -358,6 +358,7 @@ class UpdateHistoryEntry(BaseModel):
     ts: str
     stack: str
     service: str
+    host: str | None = None        # 3B: an update on another host (its alias); None is this host
     # service_image_id() legitimately returns None (e.g. a stopped service with no
     # container to inspect) -- these must stay optional, not required strings.
     old_id: str | None = None

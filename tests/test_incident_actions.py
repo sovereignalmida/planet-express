@@ -64,7 +64,7 @@ def test_schema_three_upgrade_adds_incident_proposals_without_losing_rows(tmp_pa
     write_snapshot_marker(path)
     Store(path).init()
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
         assert conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='incident_proposals'"
         ).fetchone()

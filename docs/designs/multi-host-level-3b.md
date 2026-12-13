@@ -1,6 +1,6 @@
 # Multi-host level 3B: updates on other hosts
 
-Status: spec, 2026-12-13. Waiting for "build". Follows 4.12.2. Parent spec: `docs/designs/multi-host-level-3.md` (§2, §10).
+Status: built 2026-12-13 as 4.13.0 (see "As built" at the end). Follows 4.12.2. Parent spec: `docs/designs/multi-host-level-3.md` (§2, §10).
 Facts verified against `v4-next` at the 4.12.2 tag.
 
 ## 1. The problem
@@ -185,3 +185,56 @@ New shapes in `ssh_act.classify`. Each takes only the arguments shown; anything 
 
 M. One release (4.13.0). The second review must cover: the new shapes in `ssh_act` (anything that reaches a shell
 there), the hold-tag removal, the one remote automatic rule in `policy.py`, migration 7, and the reconcile paths.
+
+## As built (4.13.0, 2026-12-13)
+
+**Where it lives.**
+- `integrations/ssh_act.py`: the seven shapes, `is_reference` (the one `runbook.IMAGE_REFERENCE_PATTERN`), `hold_tag`,
+  `is_hold`, `INSPECT_FORMAT`'s `config_image`.
+- `execution/remote.py`: `RemoteDocker.image_id` / `compose_image`, `canary_reference`, the AdGuard exception in
+  `bind_service` / `recheck_service`, `_canary` / `_canary_up`, the canary rule in `settle_reason`, `release_holds`.
+- `execution/policy.py`: `host_updates_weekly` and the one remote automatic rule in `_decide_remote`.
+- `core/store.py`: schema 7 (`host`, `hold_tag`, `hold_released_at`, `hold_note`), `remote_holds_to_release`,
+  `mark_hold_released`; `any_open_rollback_candidate` counts `host IS NULL` only.
+- `application/command_service.py`: `propose_update` (the drawer, both hosts), `update_preface`, `update.canary` in
+  `build_remote_runbook`, `preface` / `allow_guarded_update` on `propose_remote`.
+- `agents/zoidberg.py`: `weekly_hosts`, `remote_services`, `run_remote_update_pass`. `agents/farnsworth.py`:
+  `_run_remote_weekly` after the local pass, `/update @<host>`, `release_holds` after each good read.
+- Dashboard: `POST /api/updates/<stack>/<service>` and `/api/hosts/<host>/updates/<stack>/<service>` (RPC
+  `update.propose`, origin `dashboard`), UPDATE in both drawer templates, `propose()` in `static/stacks.js`.
+
+**Different from the spec above:**
+- **The hold tag is removed on the host's first good read after its window ends**, not at the moment it closes. One
+  rule covers a close, a lapse and a settle, and a host with no answer is simply retried. It is skipped while that
+  host's slot is held, so it never runs beside a change there.
+- **The running ID comes from the container's `.Image`** (already in `INSPECT_FORMAT`), so `compose images -q` was not
+  needed. The new container is watched by name (a recreate gives it a new ID).
+- **The card** names the host and says "Update <HOST> · <project>/<service> to the current image". The reference and image
+  IDs are in the step's record and outputs, not on the card.
+- **Discovery for the weekly pass** does not pre-check the reference rule. Binding checks it live and the service is
+  reported as skipped with the reason.
+- **`/patchnow` stays this host's.** The other hosts join only the scheduled pass. A local pass that waited its hour
+  for a busy host and gave up skips the other hosts that week too.
+- **A failed hold tag or pull, or one with no answer, is `not_applied`**: neither changes the running service. Only a
+  recreate with no answer is `unknown`.
+- **§8's settle rule is the local one** (`engine._reconcile_canary`): only "still the old image, not rolling back" settles
+  (`not_applied`). A new image that was never watched, or an old one restored mid-rollback, stays `unknown` with its
+  window held for a person. The draft settled the new image as `applied`.
+- **The weekly pass skips containers that are not running** (`up -d` would start them), still runs on the other hosts
+  in a week this host was too busy for its own pass, runs without Amy's hook (which reads this host) and marks the
+  container changing for the collector, as an approved remote run does. A hold tag whose removal Docker could not answer
+  ("cannot connect to the Docker daemon") is retried on the next good read.
+
+**Review.** Codex was unavailable (usage limit, still at 22:05). `/code-review high` found ten, all fixed: Amy's hook
+on a remote automatic run, `changing` not marked for the weekly pass, a bare YAML `off` read as false, the settle rule
+more optimistic than the local one, the other hosts skipped when this host was busy, stopped services started, no
+follow-up after a preface when the card failed, the window closed on an unexpected exception, a transient Docker error
+leaving a hold tag for good, and the policy comment still saying nothing remote is automatic.
+
+**Tests.** `tests/test_multi_host_level3.py` (3B section): the shapes both ways, the hold-tag name, the config read
+for its image only (the fake environment's secret never reaches the store), a clean update with the hold set and
+released, no newer image, a failed watch with a good inverse, a missing hold (no inverse, held), drift during the pull,
+no answer to the recreate (unknown, then settled), a digest pin and a mismatched reference (no card), the local prune not
+blocked, startup reconcile, AdGuard (card and preface, never weekly or direct), the one automatic rule, the config check,
+the weekly pass (slot, report) and a busy host, migration 6 to 7. Routes and the drawer render in
+`tests/test_scruffy_routes.py`; UPDATE in `tests/js/stacks.test.js`.

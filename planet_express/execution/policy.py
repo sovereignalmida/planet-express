@@ -30,8 +30,16 @@ DIRECT_RUNBOOK_ORIGINS = frozenset({"telegram-direct", "dashboard-direct"})
 LIMIT_EXEMPT_ORIGINS = OPERATOR_ORIGINS | frozenset({"rollback"})
 # Multi-host level 3 (docs/designs/multi-host-level-3.md §4, §7): who may ask for a change on ANOTHER host. A person, or an
 # incident card a person then approves. The planner, chat, Amy, install, missions and the unattended origins never reach
-# another host; nothing remote is ever automatic (decision 1).
+# another host, with ONE exception (3B §10, `_decide_remote`): zoidberg's `update.canary`, not guarded, on a host whose
+# config says `updates: weekly` (off by default). Nothing else remote is ever automatic (decision 1).
 REMOTE_ORIGINS = OPERATOR_ORIGINS | frozenset({"incident"})
+
+
+def host_updates_weekly(alias: str | None) -> bool:
+    """3B §10: the operator turned the weekly pass on for this host (`multi_host.hosts[].updates: weekly`, default off)."""
+    if not alias:
+        return False
+    return any(entry.ssh == alias and getattr(entry, "updates", "off") == "weekly" for entry in config.MULTI_HOST.hosts)
 
 
 def _remote_step_guarded(step) -> bool:
@@ -215,14 +223,34 @@ def decide_runbook(
 
 def _decide_remote(runbook, origin: str, computed_risk: str, pairs, autonomy) -> RunbookDecision:
     """A runbook on another host: the local tiers and direct-request rules (decision 1), with three differences. Only a
-    person or an incident card may ask; a network-guarded target is refused outright (AdGuard's update exception is 3B); and
-    nothing is ever automatic, R0 included."""
+    person or an incident card may ask; a network-guarded target is refused, except AdGuard's update through a card, as
+    locally (3B §2.4); and nothing is automatic except the one rule below.
+
+    The one remote automatic rule (3B §10, second review): origin `zoidberg`, only `update.canary` steps, no guarded
+    target, on a host whose config says `updates: weekly`."""
     host = runbooks.runbook_host(runbook)
+    if origin == "zoidberg":
+        if not all(step.type == "update.canary" for step in runbook.steps):
+            return RunbookDecision(False, False, False, computed_risk, f"zoidberg may not act on another host ({host}) except to update",
+                                   pairs)
+        if any(_remote_step_guarded(step) for step in runbook.steps):
+            return RunbookDecision(False, False, False, computed_risk, "network-guarded services are never automatic",
+                                   pairs)
+        if not host_updates_weekly(host):
+            return RunbookDecision(False, False, False, computed_risk, f"the weekly pass is off for {host}", pairs)
+        return RunbookDecision(True, False, True, computed_risk,
+                               f"{computed_risk}: the weekly pass, turned on for {host}", pairs)
     if origin not in REMOTE_ORIGINS:
         return RunbookDecision(False, False, False, computed_risk, f"{origin} may not act on another host ({host})", pairs)
-    if any(runbooks.STEP_TYPES[step.type].risk != "R0" and _remote_step_guarded(step) for step in runbook.steps):
-        return RunbookDecision(False, False, False, computed_risk,
-                               "network-guarded services on another host are not changed by PE", pairs)
+    for step in runbook.steps:
+        if runbooks.STEP_TYPES[step.type].risk == "R0" or not _remote_step_guarded(step):
+            continue
+        guarded_update = (step.type == "update.canary" and origin not in DIRECT_RUNBOOK_ORIGINS
+                          and actions.guarded_update_allowed(str(step.params.get("stack", "")),
+                                                             str(step.params.get("service", ""))))
+        if not guarded_update:
+            return RunbookDecision(False, False, False, computed_risk,
+                                   "network-guarded services on another host are not changed by PE", pairs)
     if origin in DIRECT_RUNBOOK_ORIGINS:
         if not allows_direct_request(computed_risk, origin, autonomy=autonomy):
             return RunbookDecision(False, False, False, computed_risk, f"{computed_risk}: not directly requestable", pairs)

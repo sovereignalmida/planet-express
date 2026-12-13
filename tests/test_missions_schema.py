@@ -29,14 +29,14 @@ def version(path):
 
 def test_schema_version_is_6_and_fresh_db_has_mission_tables(tmp_path):
     store, _ = make_store(tmp_path)
-    assert SCHEMA_VERSION == 6 and version(store.path) == 6
+    assert SCHEMA_VERSION == 7 and version(store.path) == 7
     assert MISSION_TABLES <= tables(store.path)
 
 
 def test_fresh_db_needs_no_snapshot_marker(tmp_path):
     store = Store(tmp_path / "fresh" / "pe.db")
     store.init()
-    assert version(store.path) == 6
+    assert version(store.path) == 7
 
 
 def test_v5_to_v6_migrates_keeps_data_and_is_idempotent(tmp_path):
@@ -47,12 +47,12 @@ def test_v5_to_v6_migrates_keeps_data_and_is_idempotent(tmp_path):
     write_snapshot_marker(db, now=clock.t)
     store = Store(db, clock=clock)
     store.init()
-    assert version(db) == 6 and MISSION_TABLES <= tables(db)
+    assert version(db) == 7 and MISSION_TABLES <= tables(db)
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM events WHERE kind='preexisting'").fetchone()[0] == 1
     store.init()
     store.init()
-    assert version(db) == 6
+    assert version(db) == 7
 
 
 def test_upgrade_refused_without_marker_and_db_untouched(tmp_path):
@@ -79,13 +79,13 @@ def test_upgrade_refused_with_stale_or_future_or_garbage_marker(tmp_path):
         store.init()
     write_snapshot_marker(db, now=clock.t - (SNAPSHOT_MAX_AGE_S - 1))
     store.init()
-    assert version(db) == 6
+    assert version(db) == 7
 
 
 def test_newer_schema_is_still_refused(tmp_path):
     store, _ = make_store(tmp_path)
     with sqlite3.connect(store.path) as conn:
-        conn.execute("PRAGMA user_version = 7")
+        conn.execute("PRAGMA user_version = 8")
     with pytest.raises(SchemaTooNewError):
         store.init()
 

@@ -870,7 +870,12 @@ def startup_reconcile(store, svc=None) -> dict:
         if row["status"] == "dispatched":
             spec = runbooks.STEP_TYPES.get(row["type"])
             reason = "interrupted: Planet Express restarted mid-step"
-            if row["type"] == "update.canary":
+            remote_step = bool((row.get("params") or {}).get("host"))
+            if row["type"] == "update.canary" and remote_step:
+                # Another host (3B §8): never inspected here. Unknown, held, and settled by that host's next good read.
+                effect = "unknown"
+                reason = f"interrupted: Planet Express restarted mid-step; PE checks it on {row['params']['host']}"
+            elif row["type"] == "update.canary":
                 effect, reason = _reconcile_canary(svc, row)
             else:
                 effect = "not_applied" if spec is not None and spec.risk == "R0" else "unknown"

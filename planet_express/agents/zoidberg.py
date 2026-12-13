@@ -391,19 +391,20 @@ def kept_manual(stacks: list[Path]) -> list[str]:
     return manual
 
 
-def summarize_pass(results: list[dict], manual: list[str] | None = None, limit: int = 3500) -> str:
+def summarize_pass(results: list[dict], manual: list[str] | None = None, limit: int = 3500,
+                   title: str = "Weekly update pass") -> str:
     """The weekly digest, in Telegram HTML: what was updated, how many were already current, what needs a
     person and why, and what is kept manual by design. A pass that does its job quietly looks, from outside,
     exactly like one that did nothing; this is what says which it was."""
     def label(r):
-        return f"{r['stack']}/{r['service']}"
+        return (f"{r['host']}: " if r.get("host") else "") + f"{r['stack']}/{r['service']}"
     esc = TelegramClient.s
     updated = [r for r in results if r["status"] == "updated"]
     current = [r for r in results if r["status"] == "no_change"]
     rolled = [r for r in results if r["status"] == "rolled_back"]
     urgent = [r for r in results if r["status"] in ("rollback_failed", "interrupted")]
     needs = [r for r in results if r["status"] not in ("updated", "no_change", "rolled_back", "rollback_failed", "interrupted")]
-    lines = [f"🛰 <b>Weekly update pass</b>: {len(results)} services checked"]
+    lines = [f"🛰 <b>{esc(title)}</b>: {len(results)} services checked"]
     lines.append(f"✅ <b>Updated ({len(updated)}):</b> " + (", ".join(esc(label(r)) for r in updated[:12])
                  + (f" and {len(updated) - 12} more" if len(updated) > 12 else "") if updated else "nothing was newer"))
     lines.append(f"✔️ <b>Already on the latest:</b> {len(current)}")
@@ -467,6 +468,81 @@ def run_update_pass(tg: TelegramClient | None = None, dry_run: bool = False,
             tg.send(summarize_pass(results, kept_manual(stacks)))
         except Exception:
             log.exception("could not send the weekly update digest")
+    return results
+
+
+# ── other hosts (multi-host 3B, docs/designs/multi-host-level-3b.md §10) ─────────────────────────────────────────────────
+REMOTE_BIND_TIMEOUT_SECONDS = 60.0
+
+
+def weekly_hosts() -> list[str]:
+    """The aliases the operator turned the weekly pass on for (`updates: weekly`), in config order. Off by default."""
+    return [entry.ssh for entry in config.MULTI_HOST.hosts
+            if entry.ssh and entry.docker and getattr(entry, "updates", "off") == "weekly"]
+
+
+def remote_services(alias: str) -> list[tuple[str, str, str]]:
+    """(project, service, container) PE would update on `alias`, from the collector's last read of it: running compose
+    containers whose project is one PE acts on, minus network-guarded names (never automatic) and `EXCLUDE_SERVICES`. The binding,
+    at the time of each update, checks everything again live; a service that fails the reference rule is skipped there."""
+    from planet_express.execution import remote
+    from planet_express.integrations import ssh_act
+    out: set[tuple[str, str, str]] = set()
+    for c in (remote.host_record(alias) or {}).get("containers") or []:
+        labels = c.get("labels") or {}
+        project, service, name = (labels.get(remote.COMPOSE_LABEL + "project"),
+                                  labels.get(remote.COMPOSE_LABEL + "service"), c.get("name"))
+        if not (isinstance(project, str) and isinstance(service, str) and isinstance(name, str)):
+            continue
+        if not ssh_act.PROJECT_RE.fullmatch(project) or not ssh_act.NAME_RE.fullmatch(service):
+            continue
+        if actions.is_network_guarded(project, service) or (project, service) in EXCLUDE_SERVICES:
+            continue
+        if c.get("state") != "running":
+            continue          # `up -d` would start it: a container someone stopped stays stopped (3B review)
+        out.add((project, service, name))
+    return sorted(out)
+
+
+def run_remote_update_pass(state, commands, *, sleep=time.sleep) -> list[dict]:
+    """The weekly pass on each `weekly` host, after this host's: one host's slot at a time (`zoidberg-weekly`), its
+    services one at a time with the usual gap. A host whose slot is busy is skipped for the week and said in the report.
+    Every update is an `update.canary` decided by `policy._decide_remote`'s one automatic rule."""
+    results: list[dict] = []
+    owner = "zoidberg-weekly"
+    for alias in weekly_hosts():
+        if not state.try_begin_host_mutation(alias, owner):
+            results.append({"host": alias, "stack": "*", "service": "*", "status": "skipped",
+                            "reason": f"{alias} was busy; next week's pass tries again"})
+            continue
+        try:
+            for project, service, container in remote_services(alias):
+                base = {"host": alias, "stack": project, "service": service}
+                try:
+                    runbook = commands.build_remote_runbook("update.canary", alias, stack=project, service=service,
+                                                            container=container, timeout=REMOTE_BIND_TIMEOUT_SECONDS)
+                except (actions.TargetError, ValueError) as exc:
+                    commands.record_event("canary.ineligible", stack=project, service=service, host=alias,
+                                          reason=str(exc)[:300], requested_via="zoidberg")
+                    results.append(base | {"status": "skipped", "reason": str(exc)[:300]})
+                    continue
+                result = commands.run_automatic(runbook, origin="zoidberg", target_key=commands.remote_target_key(runbook))
+                step = (result.steps or [None])[0]
+                status, reason = _classify(step, result)
+                outputs = (step or {}).get("output") or {}
+                entry = base | {"status": status, "reason": reason,
+                                "old_id": outputs.get("old_image_id"), "new_id": outputs.get("new_image_id")}
+                if status in ("updated", "rolled_back", "rollback_failed", "interrupted"):
+                    _log_update_history({"ts": datetime.now(timezone.utc).isoformat(), **base,
+                                         "old_id": entry["old_id"], "new_id": entry["new_id"],
+                                         "status": status, "reason": reason})
+                results.append(entry)
+                sleep(INTER_SERVICE_DELAY_SECONDS)
+        except Exception as exc:  # noqa: BLE001 -- one host's failure never stops the next host's pass
+            log.exception(f"Zoidberg's pass on {alias} crashed")
+            results.append({"host": alias, "stack": "*", "service": "*", "status": "error", "reason": str(exc)[:300]})
+        finally:
+            state.end_host_mutation(alias, owner)
     return results
 
 

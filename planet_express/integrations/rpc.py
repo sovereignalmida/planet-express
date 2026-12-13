@@ -428,6 +428,23 @@ def build_core_handlers(
             step, rest["host"], stack=rest.get("stack"), container=rest.get("container"), operator=rest["operator"],
             origin="dashboard-direct", elevated=elevated, timeout=REMOTE_RPC_SECONDS - 1))
 
+    def update_propose(params):
+        """The drawer's UPDATE (3B §9): an approval card for one service's canary update, here or on another host. Always a
+        card (origin `dashboard`), never a direct run; Core does every check."""
+        if not isinstance(params, dict):
+            raise RpcError("Invalid params", "bad_request")
+        keys = {"stack": 64, "service": 255, "operator": 32} | ({"host": 64} if "host" in params else {})
+        _params(params, keys)
+        auth_params({"operator": params["operator"]})
+        if params["operator"] == "?":
+            raise RpcError("Invalid operator", "bad_request")
+        names = [params[key] for key in ("host", "stack", "service") if key in params]
+        if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", value or "") is None for value in names):
+            raise RpcError("Invalid name", "bad_request")
+        return asdict(commands.propose_update(params["stack"], params["service"], host=params.get("host"),
+                                              requested_via="dashboard", requested_by=params["operator"],
+                                              timeout=REMOTE_RPC_SECONDS - 2))
+
     def container(params):
         _params(params, {"stack": 255, "service": 255})
         # One budget for the whole call: resolution, facts and stats share the 4s, so the reply
@@ -748,7 +765,7 @@ def build_core_handlers(
         _params(params, {})
         return [
             {"execution_id": row["execution_id"], "step_n": row["step_n"],
-             "stack": row["stack"], "service": row["service"],
+             "stack": row["stack"], "service": row["service"], "host": row.get("host"),
              "held": window_held(row),
              "old_image_id": row["old_image_id"], "image_reference": row["image_reference"],
              "recorded_at": _iso(row["created_at"]),
@@ -1055,7 +1072,7 @@ def build_core_handlers(
 
     handlers = {"logs.tail": logs, "approval.get": approval_get, "record.list": record_list, "needs.list": needs_list,
             "approval.list_recent": approval_recent, "action.request": request_action, "query.container": container,
-            "action.remote": request_remote,
+            "action.remote": request_remote, "update.propose": update_propose,
             "scan.start": scan_start,
             "pipeline.status": pipeline_status_get,
             "proposal.create": propose, "proposal.list_pending": pending,

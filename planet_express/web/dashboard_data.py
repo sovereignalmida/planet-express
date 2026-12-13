@@ -32,6 +32,7 @@ from planet_express.core.state_models import (
     ServiceObservation,
     UpdateHistory,
 )
+from planet_express.execution import actions
 from planet_express.execution.actions import is_ingress_stack
 
 log = logging.getLogger("planetexpress.dashboard_data")
@@ -1394,6 +1395,11 @@ def attach_launch_links(services: dict, launch_urls: dict, widget_containers=fro
             # Always present, so a row that never gets an icon still fills the same frame and
             # the column of names stays aligned.
             member["mono"] = icon_monogram(member.get("service") or "")
+            # 3B: UPDATE (a card) for every service PE may update: not network-guarded, except AdGuard (as `/update`).
+            stack_name, service_name = str(stack.get("name") or ""), str(member.get("service") or "")
+            member["updatable"] = bool(service_name) and (
+                not actions.is_network_guarded(stack_name, service_name)
+                or actions.guarded_update_allowed(stack_name, service_name))
             count += links["launchable"]
         stack["launchable"] = count
         # Whether `compose.down_stack` is even the right action here. An ingress stack (the

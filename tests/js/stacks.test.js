@@ -181,6 +181,25 @@ const step = (status, extra = {}) => ({ n: 1, type: "service.restart", status, e
   assert.match(window.went || "", /^\/login\?next=/);
   posted.splice(0);
 
+  // UPDATE (3B) asks for a card, here or on another host, and says what became of the request.
+  answer = () => ({ ok: true, created: true, approval_id: "a1", reason: "awaiting approval" });
+  const upd = control("data-svc-update", { svcUpdate: "", host: "casalab", stack: "arr4k", service: "sonarr4k" });
+  await click(upd);
+  await click(control("data-svc-update", { svcUpdate: "", stack: "money", service: "actual_server" }));
+  assert.deepStrictEqual(posted.splice(0), ["/api/hosts/casalab/updates/arr4k/sonarr4k", "/api/updates/money/actual_server"]);
+  assert.match(upd.parentElement.live.textContent, /^card proposed/);
+  assert.strictEqual(upd.parentElement.live.dataset.level, "ok");
+  assert.strictEqual(upd.disabled, false);
+  answer = () => ({ ok: false, created: false, approval_id: null, reason: "x@sha256:1 is not a canary-eligible image reference" });
+  const pinned = control("data-svc-update", { svcUpdate: "", host: "casalab", stack: "arr4k", service: "pinned" });
+  await click(pinned);
+  assert.match(pinned.parentElement.live.textContent, /^not updatable · .*canary-eligible/);
+  answer = () => ({ ok: true, created: false, approval_id: "a1", reason: "already awaiting approval" });
+  const twice = control("data-svc-update", { svcUpdate: "", stack: "money", service: "actual_server" });
+  await click(twice);
+  assert.strictEqual(twice.parentElement.live.textContent, "an update is already awaiting approval");
+  posted.splice(0);
+
   // DOWN asks first, and a refusal posts nothing.
   window.confirm = () => false;
   await click(control("data-stack-act", { stackAct: "down", stack: "arr4k", host: "casalab" }));

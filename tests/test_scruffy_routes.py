@@ -1709,6 +1709,13 @@ def test_the_other_hosts_stacks_open_the_same_drawer_with_their_host_on_every_co
     guarded = guarded[:guarded.index("</template>")]
     assert "data-stack-act" not in guarded and "data-svc-restart" not in guarded and ">guarded<" in guarded
     assert "ATTENTION 0" in html                                                   # all healthy here
+    # 3B: UPDATE (a card) on a compose row PE may update, AdGuard's included; a plain container has none.
+    assert ('data-svc-update data-host="casalab"\n                            data-stack="arr4k" data-service="sonarr4k"'
+            in arr4k)
+    assert "data-svc-update" in guarded and "data-svc-update" not in plain
+    money = html[html.index('data-drawer-for="money"'):]
+    money = money[:money.index("</template>")]
+    assert 'data-svc-update\n                            data-stack="money" data-service="actual_server"' in money
 
 
 def test_a_remote_row_without_a_service_label_gets_no_compose_restart(tmp_path, monkeypatch):
@@ -2667,3 +2674,37 @@ def test_remote_controls_need_csrf_and_a_session():
     stranger, rpc2, _ = make_client()
     assert stranger.post("/api/hosts/casalab/stacks/arr4k/up").status_code == 401
     assert not [c for c in rpc.calls + rpc2.calls if c[0] == "action.remote"]
+
+
+# ── 3B: the drawer's UPDATE asks Core for a card ─────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("path, params", [
+    ("/api/updates/money/actual", {"stack": "money", "service": "actual"}),
+    ("/api/hosts/casalab/updates/arr4k/sonarr4k", {"stack": "arr4k", "service": "sonarr4k", "host": "casalab"}),
+])
+def test_update_asks_core_for_a_card(path, params):
+    client, rpc, now = make_client()
+    login(client, now)
+    rpc.results["update.propose"] = {"ok": True, "approval_id": "a" * 12, "created": True, "reason": "awaiting approval"}
+    response = client.post(path, data={"csrf_token": csrf(client)})
+    assert response.status_code == 200 and response.json["created"] is True
+    assert ("update.propose", {**params, "operator": "alice"}) in rpc.calls
+    assert ("update.propose", casa_scruffy.REMOTE_RPC_SECONDS) in rpc.timeouts
+
+
+@pytest.mark.parametrize("path", ["/api/updates/a;b/x", "/api/updates/-x/y", "/api/hosts/-oProxy/updates/a/b",
+                                  "/api/updates/money"])
+def test_update_refuses_names_it_cannot_use(path):
+    client, rpc, now = make_client()
+    login(client, now)
+    assert client.post(path, data={"csrf_token": csrf(client)}).status_code == 404
+    assert not [c for c in rpc.calls if c[0] == "update.propose"]
+
+
+def test_update_needs_csrf_and_a_session():
+    client, rpc, now = make_client()
+    login(client, now)
+    assert client.post("/api/updates/money/actual").status_code == 400
+    stranger, rpc2, _ = make_client()
+    assert stranger.post("/api/hosts/casalab/updates/arr4k/sonarr4k").status_code == 401
+    assert not [c for c in rpc.calls + rpc2.calls if c[0] == "update.propose"]

@@ -65,7 +65,16 @@ def ddl_v6() -> str:
         ddl += _memory_schema.DDL
     return ddl
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
+# v7 (multi-host 3B, docs/designs/multi-host-level-3b.md §7): a rollback window knows its host (NULL is this host) and the
+# hold tag PE set there for the old image, and when that tag was removed.
+_V7_ROLLBACK_COLUMNS = (("host", "TEXT"), ("hold_tag", "TEXT"), ("hold_released_at", "REAL"), ("hold_note", "TEXT"))
+
+
+def _v7_ddl(conn: sqlite3.Connection) -> str:
+    have = {row[1] for row in conn.execute("PRAGMA table_info(rollback_candidates)").fetchall()}
+    return "".join(f"ALTER TABLE rollback_candidates ADD COLUMN {name} {kind};\n"
+                   for name, kind in _V7_ROLLBACK_COLUMNS if name not in have)
 EVENT_RETENTION_SECONDS = 90 * 24 * 3600
 AUTH_MAX_FAILURES = 3
 AUTH_LOCK_SECONDS = 900
@@ -485,6 +494,8 @@ class Store:
                 cutover.pop("already", None)
                 if conn.execute("PRAGMA user_version").fetchone()[0] == 5:
                     self._migrate_5_to_6(conn)
+                if conn.execute("PRAGMA user_version").fetchone()[0] == 6:
+                    self._migrate_6_to_7(conn)
                 if entry_version >= 5:
                     # Preserve the old idempotent repair behaviour for a v5/v6 database. A v6 database made before
                     # slice 3d first gets its sessions table rebuilt (state, releasable uids).
@@ -514,10 +525,11 @@ class Store:
     @staticmethod
     def _create_fresh(conn: sqlite3.Connection) -> None:
         try:
-            conn.executescript(
-                f"BEGIN IMMEDIATE;\n{_SCHEMA_V5}\n{ddl_v6()};\n"
-                f"PRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
-            )
+            conn.executescript(f"BEGIN IMMEDIATE;\n{_SCHEMA_V5}\n{ddl_v6()};\n")
+            for name, kind in _V7_ROLLBACK_COLUMNS:
+                conn.execute(f"ALTER TABLE rollback_candidates ADD COLUMN {name} {kind}")
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
@@ -547,7 +559,24 @@ class Store:
                 conn.execute("ROLLBACK")
                 return
             _execute_ddl(conn, ddl_v6())
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("PRAGMA user_version = 6")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+
+    def _migrate_6_to_7(self, conn: sqlite3.Connection) -> None:
+        """Transactional v6 -> v7: the rollback window's host and hold-tag columns (3B). Re-reads the version under the
+        write lock, as 5 -> 6 does; an existing row is a window on this host (host NULL)."""
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= 7:
+                conn.execute("ROLLBACK")
+                return
+            for statement in filter(None, _v7_ddl(conn).splitlines()):
+                conn.execute(statement)
+            conn.execute("PRAGMA user_version = 7")
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -1801,14 +1830,16 @@ class Store:
     def open_rollback_candidate(
         self, execution_id: str, step_n: int, *, stack: str, service: str,
         image_reference: str, old_image_id: str, expires_at: float,
+        host: str | None = None, hold_tag: str | None = None,
     ) -> None:
+        """`host` None is this host. A window on another host carries the hold tag PE sets there (3B §7)."""
         with self._write() as conn:
             conn.execute(
                 "INSERT INTO rollback_candidates "
-                "(execution_id,step_n,stack,service,image_reference,old_image_id,created_at,expires_at) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "(execution_id,step_n,stack,service,image_reference,old_image_id,created_at,expires_at,host,hold_tag) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (execution_id, step_n, stack, service, image_reference, old_image_id,
-                 self._clock(), expires_at),
+                 self._clock(), expires_at, host, hold_tag),
             )
 
     def hold_rollback_candidate(self, execution_id: str, step_n: int) -> bool:
@@ -1875,12 +1906,31 @@ class Store:
         return [dict(row) for row in rows]
 
     def any_open_rollback_candidate(self, now: float) -> bool:
-        # Deliberately do not catch sqlite/read errors: prune callers must fail closed.
+        """An open window on THIS host. A window on another host keeps its image there with a hold tag; this host's prune
+        cannot touch it, so it does not block it (3B §7). Deliberately do not catch sqlite/read errors: prune callers must
+        fail closed."""
         with self._connect() as conn:
             return conn.execute(
-                "SELECT 1 FROM rollback_candidates WHERE closed_at IS NULL AND expires_at>? LIMIT 1",
+                "SELECT 1 FROM rollback_candidates WHERE closed_at IS NULL AND expires_at>? AND host IS NULL LIMIT 1",
                 (now,),
             ).fetchone() is not None
+
+    def remote_holds_to_release(self, alias: str, now: float) -> list[dict]:
+        """Windows on `alias` that have ended (closed, or lapsed) whose hold tag is still on the host."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM rollback_candidates WHERE host=? AND hold_tag IS NOT NULL AND hold_released_at IS NULL "
+                "AND (closed_at IS NOT NULL OR expires_at<=?) ORDER BY created_at", (alias, now),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_hold_released(self, execution_id: str, step_n: int, *, note: str) -> bool:
+        with self._write() as conn:
+            return conn.execute(
+                "UPDATE rollback_candidates SET hold_released_at=?, hold_note=? "
+                "WHERE execution_id=? AND step_n=? AND hold_released_at IS NULL",
+                (self._clock(), note[:300], execution_id, step_n),
+            ).rowcount == 1
 
     # ── dashboard authentication ────────────────────────────────────────────
     #   3 failures for an operator or an IP within 15 min ──► lock that key until

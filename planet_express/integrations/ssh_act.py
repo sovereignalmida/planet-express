@@ -21,6 +21,7 @@ import shlex
 import subprocess
 from collections.abc import Callable
 
+from planet_express.execution.runbook import IMAGE_REFERENCE_MAX, IMAGE_REFERENCE_PATTERN
 from planet_express.integrations import ssh_hosts
 
 TIMEOUT_EXIT = 124
@@ -29,14 +30,20 @@ MAX_OUTPUT = ssh_hosts.MAX_OUTPUT
 MAX_COMPOSE_FILES = 8
 
 READ_TIMEOUT_S = 20
-SERVICE_TIMEOUT_S = 120       # restart / start / stop / docker restart
+SERVICE_TIMEOUT_S = 120       # restart / start / stop / docker restart / tag / up -d --pull never <service>
 STACK_TIMEOUT_S = 300         # up -d / down
+PULL_TIMEOUT_S = 600          # pull <service> (as the local canary)
 
 # The variable parts of a shape. None may start with "-", so none can be read as an option.
 PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")                 # Compose's own project-name rule
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")            # a service or container name
 PATH_RE = re.compile(r"/[A-Za-z0-9._/@+-]{1,1023}")
 ID_RE = re.compile(r"[0-9a-f]{64}")
+# 3B: the one reference pattern a canary may move (runbook.IMAGE_REFERENCE_PATTERN, the same one the local step uses), and
+# PE's own hold tags. A hold tag is the only repository `docker image rm` may name: PE removes nothing else on a host.
+REFERENCE_RE = re.compile(IMAGE_REFERENCE_PATTERN)
+HOLD_RE = re.compile(r"pe-hold/[a-z0-9]+(?:-[a-z0-9]+)*:[0-9a-f]{8}")
+HOLD_NAME_MAX = 128
 
 # Fixed formats. Neither reads .Config.Env (it holds secrets); labels are filtered to com.docker.compose.* when parsed.
 INFO_FORMAT = "{{json .ID}}"
@@ -46,7 +53,8 @@ INFO_FORMAT = "{{json .ID}}"
 INSPECT_FORMAT = ('{"id":{{json .ID}},"name":{{json .Name}},"state":{{json .State.Status}},'
                   '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
                   '"restarts":{{json .RestartCount}},"started":{{json .State.StartedAt}},"image":{{json .Image}},'
-                  '"labels":{{json .Config.Labels}}}')
+                  '"labels":{{json .Config.Labels}},"config_image":{{json .Config.Image}}}')
+IMAGE_ID_FORMAT = "{{json .Id}}"
 
 SERVICE_VERBS = ("restart", "start", "stop")
 
@@ -74,6 +82,26 @@ def _compose_tail(argv: list[str]) -> list[str] | None:
     return argv[i:]
 
 
+def is_reference(value: str) -> bool:
+    """An image reference a canary may move: `runbook.IMAGE_REFERENCE_PATTERN` (it cannot start with "-"), no "..", length
+    bounded. The same rule as `actions.is_canary_reference`."""
+    return (isinstance(value, str) and 3 <= len(value) <= IMAGE_REFERENCE_MAX and ".." not in value
+            and bool(REFERENCE_RE.fullmatch(value)))
+
+
+def hold_tag(project: str, service: str, execution_id: str) -> str:
+    """`pe-hold/<project>-<service>:<exec8>`: keeps a canary's old image on that host until its window closes (3B §6)."""
+    name = re.sub(r"[^a-z0-9]+", "-", f"{project}-{service}".lower()).strip("-")[:HOLD_NAME_MAX].strip("-") or "service"
+    tag = f"pe-hold/{name}:{execution_id[:8].lower()}"
+    if not HOLD_RE.fullmatch(tag):
+        raise ValueError("cannot build a hold tag for this run")
+    return tag
+
+
+def is_hold(value: str) -> bool:
+    return isinstance(value, str) and len(value) <= HOLD_NAME_MAX + 18 and bool(HOLD_RE.fullmatch(value))
+
+
 def classify(argv: list[str]) -> str | None:
     """'read' or 'act' for an allowed argv, None for anything else. The whole table is here."""
     if not isinstance(argv, list) or not argv or not all(isinstance(part, str) for part in argv):
@@ -88,6 +116,16 @@ def classify(argv: list[str]) -> str | None:
         return "read"
     if len(argv) == 3 and argv[:2] == ["docker", "restart"] and ID_RE.fullmatch(argv[2]):
         return "act"
+    # 3B, the canary: what a reference (or PE's hold tag) resolves to; point a reference or a hold tag at one image ID;
+    # remove one of PE's own hold tags (never -f, never another repository).
+    if (len(argv) == 6 and argv[:5] == ["docker", "image", "inspect", "--format", IMAGE_ID_FORMAT]
+            and (is_reference(argv[5]) or is_hold(argv[5]))):
+        return "read"
+    if (len(argv) == 4 and argv[:2] == ["docker", "tag"] and ID_RE.fullmatch(argv[2])
+            and (is_reference(argv[3]) or is_hold(argv[3]))):
+        return "act"
+    if len(argv) == 4 and argv[:3] == ["docker", "image", "rm"] and is_hold(argv[3]):
+        return "act"
     tail = _compose_tail(argv)
     if tail is None:
         return None
@@ -98,6 +136,14 @@ def classify(argv: list[str]) -> str | None:
     if len(tail) == 2 and tail[0] in SERVICE_VERBS and NAME_RE.fullmatch(tail[1]):
         return "act"
     if tail == ["up", "-d"] or tail == ["down"]:
+        return "act"
+    # 3B: compose's resolved config for ONE service (only its image is ever read from it: it also prints the environment),
+    # its pull, and its recreate from the image already on the host.
+    if len(tail) == 4 and tail[:3] == ["config", "--format", "json"] and NAME_RE.fullmatch(tail[3]):
+        return "read"
+    if len(tail) == 2 and tail[0] == "pull" and NAME_RE.fullmatch(tail[1]):
+        return "act"
+    if len(tail) == 5 and tail[:4] == ["up", "-d", "--pull", "never"] and NAME_RE.fullmatch(tail[4]):
         return "act"
     return None
 

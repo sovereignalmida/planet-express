@@ -202,6 +202,25 @@ class HostEntry(BaseModel):
     # only source of the link: beszel stores none, and a link is exactly the field we would
     # not want a remote host able to set.
     link: str | None = None
+    # 3B (docs/designs/multi-host-level-3b.md §10): whether this host's eligible services join the weekly canary pass.
+    # Off by default: updates on another host come through an approval card until the operator turns this on.
+    updates: Literal["off", "weekly"] = "off"
+
+    @field_validator("updates", mode="before")
+    @classmethod
+    def _yaml_off(cls, v):
+        # YAML 1.1 reads a bare `off` as false (PyYAML safe_load): take it as "off"; a bare `on`/true is not a schedule.
+        if v is False:
+            return "off"
+        if v is True:
+            raise ValueError('updates is "off" or "weekly" (a bare on/yes/true is not a schedule)')
+        return v
+
+    @model_validator(mode="after")
+    def _updates_need_docker(self) -> "HostEntry":
+        if self.updates == "weekly" and (not self.ssh or not self.docker):
+            raise ValueError(f"{self.name}: updates: weekly needs an ssh alias and docker: true")
+        return self
 
     @field_validator("system_id")
     @classmethod

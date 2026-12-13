@@ -379,6 +379,8 @@ STEP_TYPES: dict[str, StepType] = {
         ServiceParams, ServiceBinding, "R2", "automatic",
         {"image_reference": ImageReference, "old_image_id": ImageId, "new_image_id": ImageId},
         {}, "service",
+        # 3B (docs/designs/multi-host-level-3b.md): the same step on another host, with a hold tag for the old image.
+        remote_params=RemoteServiceParams, remote_binding=RemoteServiceBinding,
     ),
     # R3: writing a compose file is as consequential as a unit action, and it is the only step that
     # changes what a stack *is* rather than what it is doing (design §4.6).

@@ -67,6 +67,11 @@ class Container:
     started: str
     image: str
     labels: dict
+    config_image: str = ""     # `.Config.Image`: the reference it was created from (3B, the canary's reference)
+
+    @property
+    def image_id(self) -> str:
+        return actions.normalize_image_id(self.image)
 
     @property
     def project(self) -> str | None:
@@ -180,8 +185,35 @@ class RemoteDocker:
             id=str(data.get("id") or ""), name=str(data.get("name") or "").lstrip("/"),
             state=str(data.get("state") or "unknown"), health=str(data.get("health") or "none"),
             restarts=restarts if isinstance(restarts, int) else 0, started=str(data.get("started") or ""),
-            image=str(data.get("image") or ""), labels=labels,
+            image=str(data.get("image") or ""), labels=labels, config_image=str(data.get("config_image") or "").strip(),
         )
+
+    def image_id(self, ref: str) -> str | None:
+        """What a reference (or one of PE's hold tags) resolves to on that host, bare hex; None when it does not exist."""
+        rc, out, err = self._run(self.alias, ["docker", "image", "inspect", "--format", ssh_act.IMAGE_ID_FORMAT, ref],
+                                 timeout=self._timeout(ssh_act.READ_TIMEOUT_S))
+        if rc == ssh_act.TIMEOUT_EXIT:
+            raise actions.TargetTimeout(f"{self.alias} slow, retry")
+        if rc != 0:
+            if "no such image" in (err or "").lower() or "no such object" in (err or "").lower():
+                return None
+            kind = RemoteUnreachable if rc == 255 else RemoteError
+            raise kind(f"could not read the image {ref} on {self.alias}: {_clip(err) or f'exit {rc}'}")
+        try:
+            value = json.loads(out.strip().splitlines()[0])
+        except (ValueError, IndexError):
+            value = None
+        image_id = actions.normalize_image_id(value) if isinstance(value, str) else ""
+        if not ssh_act.ID_RE.fullmatch(image_id):
+            raise RemoteError(f"unreadable image ID for {ref} on {self.alias}")
+        return image_id
+
+    def compose_image(self, project: str, files: list[str], working_dir: str, service: str) -> str | None:
+        """The image compose configures for exactly this service. `config --format json` also prints the environment, which
+        can hold secrets: only `services.<service>.image` is read, and nothing else of it is logged, kept or returned."""
+        out = self._read(self.compose(project, files, "config", "--format", "json", service, working_dir=working_dir),
+                         f"the compose config of {project}/{service}")
+        return actions.compose_configured_image(out, service)
 
     def file_hashes(self, files: list[str]) -> list[str]:
         out = self._read(["sha256sum", "--", *files], "the compose files")
@@ -291,6 +323,32 @@ def _guarded(project: str, service: str) -> bool:
     return actions.is_network_guarded(project, service)
 
 
+def _guarded_update_ok(project: str, service: str) -> bool:
+    """The guard's one exception, as locally (`actions.guarded_update_allowed`): an approved update of AdGuard."""
+    return actions.guarded_update_allowed(project, service)
+
+
+def canary_reference(docker: RemoteDocker, binding: dict, container: Container | None = None) -> str:
+    """The reference a canary on another host moves, by the local rule (3B §3, step 2): the container's own `.Config.Image`,
+    equal to what compose configures for exactly this service, and a mutable tag (`is_canary_reference`)."""
+    container = container or docker.inspect(binding["container_id"])
+    if container is None:
+        raise RemoteError(f"{binding['container']} no longer exists")
+    reference = container.config_image
+    if not reference:
+        raise RemoteError(f"cannot read the image reference of {binding['container']}")
+    configured = docker.compose_image(binding["project"], binding["config_files"], binding["working_dir"],
+                                      binding["service"])
+    if configured is None:
+        raise RemoteError(f"compose configures no image for {binding['project']}/{binding['service']} (built locally?)")
+    if configured != reference:
+        raise RemoteError(f"{binding['container']} runs {reference}, but compose configures {configured} for "
+                          f"{binding['project']}/{binding['service']}")
+    if not actions.is_canary_reference(reference) or not ssh_act.is_reference(reference):
+        raise RemoteError(f"{reference} is not a canary-eligible image reference (digest-pinned?)")
+    return reference
+
+
 # ── binding (proposal) ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _compose_identity(container: Container, alias: str) -> tuple[str, list[str], str]:
@@ -311,8 +369,9 @@ def _compose_identity(container: Container, alias: str) -> tuple[str, list[str],
 
 
 def bind_service(alias: str, container_name: str, *, for_mutation: bool = True,
-                 docker: RemoteDocker | None = None) -> dict:
-    """A RemoteServiceBinding for one Compose container on another host, read live."""
+                 docker: RemoteDocker | None = None, allow_guarded_update: bool = False) -> dict:
+    """A RemoteServiceBinding for one Compose container on another host, read live. `allow_guarded_update` is the AdGuard
+    exception, for a person's `update.canary` card only (3B §2.4, as `actions.resolve_target` locally)."""
     expected = _expected_engine(alias)
     docker = docker or RemoteDocker(alias)
     _check_engine(docker, expected)
@@ -321,7 +380,7 @@ def bind_service(alias: str, container_name: str, *, for_mutation: bool = True,
         raise RemoteError(f"{container_name} does not exist on {alias}")
     project, files, working_dir = _compose_identity(container, alias)
     service = container.service
-    if for_mutation and _guarded(project, service):
+    if for_mutation and _guarded(project, service) and not (allow_guarded_update and _guarded_update_ok(project, service)):
         raise RemoteError(f"{project}/{service} is network-guarded: PE does not change it")
     if service not in docker.services(project, files, working_dir):
         raise RemoteError(f"{project} on {alias} no longer declares {service}")
@@ -391,7 +450,8 @@ def bind_container(alias: str, container_name: str, *, docker: RemoteDocker | No
 
 # ── re-check (before acting) ─────────────────────────────────────────────────────────────────────────────────────────────
 
-def recheck_service(docker: RemoteDocker, binding: dict, *, for_mutation: bool) -> Container:
+def recheck_service(docker: RemoteDocker, binding: dict, *, for_mutation: bool,
+                    allow_guarded_update: bool = False) -> Container:
     _check_engine(docker, binding["host"]["engine_id"])
     container = docker.inspect(binding["container"])
     if container is None:
@@ -404,7 +464,8 @@ def recheck_service(docker: RemoteDocker, binding: dict, *, for_mutation: bool) 
         raise RemoteError(f"the compose files of {binding['project']} changed since approval")
     if container.environment_file:
         raise RemoteError(f"{binding['container']} was started with an explicit env file; PE does not act on it")
-    if for_mutation and _guarded(binding["project"], binding["service"]):
+    if (for_mutation and _guarded(binding["project"], binding["service"])
+            and not (allow_guarded_update and _guarded_update_ok(binding["project"], binding["service"]))):
         raise RemoteError("network-guarded: PE does not change it")
     if compose_digest(docker.file_hashes(binding["config_files"])) != binding["compose_sha256"]:
         raise RemoteError("compose file changed since approval")
@@ -531,6 +592,8 @@ def execute(engine, execution_id: str, n: int, step, params: dict, dispatch):
     def verifying():
         engine.svc._store.set_execution_status(execution_id, "verifying")
 
+    if step.type == "update.canary":
+        return _canary(engine, execution_id, step, docker, clock, dispatch)
     try:
         if step.type in ("service.restart", "service.start", "service.stop", "check.container"):
             container = recheck_service(docker, binding, for_mutation=step.type != "check.container")
@@ -624,6 +687,187 @@ def execute(engine, execution_id: str, n: int, step, params: dict, dispatch):
         return StepOutcome("failed", "applied", f"{project} is up and verified on {alias}, but its container identities "
                                                 f"could not be recorded: {_clip(str(exc))}")
     return StepOutcome("passed", "applied", f"{project} on {alias}: {reason}", output)
+
+
+# ── update.canary on another host (3B) ───────────────────────────────────────────────────────────────────────────────────
+
+class _Lost(Exception):
+    """An act got no answer (ssh 255 or no answer in time): what it did on the host is not known."""
+
+
+def _act_or_lost(docker: RemoteDocker, argv: list[str], timeout: float, what: str) -> str | None:
+    """None when the act succeeded, the failure's words when the host answered no; raises _Lost when it did not answer."""
+    rc, out, err = docker.act(argv, timeout)
+    if rc in (255, ssh_act.TIMEOUT_EXIT):
+        raise _Lost(f"{what} on {docker.alias} got no answer: {_clip(err or out) or f'exit {rc}'}")
+    if rc != 0:
+        return f"{what} failed (exit {rc}): {_clip(err or out)}"
+    return None
+
+
+def _canary_up(docker: RemoteDocker, binding: dict, image_id: str, reference: str, *, inverse: bool) -> str | None:
+    """Point the reference at this exact image and recreate the service from it (`up -d --pull never`). None = done. The
+    tag is checked against the bound container right before it runs, as locally: only the inverse may go on when the
+    container cannot be read (a failed recreate can leave it gone). Raises _Lost."""
+    try:
+        current = docker.inspect(binding["container"])
+        owned = current.config_image if current is not None else None
+    except actions.TargetError as exc:
+        if _no_answer(exc):
+            raise _Lost(f"reading {binding['container']} before tagging got no answer: {_clip(str(exc))}") from None
+        owned = None
+    if not owned:
+        if not inverse:
+            return f"refusing to tag {reference}: cannot read what {binding['container']} runs"
+    elif owned != reference:
+        return f"refusing to tag {reference}: {binding['container']} runs {owned}"
+    failed = _act_or_lost(docker, ["docker", "tag", image_id, reference], ssh_act.SERVICE_TIMEOUT_S, "tagging")
+    if failed:
+        return failed
+    failed = _act_or_lost(docker, docker.compose(binding["project"], binding["config_files"], "up", "-d", "--pull",
+                                                 "never", binding["service"], working_dir=binding["working_dir"]),
+                          ssh_act.SERVICE_TIMEOUT_S, "up -d")
+    if failed:
+        return failed
+    try:
+        deployed = docker.inspect(binding["container"])
+    except actions.TargetError as exc:
+        if _no_answer(exc):
+            raise _Lost(f"reading the deployed image got no answer: {_clip(str(exc))}") from None
+        return f"cannot read the deployed image: {_clip(str(exc))}"
+    if deployed is None:
+        return f"{binding['container']} is gone after up -d"
+    if deployed.image_id != image_id:
+        return f"container runs {deployed.image_id[:12]}, expected {image_id[:12]}"
+    return None
+
+
+def _canary(engine, execution_id: str, step, docker: RemoteDocker, clock: _Clock, dispatch):
+    """The local two-phase canary (engine `_canary`) on another host, plus a hold tag for the old image (3B §6). Each
+    phase is the local one; the differences: the old image is tagged `pe-hold/...` before the pull, so the host's own
+    cleanup cannot remove it, and the inverse runs only if that tag still names the old image. An act with no answer is
+    `unknown`, never retried blind."""
+    from planet_express.execution import engine as engine_mod
+    from planet_express.execution.engine import StepOutcome
+
+    store = engine.svc._store
+    binding, alias = step.binding, step.params["host"]
+    n = dispatch.n
+
+    def refuse(reason: str):
+        return StepOutcome("failed", "not_applied", reason)
+
+    try:
+        container = recheck_service(docker, binding, for_mutation=True, allow_guarded_update=True)
+        reference = canary_reference(docker, binding, container)
+        running_id = container.image_id
+        before_id = docker.image_id(reference)
+    except actions.TargetTimeout as exc:
+        return refuse(f"target not checked: {exc}")
+    except actions.TargetError as exc:
+        return refuse(f"target no longer valid: {_clip(str(exc))}")
+    if not ssh_act.ID_RE.fullmatch(running_id):
+        return refuse(f"cannot read the running image of {binding['container']} on {alias}")
+    hold = ssh_act.hold_tag(binding["project"], binding["service"], execution_id)
+    pre_state = _pre(container, binding["host"]["engine_id"]) | {
+        "phase": "pull_dispatched", "compose_sha256": binding["compose_sha256"], "image_reference": reference,
+        "running_image_id": running_id, "reference_image_id": before_id, "hold_tag": hold, "host": alias}
+    store.open_rollback_candidate(
+        execution_id, n, stack=binding["project"], service=binding["service"], image_reference=reference,
+        old_image_id=running_id, expires_at=engine.svc._clock() + engine_mod.CANARY_CANDIDATE_GRACE_SECONDS,
+        host=alias, hold_tag=hold)
+    try:
+        dispatch(pre_state)
+    except Exception:
+        store.close_rollback_candidate(execution_id, n)
+        raise
+    outputs = {"image_reference": reference, "old_image_id": running_id}
+    # Held unless a return below says otherwise: an unexpected exception keeps the old image (and its hold tag) safe, as
+    # the local canary does.
+    window = "hold"
+    try:
+        try:
+            window = "close"                 # until the recreate: nothing deployed, nothing to keep
+            failed = _act_or_lost(docker, ["docker", "tag", running_id, hold], ssh_act.SERVICE_TIMEOUT_S, "holding the old image")
+            if failed:
+                return StepOutcome("failed", "not_applied", f"could not hold the old image, nothing pulled: {failed}")
+            failed = _act_or_lost(docker, docker.compose(binding["project"], binding["config_files"], "pull",
+                                                         binding["service"], working_dir=binding["working_dir"]),
+                                  ssh_act.PULL_TIMEOUT_S, "pull")
+            if failed:
+                return StepOutcome("failed", "not_applied", f"pull failed: {failed}")
+            new_id = docker.image_id(reference)
+            if not new_id:
+                return StepOutcome("failed", "not_applied", f"cannot read the pulled image on {alias}")
+            store.note_step_progress(execution_id, n, {"phase": "pulled", "pulled_image_id": new_id})
+            outputs["new_image_id"] = new_id
+            if new_id == running_id:
+                return StepOutcome("passed", "not_applied", f"already on the current {reference}", outputs)
+            # Phase 2 deploys exactly what phase 1 resolved: refuse if anything moved during the pull.
+            again = recheck_service(docker, binding, for_mutation=True, allow_guarded_update=True)
+            if canary_reference(docker, binding, again) != reference:
+                return StepOutcome("failed", "not_applied", "the image reference changed during the update")
+        except _Lost as exc:
+            # Nothing was recreated: the hold tag or the pull may have landed, neither changes the running service.
+            return StepOutcome("failed", "not_applied", f"{exc}; nothing was deployed")
+        except actions.TargetError as exc:
+            return StepOutcome("failed", "not_applied", f"{_clip(str(exc))} during the update")
+
+        window = "hold"
+        store.note_step_progress(execution_id, n, {"phase": "deploying"})
+        try:
+            failure = _canary_up(docker, binding, new_id, reference, inverse=False)
+        except _Lost as exc:
+            window = "hold"
+            return StepOutcome("failed", "unknown", f"{exc}; PE checks it on {alias}'s next read", outputs)
+        if failure is None:
+            store.set_execution_status(execution_id, "verifying")
+            ok, reason = _watch(docker, binding["container"], clock, started_after=None, restarts_before=0,
+                                timeout=engine_mod.CANARY_WATCH_SECONDS)
+            if ok:
+                window = "grace"
+                return StepOutcome("passed", "applied",
+                                   f"{reference} on {alias}: {running_id[:12]} → {new_id[:12]}, {reason}", outputs)
+            if ok is None:
+                window = "hold"
+                return StepOutcome("failed", "unknown", f"{reference} deployed on {alias}; {reason}", outputs)
+            failure = f"canary watch failed: {reason}"
+
+        # The inverse, only onto the image PE held: if the hold tag no longer names it, the old image may be gone, and
+        # retagging would point the reference at whatever is left. Say so and stop.
+        store.note_step_progress(execution_id, n, {"phase": "rolling_back"})
+        window = "hold"
+        try:
+            held = docker.image_id(hold)
+        except actions.TargetError as exc:
+            return StepOutcome("failed", "unknown", f"{failure}; could not check the held image: {_clip(str(exc))}",
+                               outputs)
+        if held != running_id:
+            return StepOutcome("failed", "unknown", f"{failure}; the old image is gone from {alias} "
+                                                    f"({hold} {'is missing' if held is None else 'moved'}): roll back by hand",
+                               outputs)
+        try:
+            undone = _canary_up(docker, binding, running_id, reference, inverse=True)
+        except _Lost as exc:
+            return StepOutcome("failed", "unknown", f"{failure}; rolling back: {exc}", outputs)
+        if undone is None:
+            ok, reason = _watch(docker, binding["container"], clock, started_after=None, restarts_before=0,
+                                timeout=engine_mod.CANARY_ROLLBACK_WATCH_SECONDS)
+            if ok:
+                window = "close"
+                return StepOutcome("failed", "not_applied", f"{failure}; rolled back to {running_id[:12]}", outputs)
+            undone = f"the restored image is not stable: {reason}"
+        return StepOutcome("failed", "unknown", f"{failure}; rollback also failed: {undone}", outputs)
+    finally:
+        # The local window rule (engine `_canary`): a clean update keeps the old image for the grace period from when it
+        # landed; anything unknown holds it until a person settles it; everything else closes it. The hold tag on the host
+        # is removed after the window ends, on that host's next good read (`release_holds`).
+        if window == "grace":
+            store.extend_rollback_candidate(execution_id, n, engine.svc._clock() + engine_mod.CANARY_CANDIDATE_GRACE_SECONDS)
+        elif window == "close":
+            store.close_rollback_candidate(execution_id, n)
+        else:
+            store.hold_rollback_candidate(execution_id, n)
 
 
 def _project_states(docker: RemoteDocker, project: str, files: tuple[list[str], str]) -> dict[str, str]:
@@ -746,6 +990,23 @@ def settle_reason(row: dict, docker: RemoteDocker | None = None) -> tuple[str, s
         if docker.engine_id() != pre["engine_id"]:
             return "unknown", f"{alias} now reaches a different Docker engine"
         kind = row["type"]
+        if kind == "update.canary":
+            # What the container runs now, against what PE recorded: the pulled image is applied, the old one is not.
+            binding = row.get("binding") or {}
+            c = docker.inspect(binding.get("container", ""))
+            if c is None:
+                return "unknown", "the container is gone"
+            # The local rule (engine `_reconcile_canary`, Codex T42): only "still on the old image, before any rollback"
+            # settles. A new image that was never watched, or an old one restored and never watched, stays unknown, and
+            # its window stays held for a person.
+            pulled, running = pre.get("pulled_image_id"), pre.get("running_image_id")
+            if pre.get("phase") == "rolling_back":
+                return "unknown", "interrupted while rolling back; the restored image was never watched"
+            if running and c.image_id == running:
+                return "not_applied", f"the new image was never deployed ({running[:12]} still running)"
+            if pulled and c.image_id == pulled:
+                return "unknown", f"it runs the new image {pulled[:12]}, which PE never watched"
+            return "unknown", f"it runs {c.image_id[:12] or 'an unreadable image'}"
         if kind in ("service.restart", "container.restart"):
             c = docker.inspect(pre.get("container_id", ""))
             if c is None:
@@ -789,6 +1050,39 @@ def inverse_binding(row: dict, docker: RemoteDocker | None = None) -> dict:
     """A fresh binding for the inverse of a remote start/stop."""
     params = row["params"]
     return bind_service(params["host"], (row.get("binding") or {})["container"], docker=docker)
+
+
+def release_holds(store, alias: str, *, docker: RemoteDocker | None = None,
+                  announce: Callable[[str], None] | None = None) -> int:
+    """Remove PE's hold tags on `alias` whose rollback window has ended (closed, lapsed or settled). Called after a good
+    collector read of that host, so a host that was not answering is retried on its next one. `docker image rm` of a tag
+    deletes the image only when nothing else uses it, which is the point once the window is over. A tag that is already
+    gone is done; one the host refuses to remove is said once and left (never forced)."""
+    released = 0
+    for row in store.remote_holds_to_release(alias, store._clock()):
+        docker = docker or RemoteDocker(alias)
+        tag = row["hold_tag"]
+        if not ssh_act.is_hold(tag):
+            store.mark_hold_released(row["execution_id"], row["step_n"], note="not a PE hold tag: left alone")
+            continue
+        rc, out, err = docker.act(["docker", "image", "rm", tag], ssh_act.SERVICE_TIMEOUT_S)
+        if rc in (255, ssh_act.TIMEOUT_EXIT):
+            break                                       # no answer: the next good read tries again
+        text = (err or out or "").lower()
+        if rc == 0 or "no such image" in text:
+            store.mark_hold_released(row["execution_id"], row["step_n"], note="removed")
+            released += 1
+            continue
+        if "cannot connect to the docker daemon" in text or "is the docker daemon running" in text:
+            continue                                    # Docker itself is down there: retried on the next good read
+        store.mark_hold_released(row["execution_id"], row["step_n"], note=f"not removed: {_clip(err or out)}")
+        if announce is not None:
+            try:
+                announce(f"PE could not remove its hold tag {tag} on {alias} ({_clip(err or out)}); remove it by hand "
+                         f"if you no longer need the old image")
+            except Exception:  # noqa: BLE001
+                log.warning("could not announce a hold tag left on %s", alias)
+    return released
 
 
 def reconcile_host(store, alias: str, *, docker: RemoteDocker | None = None,

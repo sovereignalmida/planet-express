@@ -127,7 +127,7 @@ def test_the_tables_appear_on_an_existing_database_without_a_schema_bump(tmp_pat
     with sqlite3.connect(store.path) as conn:
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"console_messages", "console_conversations", "reserved_uids"} <= names
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == before == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == before == 7
 
 
 def test_a_newer_plan_supersedes_the_pending_one_and_a_final_status_is_final(tmp_path):

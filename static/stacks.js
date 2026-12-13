@@ -25,7 +25,7 @@
   // and shown again (its buttons held) when the drawer is reopened.
   const POLL_MS = window.peStacksPollMs || 1500;
   const FOLLOW_FOR_MS = 10 * 60 * 1000;
-  const ACTIONS = "[data-stack-act], [data-svc-restart]";
+  const ACTIONS = "[data-stack-act], [data-svc-restart], [data-svc-update]";
   const TERMINAL = new Set(["passed", "failed", "aborted", "interrupted", "rolled_back", "rollback_failed"]);
   const VERB = {
     "service.restart": "restarting", "container.restart": "restarting", "service.start": "starting",
@@ -212,6 +212,35 @@
     }
   }
 
+  // UPDATE (3B): Core answers with a card, not a run. The row's status line says what happened to the request; the
+  // card itself is approved where every card is.
+  async function propose(button, url, what) {
+    const sig = signature(button);
+    if (inflight.has(sig)) return;
+    hold(button, true);
+    say(button, what + "…");
+    show(button, "proposing an update…");
+    try {
+      const { response, data } = await post(url);
+      if (response.status === 401) { toLogin(); return; }
+      if (response.ok && data.ok && data.created) {
+        show(button, "card proposed · approve it in NEEDS YOU or on Telegram", "ok");
+        say(button, what + ": an approval card is waiting.", "ok");
+      } else if (response.ok && data.ok) {
+        show(button, "an update is already awaiting approval", "warn");
+        say(button, what + ": already awaiting approval.", "warn");
+      } else {
+        const reason = data.reason || data.error || declined(response.status, data).label;
+        show(button, "not updatable · " + reason, "warn");
+        say(button, what + ": " + reason, "warn");
+      }
+    } catch (_error) {
+      say(button, "Could not reach the dashboard.", "crit");
+    } finally {
+      hold(button, false);
+    }
+  }
+
   // Delegated from document, not from the drawer: #dashboard-live's contents are replaced
   // wholesale every 60 seconds, and a listener bound to anything inside it dies with the
   // swap while a listener bound to a fresh copy each time would stack up.
@@ -233,6 +262,13 @@
         ? "/api/hosts/" + enc(host) + "/stacks/" + enc(name) + "/" + enc(what)
         : "/api/stacks/" + enc(name) + "/" + enc(what);
       ask(stack, url, name + " " + what.toUpperCase());
+      return;
+    }
+    const update = event.target.closest("[data-svc-update]");
+    if (update) {
+      const { stack: parent, service: name, host } = update.dataset;
+      const url = (host ? "/api/hosts/" + enc(host) : "/api") + "/updates/" + enc(parent) + "/" + enc(name);
+      propose(update, url, name + " UPDATE" + (host ? " on " + host : ""));
       return;
     }
     const service = event.target.closest("[data-svc-restart]");

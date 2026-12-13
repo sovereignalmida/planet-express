@@ -58,7 +58,7 @@ def test_the_project_is_declared_with_its_backend_scripts_and_extras():
 def test_the_version_is_one_number_the_code_can_read_without_an_install():
     import planet_express
     assert re.fullmatch(r"\d+\.\d+\.\d+", planet_express.__version__)
-    assert planet_express.__version__ == "4.12.2"
+    assert planet_express.__version__ == "4.13.0"
 
 
 # -- criterion 3: scripts and dispatcher agree, and every target survives a rollback ----------------------------------

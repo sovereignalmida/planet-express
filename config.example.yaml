@@ -146,6 +146,8 @@ multi_host:
 #     - name: CASALAB
 #       ssh: casalab
 #       link: https://casalab.casalan.com
+#       updates: "off"                   # or "weekly": its compose services join Sunday's canary pass after this host's
+#                                        # (off by default; updates come through an approval card until you turn it on)
 #     - name: CASA SOLAR ASSISTANT        # SSH and no Docker: metrics only
 #       ssh: solar
 #       docker: false

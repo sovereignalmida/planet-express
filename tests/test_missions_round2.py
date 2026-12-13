@@ -52,7 +52,7 @@ def test_snapshot_create_writes_marker_and_v5_host_can_then_upgrade(data_dir):
     assert snapshot_marker_path(db).exists()
     Store(db).init()
     with sqlite3.connect(db) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
 
 
 def test_snapshot_marker_format_matches_the_core_reader(data_dir):
