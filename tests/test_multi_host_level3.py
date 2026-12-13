@@ -764,3 +764,14 @@ def test_a_compose_container_with_an_unusable_project_name_gets_no_plain_restart
     assert (multi_host._project(normal), multi_host._is_compose(normal)) == ("arr4k", True)
     template = (Path(__file__).resolve().parent.parent / "templates" / "hosts.html").read_text()
     assert template.index("{% elif container.compose %}") < template.index('data-remote-container="restart-plain"')
+
+
+def test_the_controls_are_shown_on_the_card_not_folded_away():
+    # 4.11.1 live: folded into a <details> with a faint footnote summary, the operator saw "nothing to click".
+    template = (Path(__file__).resolve().parent.parent / "templates" / "hosts.html").read_text()
+    start = template.index("data-remote-controls")
+    block = template[start:template.index("data-remote-foot")]
+    assert "<details" not in template[start - 200:start] and "<summary" not in block
+    assert "READ-ONLY" not in template and "the others are read-only" not in template
+    js = (Path(__file__).resolve().parent.parent / "static" / "remote_controls.js").read_text()
+    assert "[data-remote-controls]" in js and "[data-drawer]" not in js

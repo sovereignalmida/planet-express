@@ -21,7 +21,7 @@
 {% if not configured %}{% set tone, orb, verdict = 'low', '?', 'OTHER HOSTS NOT CONFIGURED' %}{% set verdict_detail = 'No other hosts are configured. Add them to the multi_host block in config.yaml before Planet Express can read a remote host.' %}
 {% elif all_unknown %}{% set tone, orb, verdict = 'low', '?', 'NOTHING CAN BE READ' %}{% set verdict_detail = 'Core cannot read any configured host. These are unknown, not zero and not healthy.' %}
 {% elif stale or unknown %}{% set tone, orb, verdict = 'medium', '!', 'SOME HOSTS ARE NOT READING' %}{% set verdict_detail = current|length|string ~ ' reading now · ' ~ stale|length|string ~ ' stale · ' ~ unknown|length|string ~ ' unknown. Stale and unknown values are never drawn as live.' %}
-{% else %}{% set tone, orb, verdict = 'none', '✓', current|length|string ~ (' HOST READING' if current|length == 1 else ' HOSTS READING') %}{% set verdict_detail = 'Every host reported recently. Planet Express acts on this host only; the others are read-only.' %}{% endif %}
+{% else %}{% set tone, orb, verdict = 'none', '✓', current|length|string ~ (' HOST READING' if current|length == 1 else ' HOSTS READING') %}{% set verdict_detail = 'Every host reported recently. Planet Express changes the other hosts only by the typed steps under each card, verified and recorded.' %}{% endif %}
 {% macro level(pct) %}{{ 'high' if pct >= 90 else 'mid' if pct >= 80 else 'low' }}{% endmacro %}
 
 <div class="scanline" aria-hidden="true"></div>
@@ -34,7 +34,7 @@
     <div class="tab-panel active" data-screen-label="v3 Hosts">
 
       <section class="panel" aria-label="Fleet verdict">
-        <div class="panel-head-row"><h3>HOSTS</h3><span class="status-chip ok">READ-ONLY</span></div>
+        <div class="panel-head-row"><h3>HOSTS</h3><span class="status-chip ok">TYPED STEPS</span></div>
         <div class="alarm-banner {{ tone }}">
           <div class="alarm-orb">{{ orb }}</div>
           <div class="alarm-text"><p class="alarm-title">{{ verdict }}</p><p class="alarm-sub">{{ verdict_detail }}</p></div>
@@ -86,8 +86,9 @@
                 {% if host.containers == () %}<div class="cryo-footnote" style="margin-top:0">No containers on this host. It runs none; that is normal here, not a failed read.</div>{% endif %}
                 {% set shown = host.containers if host.source == 'ssh' else (host.containers[:6] if host.containers else host.containers) %}{% if host.containers %}<div class="chip-board">{% for container in shown %}<span class="deploy-chip" title="{{ container.name }} · {{ container.status if container.status is not none else 'not reported' }} · {{ container.health if container.health is not none else 'not reported' }}{{ ' · ' ~ container.restarts ~ ' restarts' if container.restarts }}{{ ' · ' ~ container.ports if container.ports }}{{ ' · update available' if container.updatable }}"><span class="svc">{{ container.name }}</span><span class="t">{{ '✕' if container.health == 'unhealthy' else '■' if container.status in ('exited', 'dead', 'created', 'paused', 'restarting') else 'UPD' if container.updatable else '✓' }}</span></span>{% endfor %}</div>{% endif %}
                 {% if host.source == 'ssh' and host.docker and host.containers and not is_stale %}
-                <details class="pe-remote-controls" data-drawer>
-                  <summary class="cryo-footnote" style="cursor:pointer">CONTROLS · typed steps on {{ host.name }}, verified and recorded</summary>
+                {# Shown open on the card, never folded away: folded into a faint footnote it read as "nothing to click" (4.11.1 live). #}
+                <div class="pe-remote-controls" data-remote-controls style="margin-top:12px;border-top:1px solid var(--border-hair);padding-top:8px">
+                  <div class="cryo-stat-row"><span><b>CONTROLS</b></span><span class="cell-dim">typed steps on {{ host.name }}, verified and recorded</span></div>
                   {% for project in host.containers | map(attribute='project') | reject('none') | unique | sort %}
                   <div class="cryo-stat-row"><span>STACK · {{ project }}</span><span>
                     <button type="button" class="pe-btn" data-remote-stack="up" data-host="{{ host.ssh }}" data-stack="{{ project }}">UP</button>
@@ -107,8 +108,8 @@
                     {% endif %}
                   </span></div>
                   {% endfor %}
-                  <div class="cryo-footnote" data-drawer-foot></div>
-                </details>
+                  <div class="cryo-footnote" data-remote-foot></div>
+                </div>
                 {% endif %}
                 {% if host.source != 'ssh' and host.containers and host.containers|length > 6 %}<div class="cryo-footnote" style="margin-top:0">+{{ host.containers|length - 6 }} more containers · expand</div>{% endif %}
               </div>

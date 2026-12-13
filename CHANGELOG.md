@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.11.2] - 2026-12-13
+
+### Fixed
+- **The Hosts tab's controls for other hosts were hidden.** They sat in a folded section whose only visible part was a
+  faint footnote line, so the operator saw nothing to click. They are now shown on each host card under CONTROLS. The
+  page's "READ-ONLY" chip and its "the others are read-only" verdict, both wrong since 4.11.0, are replaced.
+
 ## [4.11.1] - 2026-12-13
 
 ### Fixed

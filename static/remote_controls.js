@@ -6,7 +6,7 @@
   const csrf = () => document.querySelector('meta[name="csrf-token"]').content;
 
   function say(near, text, level) {
-    const foot = near.closest("[data-drawer]")?.querySelector("[data-drawer-foot]");
+    const foot = near.closest("[data-remote-controls]")?.querySelector("[data-remote-foot]");
     if (!foot) return;
     foot.textContent = text;
     foot.dataset.level = level || "";
