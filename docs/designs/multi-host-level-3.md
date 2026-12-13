@@ -377,4 +377,7 @@ timeout. An error the host answers is still a verdict. `_watch`, `_stack_up` and
 `unknown`, for the host's next good read to settle) when PE could not see enough of the window: no answer to the end,
 an answer too late to fill the stability window, or a gap before the first good read with a restart count that moved
 against the one recorded before the act (a container), or at all (a stack, whose pre-act counts are not recorded).
-Codex was unavailable (usage limit); `/code-review high` found six, all fixed.
+Codex was unavailable (usage limit); `/code-review high` found six, all fixed. Step 6 re-run on 4.12.2, both
+directions dropped so the act itself was cut: the step went `unknown` ("restart on casalab failed (exit 255): no SSH
+contact"), and 36 s after the drop lifted the host's next good read settled it as `applied` (it restarted). All six
+steps have passed. 3B: `docs/designs/multi-host-level-3b.md`.
