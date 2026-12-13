@@ -40,7 +40,10 @@ ID_RE = re.compile(r"[0-9a-f]{64}")
 
 # Fixed formats. Neither reads .Config.Env (it holds secrets); labels are filtered to com.docker.compose.* when parsed.
 INFO_FORMAT = "{{json .ID}}"
-INSPECT_FORMAT = ('{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},'
+# Every field must exist on Docker's typed container struct (`.ID`, never the JSON key `.Id`): one that does not makes the
+# CLI retry on the raw JSON map, where a container with no healthcheck has no `Health` key and the whole inspect fails
+# (live acceptance of 4.11.0, every host: "map has no entry for key Health").
+INSPECT_FORMAT = ('{"id":{{json .ID}},"name":{{json .Name}},"state":{{json .State.Status}},'
                   '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
                   '"restarts":{{json .RestartCount}},"started":{{json .State.StartedAt}},"image":{{json .Image}},'
                   '"labels":{{json .Config.Labels}}}')

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.11.1] - 2026-12-13
+
+### Fixed
+- **Another host's container with no healthcheck could not be acted on.** The act channel's inspect named `.Id`, the JSON
+  key, not the field of Docker's typed container struct (`.ID`). Docker then retried the template on the raw JSON map,
+  where such a container has no `Health` key, and the whole inspect failed. Found by the 4.11.0 live acceptance on all
+  three Docker hosts; containers with a healthcheck were not affected.
+
 ## [4.11.0] - 2026-12-13
 
 Multi-host level 3, release 3A: PE acts on other hosts. Spec: `docs/designs/multi-host-level-3.md`.

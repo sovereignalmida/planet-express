@@ -295,6 +295,12 @@ def test_anything_else_is_refused_before_ssh_starts(argv):
     assert ssh_act.classify(argv) is None and rc == ssh_act.REFUSED_EXIT and "refused" in err and called == []
 
 
+def test_the_inspect_format_names_only_fields_of_dockers_typed_struct():
+    # `.Id` is the JSON key, not the struct field: Docker then falls back to the raw map and fails on any container without a
+    # healthcheck (found live on 4.11.0). The collector's own format never used it.
+    assert "{{json .ID}}" in ssh_act.INSPECT_FORMAT and ".Id}}" not in ssh_act.INSPECT_FORMAT
+
+
 def test_the_alias_comes_after_the_option_terminator_and_the_line_round_trips():
     argv = [*C, "restart", "sonarr4k"]
     command = ssh_act.ssh_argv("casalab", argv)
