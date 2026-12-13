@@ -21,7 +21,7 @@ companion for when you are away: scan reports, approve-or-cancel cards and quick
 - **Routes for every host.** Traefik on this host sees only this host's containers. PE turns the other hosts' Traefik
   labels into routes, carefully, so one proxy serves the whole lab.
 
-**Status:** 4.10.1, dogfooded every day on the author's five-machine homelab.
+**Status:** 4.11.0, dogfooded every day on the author's five-machine homelab.
 See [CHANGELOG.md](CHANGELOG.md).
 
 ## The dashboard
@@ -32,7 +32,7 @@ See [CHANGELOG.md](CHANGELOG.md).
 <td width="50%"><a href="docs/screenshots/missions.png"><img src="docs/screenshots/missions.png" alt="Missions"></a><br><sub><b>Missions</b>: the record of everything PE changed or looked into, newest first, whatever started it: conversations and their runs, approved plans, canary updates, safe prunes. NEEDS YOU holds what wants a decision. The provider's credit and spend are shown; nothing stops at any figure, you decide.</sub></td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/screenshots/hosts.png"><img src="docs/screenshots/hosts.png" alt="Hosts"></a><br><sub><b>Hosts</b>: this host and every other one: CPU, memory, disk, temperature, containers and their routes. Read over SSH with three fixed read-only commands; an appliance without Docker gets metrics only.</sub></td>
+<td width="50%"><a href="docs/screenshots/hosts.png"><img src="docs/screenshots/hosts.png" alt="Hosts"></a><br><sub><b>Hosts</b>: this host and every other one: CPU, memory, disk, temperature, containers and their routes. Read over SSH with three fixed read-only commands; an appliance without Docker gets metrics only. CONTROLS restarts, starts, stops, ups or downs a container there.</sub></td>
 <td width="50%"><a href="docs/screenshots/network.png"><img src="docs/screenshots/network.png" alt="Network"></a><br><sub><b>Network</b>: every Traefik route as a tile you can open, tagged with where it lives (another host, a file route, the LAN), plus AdGuard's numbers.</sub></td>
 </tr>
 <tr>
@@ -102,8 +102,10 @@ Planet Express is built on the idea that an automated sysadmin earns trust by be
   pre-agreed checks pass. **Undo** puts back what that run changed and leaves later changes by anyone else alone.
 - **Secrets stay in Core.** The model key lives in one process; an agent session gets a short-lived local access code
   and per-session budgets instead. Tool output is redacted before it is stored.
-- **Other hosts are read, not changed.** Three fixed read-only commands over SSH with pinned host keys. Their problems
-  are reported and recorded, never turned into a plan for this host. Routes for them are written only where they
+- **Other hosts change only by typed steps.** They are read with three fixed read-only commands over SSH with pinned host
+  keys. Since 4.11 PE can restart, start, stop, bring up or take down their containers. Each command matches a closed list
+  of shapes before SSH starts, is bound to the Docker engine and container you approved, and is checked by reading the host
+  back. Only you or an incident card you approve can start one; nothing on another host runs by itself. Routes for them are written only where they
   cannot take traffic from anything that already works, checked against Traefik, and put back if Traefik refuses them.
 - **The dashboard cannot reach the database.** It runs as its own user and asks Core over a socket; every change it
   asks for needs the same approval Telegram would.
@@ -130,7 +132,7 @@ gets an independent second review. [CHANGELOG.md](CHANGELOG.md) lists what those
 
 ## Project status
 
-`main` is the latest release (4.10.1). Development continues on `v4-next`, where release candidates are tagged and run on the
+`main` is the latest release (4.11.0). Development continues on `v4-next`, where release candidates are tagged and run on the
 author's homelab before they reach `main`. `v3-production` keeps the v3 line for emergency fixes.
 
 ## License

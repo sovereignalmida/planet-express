@@ -1,6 +1,6 @@
 # Multi-host level 3: PE acts on other hosts (design, draft 1, 2026-12-13)
 
-Status: release 3A built 2026-12-13 (see "As built" at the end); 3B not started. The four decisions in §2 were taken on
+Status: release 3A built 2026-12-13, released as 4.11.0 (see "As built" at the end); 3B not started. The four decisions in §2 were taken on
 2026-12-13. This touches execution scope (a new
 transport that changes hosts, the step catalogue, policy, the mutation lock), so every release in it gets the second
 review (CLAUDE.md).
