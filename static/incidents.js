@@ -78,7 +78,7 @@
       const result = await request("/api/console/new", {
         method: "POST", body: new URLSearchParams({ csrf_token: csrf(), incident_id: item.id,
           text: (remoteIncident(item)
-            ? "This incident is on ANOTHER host, which PE reads but does not change: propose nothing for this host. "
+            ? "This incident is on ANOTHER host, which you cannot reach: propose nothing for this host (PE offers its own typed restart for it). "
             : "") + "Look into this incident and tell me what is wrong and what you would do: " + String(item.summary || item.id).slice(0, 500) }),
       });
       window.location.assign("/console/" + encodeURIComponent(result.id));

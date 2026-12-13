@@ -144,6 +144,37 @@ def _plain_ack(message: str) -> str:
     return _TAG_RE.sub("", message)[:_CALLBACK_TEXT_LIMIT]
 
 
+def remote_host_name(alias: str) -> str:
+    """The host's display name from config, or the alias."""
+    for entry in config.MULTI_HOST.hosts:
+        if entry.ssh == alias:
+            return entry.name
+    return alias
+
+
+def remote_incident_step(alias: str, name: str) -> tuple[str | None, dict]:
+    """Which typed restart fits a container on another host, from the collector's last read of it: the Compose restart for a
+    Compose container, `container.restart` for one with no project (decision 4). (None, {"reason"}) when neither applies."""
+    from planet_express.execution import remote
+    if remote.configured_docker_host(alias) is None:
+        return None, {"reason": "that host is not a configured Docker host"}
+    record = remote.host_record(alias) or {}
+    match = next((c for c in record.get("containers") or [] if c.get("name") == name), None)
+    if match is None:
+        return None, {"reason": "PE's last read of the host does not list it"}
+    labels = match.get("labels") or {}
+    project, service = labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
+    if project and not remote.ssh_act.PROJECT_RE.fullmatch(project):
+        return None, {"reason": f"its Compose project name {project!r} is not one PE acts on"}
+    if project and service:
+        if actions.is_network_guarded(project, service):
+            return None, {"reason": "it is network-guarded, so PE does not change it"}
+        return "service.restart", {"container": name}
+    if actions.is_network_guarded(name, ""):
+        return None, {"reason": "it is network-guarded, so PE does not change it"}
+    return "container.restart", {"container": name}
+
+
 class CommandService:
     def __init__(
         self,
@@ -168,8 +199,14 @@ class CommandService:
         verify_stack_down: Callable | None = None,
         binder: Binder | None = None,
         on_failure: Callable[[dict], None] | None = None,
+        remote_docker: Callable | None = None,
     ):
         self._store = store
+        # Multi-host level 3: alias -> remote.RemoteDocker. None means the real act channel (tests pass a fake).
+        self._remote_docker = remote_docker
+        # alias -> container names a running change on that host acts on (the collector's `changing`, design §7).
+        self._remote_changing: dict[str, dict[str, set[str]]] = {}
+        self._remote_changing_lock = threading.Lock()
         self._notifier = notifier
         self._state = state  # casa_farnsworth.PipelineState (duck-typed to avoid an import cycle)
         # Bounded by default: every step's argv goes through the memory-capped runner (design §3).
@@ -578,10 +615,12 @@ class CommandService:
             elif row["condition"] == "unknown":
                 hint = {"agent": "Amy", "state": "investigation_required",
                         "message": "The observation is uncertain and needs investigation."}
-            elif row["kind"] in ("remote_container", "remote_host"):
-                # Another host (docs/designs/multi-host.md release B): PE reads it and does not change it.
+            elif row["kind"] == "remote_host":
                 hint = {"agent": "Leela", "state": "other_host",
-                        "message": "This is on another host. PE reads it but does not change it: fix it there."}
+                        "message": "This host is not answering PE. Nothing on it can be changed until it does."}
+            elif row["kind"] == "remote_container":
+                # Another host (multi-host level 3): a typed restart, approved on a card, like a local one.
+                hint = self._remote_incident_hint(row, item, proposals)
             elif row["kind"] != "container_health":
                 hint = {"agent": "Amy", "state": "no_typed_remediation",
                         "message": "No typed remediation is registered for this incident."}
@@ -668,11 +707,27 @@ class CommandService:
 
     def propose_incident(
         self, incident_id: str, *, operator: str, timeout: float | None = None,
-        deadline: float | None = None,
+        deadline: float | None = None, remote_deadline: float | None = None,
     ) -> ProposeResult:
         if deadline is None:
             budget = actions.RPC_DOCKER_TIMEOUT_SECONDS if timeout is None else timeout
             deadline = time.monotonic() + budget
+        result = self._propose_incident_locked(incident_id, operator=operator, deadline=deadline)
+        if isinstance(result, ProposeResult):
+            return result
+        # Another host: the incident was current under this host's lock; the binding reads the other host over SSH and is
+        # done OUTSIDE that lock, so local scans and changes never wait on SSH. The store re-checks the incident is still
+        # current when the card is written (IncidentSourceError), so nothing is lost by releasing it (level 3 review).
+        step_type, alias, kwargs, current_scan = result
+        left = (remote_deadline or (time.monotonic() + self.REMOTE_BIND_SECONDS)) - time.monotonic()
+        if left <= 0:
+            return ProposeResult(False, None, False, f"{alias} slow, retry")
+        return self.propose_remote(step_type, alias, requested_via="incident", requested_by=operator,
+                                   incident_id=incident_id, incident_scan_id=current_scan, timeout=left, **kwargs)
+
+    def _propose_incident_locked(self, incident_id: str, *, operator: str, deadline: float):
+        """Everything propose_incident does under this host's incident lock. A ProposeResult, or for a remote incident the
+        (step type, alias, kwargs, scan id) to propose once the lock is released."""
         owner = f"incident:{incident_id}"
         if not self._state.try_begin_mutation(owner):
             return ProposeResult(False, None, False, f"Busy right now ({self._state.busy_reason}).")
@@ -691,6 +746,12 @@ class CommandService:
                 return ProposeResult(False, None, False, "host slow, retry")
             if not current:
                 return ProposeResult(False, None, False, "incident source is no longer current")
+            if incident["kind"] == "remote_container":
+                alias, _, name = incident["resource"].partition("/")
+                step_type, kwargs = remote_incident_step(alias, name)
+                if step_type is None:
+                    return ProposeResult(False, None, False, kwargs.get("reason", "no typed remediation"))
+                return step_type, alias, kwargs, current_scan
             if incident["kind"] != "container_health":
                 return ProposeResult(False, None, False, "no typed remediation is registered")
             left = deadline - time.monotonic()
@@ -718,6 +779,257 @@ class CommandService:
                 return ProposeResult(False, None, False, "host slow, retry")
         finally:
             self._state.end_mutation(owner)
+
+    # ── another host (multi-host level 3, docs/designs/multi-host-level-3.md) ─────────────────────────────
+    # A change on another host takes that host's slot, not this host's lock. The owner says which: "@<alias>:<owner>".
+    @staticmethod
+    def _owner(host: str | None, base: str) -> str:
+        return f"@{host}:{base}" if host else base
+
+    @staticmethod
+    def _owner_host(owner: str) -> str | None:
+        return owner[1:].partition(":")[0] if owner.startswith("@") else None
+
+    def _try_lock(self, owner: str) -> bool:
+        host = self._owner_host(owner)
+        if host is None:
+            return self._state.try_begin_mutation(owner)
+        return self._state.try_begin_host_mutation(host, owner)
+
+    def _unlock(self, owner: str) -> None:
+        host = self._owner_host(owner)
+        if host is None:
+            self._state.end_mutation(owner)
+        else:
+            self._state.end_host_mutation(host, owner)
+
+    def _busy_reason(self, owner: str) -> str:
+        host = self._owner_host(owner)
+        return self._state.busy_reason if host is None else self._state.host_busy_reason(host)
+
+    def remote_changing(self) -> dict[str, list[str]]:
+        with self._remote_changing_lock:
+            return {alias: sorted(set().union(*runs.values())) for alias, runs in self._remote_changing.items() if runs}
+
+    @contextmanager
+    def _marking_changing(self, plan: runbooks.Runbook | None, execution_id: str):
+        """While a run on another host is going, the containers it acts on are not judged by the collector's readers."""
+        host = runbooks.runbook_host(plan) if plan is not None else None
+        if host is None:
+            yield
+            return
+        names: set[str] = set()
+        for step in plan.steps:
+            if step.binding.get("container"):
+                names.add(step.binding["container"])
+            elif step.type in ("stack.up", "stack.down"):
+                from planet_express.execution import remote
+                record = remote.host_record(host) or {}
+                names.update(c.get("name") for c in record.get("containers") or []
+                             if (c.get("labels") or {}).get(remote.COMPOSE_LABEL + "project") == step.params["stack"]
+                             and c.get("name"))
+        with self._remote_changing_lock:
+            self._remote_changing.setdefault(host, {})[execution_id] = names
+        try:
+            yield
+        finally:
+            with self._remote_changing_lock:
+                self._remote_changing.get(host, {}).pop(execution_id, None)
+
+    def _plan_host(self, row: dict | None) -> str | None:
+        plan = self._verified_plan(row)
+        return runbooks.runbook_host(plan) if plan is not None else None
+
+    def _docker(self, alias: str):
+        from planet_express.execution import remote
+        return self._remote_docker(alias) if self._remote_docker else remote.RemoteDocker(alias)
+
+    REMOTE_BIND_SECONDS = 12.0
+
+    def _last_stack_files(self, alias: str, project: str | None) -> tuple[list[str], str] | None:
+        """The compose files of a project PE itself last acted on, for a project with no container left (after a down)."""
+        if not project:
+            return None
+        return self._store.last_remote_compose_files(alias, project)
+
+    def build_remote_runbook(self, step_type: str, alias: str, *, stack: str | None = None,
+                             service: str | None = None, container: str | None = None,
+                             timeout: float = REMOTE_BIND_SECONDS) -> runbooks.Runbook:
+        """A one-step runbook on another host, bound live within `timeout`. Raises TargetError / TargetTimeout."""
+        from planet_express.execution import remote
+        docker = self._docker(alias)
+        docker.deadline = time.monotonic() + timeout
+        if step_type in ("service.restart", "service.start", "service.stop"):
+            if container is None:
+                container = remote.container_for(alias, stack, service)
+            binding = remote.bind_service(alias, container, docker=docker)
+            params = {"host": alias, "stack": binding["project"], "service": binding["service"]}
+        elif step_type in ("stack.up", "stack.down"):
+            binding = remote.bind_stack(alias, stack, docker=docker, known=self._last_stack_files(alias, stack))
+            params = {"host": alias, "stack": binding["project"]}
+        elif step_type == "container.restart":
+            binding = remote.bind_container(alias, container, docker=docker)
+            params = {"host": alias, "container": binding["container"]}
+        else:
+            raise actions.TargetError(f"{step_type} cannot run on another host")
+        step = {"type": step_type, "params": params, "binding": binding}
+        title = self._step_label(step, step_type)
+        return runbooks.Runbook.model_validate({"title": title[:200], "steps": [step], "artifacts": {}})
+
+    @staticmethod
+    def remote_target_key(runbook: runbooks.Runbook) -> str:
+        step = runbook.steps[0]
+        return runbooks._target_key(step, runbooks.STEP_TYPES[step.type])
+
+    def request_remote(
+        self, step_type: str, alias: str, *, stack: str | None = None, service: str | None = None,
+        container: str | None = None, operator: str, origin: str = "dashboard-direct", elevated: bool = False,
+        timeout: float = REMOTE_BIND_SECONDS + 2,
+    ) -> RequestResult:
+        """A change on another host that the operator asked for directly (the Hosts tab, Telegram `/restart @alias`). The
+        local direct-request and elevation rules apply (decision 1); it runs at once under that host's slot."""
+        arrived = self._clock()
+        caps: dict[str, bool] = {}
+        try:
+            plan = self.build_remote_runbook(step_type, alias, stack=stack, service=service, container=container,
+                                             timeout=max(1.0, timeout - 1.0))
+        except actions.TargetTimeout:
+            return RequestResult("timeout", f"{alias} slow, retry", None, None, caps)
+        except (actions.TargetError, ValueError) as exc:
+            reason = redact(str(exc))[:300]
+            self._store.record_event("proposal.refused", action="runbook", reason=reason, requested_via=origin,
+                                     requested_by=operator, host=alias)
+            return RequestResult("refused", reason, None, None, caps)
+        decision = policy.decide_runbook(plan, origin)
+        if not decision.allowed or decision.needs_approval:
+            reason = decision.reason if not decision.allowed else f"{decision.risk}: needs approval"
+            self._store.record_event("proposal.refused", action="runbook", reason=reason, requested_via=origin,
+                                     requested_by=operator, host=alias)
+            return RequestResult("refused", reason, None, None, caps)
+        if policy.requires_elevation(decision.risk, origin) and not elevated:
+            self._store.record_event("proposal.refused", action="runbook", reason="elevation required",
+                                     requested_via=origin, requested_by=operator, host=alias)
+            return RequestResult("elevation_required", f"{plan.title} needs your passphrase again.", None, None, caps)
+        owner = self._owner(alias, f"act:direct:{secrets.token_hex(6)}")
+        if not self._try_lock(owner):
+            return RequestResult("busy", f"Busy right now ({self._busy_reason(owner)}).", None, None, caps)
+        with self._execution_handoff(owner) as start:
+            left = timeout - (self._clock() - arrived)
+            if left <= 0 or not self._proposal_card_lock.acquire(timeout=left):
+                return RequestResult("timeout", "host slow, retry", None, None, caps)
+            try:
+                result = self._store.create_direct_runbook_execution(
+                    action="runbook", target_key=self.remote_target_key(plan),
+                    target={"title": plan.title, "host": alias}, risk=decision.risk, operator=operator,
+                    arrived_at=arrived, deadline=arrived + timeout, plan_json=runbooks.canonical_json(plan),
+                    plan_sha256=runbooks.plan_sha256(plan), origin=origin,
+                )
+                if result is None:
+                    return RequestResult("timeout", "host slow, retry", None, None, caps)
+                row, execution = result["approval"], result["execution"]
+                if result["adopted"] and row["message_id"] is not None:
+                    self._safe_finalize_card(row, None, ack="Approved. Starting…",
+                                             text=f"✅ {_s(plan.title)}: started directly by {_s(operator)}.")
+            finally:
+                self._proposal_card_lock.release()
+            text = f"🛠 {_s(operator)} requested <b>{_s(plan.title)}</b>."
+            self._in_background(lambda: self._notify_quietly(text))
+            start(row, execution["id"], operator)
+            return RequestResult("started", text, row["id"], execution["id"], caps,
+                                 used_elevation=policy.requires_elevation(decision.risk, origin))
+
+    def propose_remote(
+        self, step_type: str, alias: str, *, stack: str | None = None, service: str | None = None,
+        container: str | None = None, requested_via: str, requested_by: str | None,
+        incident_id: str | None = None, incident_scan_id: str | None = None, timeout: float = REMOTE_BIND_SECONDS,
+    ) -> ProposeResult:
+        """An approval card for a change on another host (an incident's PROPOSE, a Telegram request)."""
+        try:
+            plan = self.build_remote_runbook(step_type, alias, stack=stack, service=service, container=container,
+                                             timeout=timeout)
+        except actions.TargetTimeout:
+            return ProposeResult(False, None, False, f"{alias} slow, retry")
+        except (actions.TargetError, ValueError) as exc:
+            reason = redact(str(exc))[:300]
+            self._store.record_event("proposal.refused", action="runbook", reason=reason, requested_via=requested_via,
+                                     requested_by=requested_by, host=alias)
+            return ProposeResult(False, None, False, reason)
+        decision = policy.decide_runbook(plan, requested_via)
+        if not decision.allowed or not decision.needs_approval:
+            reason = decision.reason if not decision.allowed else "nothing to approve"
+            self._store.record_event("proposal.refused", action="runbook", reason=reason, requested_via=requested_via,
+                                     requested_by=requested_by, host=alias)
+            return ProposeResult(False, None, False, reason)
+        if requested_via not in policy.OPERATOR_ORIGINS:
+            now = self._clock()
+            since = now - policy.limit_lookback_seconds()
+            for pair, requested in Counter(decision.pairs).items():
+                step_type_, pair_key = pair
+                limit = policy.limit_refusal(self._store.recent_pair_attempts(step_type_, pair_key, since), now,
+                                             requested=requested)
+                if limit is not None:
+                    reason = f"{step_type_} {pair_key}: {limit}"
+                    self._store.record_event("proposal.refused", action="runbook", reason=reason,
+                                             requested_via=requested_via, requested_by=requested_by, host=alias)
+                    return ProposeResult(False, None, False, reason)
+        kwargs = {}
+        if incident_id is not None:
+            kwargs = {"incident_id": incident_id, "incident_scan_id": incident_scan_id}
+        target_key = self.remote_target_key(plan)
+
+        def store_it():
+            return self._store.propose_runbook(
+                action="runbook", target_key=target_key, target={"title": plan.title, "host": alias},
+                risk=decision.risk, requested_via=requested_via, requested_by=requested_by, ttl_seconds=self._ttl,
+                plan_json=runbooks.canonical_json(plan), plan_sha256=runbooks.plan_sha256(plan),
+                origin=requested_via, **kwargs)
+
+        with self._proposal_card_lock:
+            try:
+                try:
+                    row, created = store_it()
+                except PendingPlanConflict as conflict:
+                    superseded = self._store.supersede_pending(
+                        conflict.approval_id, reason="target changed; replaced by a newer request")
+                    if superseded is not None and superseded.get("message_id") is not None:
+                        text = self._policy_refusal_text(
+                            superseded, "superseded: its target changed, and a newer request replaces it")
+                        self._in_background(lambda: self._update_card_quietly(superseded["message_id"], text))
+                    row, created = store_it()
+            except PendingPlanConflict as again:
+                return ProposeResult(True, again.approval_id, False, "already awaiting approval")
+            except IncidentSourceError as exc:
+                return ProposeResult(False, None, False, str(exc))
+            except (actions.TargetTimeout, sqlite3.OperationalError):
+                return ProposeResult(False, None, False, "host slow, retry")
+            if created or row["message_id"] is None:
+                try:
+                    message_id = self._notifier.request_approval(
+                        self._plan_card_text(row, plan, requested_by), row["id"], "action")
+                    self._store.set_message_id(row["id"], message_id)
+                except Exception:  # noqa: BLE001 -- Telegram errors can carry the bot token
+                    log.warning(f"Failed to send the approval card for {row['id']}")
+                    self._store.record_event("proposal.card_failed", approval_id=row["id"])
+                    return ProposeResult(False, row["id"], created,
+                                         "could not send the approval card; propose it again")
+                return ProposeResult(True, row["id"], created, "awaiting approval")
+            return ProposeResult(True, row["id"], False, "already awaiting approval")
+
+    def _remote_incident_hint(self, row: dict, item: dict, proposals: list[dict]) -> dict:
+        alias, _, name = row["resource"].partition("/")
+        if any(proposal["status"] == "pending" for proposal in proposals):
+            return {"agent": "Farnsworth", "state": "awaiting_approval",
+                    "message": f"A typed restart on {remote_host_name(alias)} is awaiting approval."}
+        step_type, kwargs = remote_incident_step(alias, name)
+        if step_type is None:
+            return {"agent": "Farnsworth", "state": "no_typed_remediation",
+                    "message": f"On {remote_host_name(alias)}: {kwargs.get('reason', 'no typed remediation')}."}
+        if runbooks.STEP_TYPES[step_type].risk in config.AUTONOMY.forbidden_risks:
+            return {"agent": "Farnsworth", "state": "no_typed_remediation",
+                    "message": "Current policy does not allow the registered remediation."}
+        item["proposed_target"] = {"host": alias, **kwargs, "step": step_type}
+        return {"agent": "Farnsworth", "state": "proposal_available",
+                "message": f"On {remote_host_name(alias)}: a typed restart is available and requires approval."}
 
     # ── decide ──────────────────────────────────────────────────────────────
     def decide(
@@ -772,10 +1084,10 @@ class CommandService:
                     return DecideResult("refused", text)
                 return self._stale(decision, self._store.get_approval(approval_id))
 
-        owner = f"act:{approval_id}"
-        if not self._state.try_begin_mutation(owner):
+        owner = self._owner(self._plan_host(row), f"act:{approval_id}")
+        if not self._try_lock(owner):
             minutes = max(0, int((row["expires_at"] - arrived) // 60))
-            message = (f"⏳ Busy right now ({self._state.busy_reason}). "
+            message = (f"⏳ Busy right now ({self._busy_reason(owner)}). "
                        f"This request stays valid for {minutes} more min.")
             return self._reply(decision, DecideResult("busy", message))
 
@@ -848,7 +1160,7 @@ class CommandService:
             yield start
         finally:
             if not handed_off:
-                self._state.end_mutation(owner)
+                self._unlock(owner)
 
     def request_action(
         self, action: str, stack: str, service: str | None = None, *, operator: str,
@@ -1094,9 +1406,9 @@ class CommandService:
             return ControlResult("already", "This run was already rolled back.", children[-1]["id"])
 
         approval = self._store.get_approval(parent["approval_id"])
-        owner = f"rollback:{execution_id}"
-        if not self._state.try_begin_mutation(owner):
-            return ControlResult("busy", f"Busy right now ({self._state.busy_reason}).")
+        owner = self._owner(self._plan_host(approval), f"rollback:{execution_id}")
+        if not self._try_lock(owner):
+            return ControlResult("busy", f"Busy right now ({self._busy_reason(owner)}).")
         handed_off = False
         try:
             try:
@@ -1133,13 +1445,14 @@ class CommandService:
             return ControlResult("started", text, child["id"], report)
         finally:
             if not handed_off:
-                self._state.end_mutation(owner)
+                self._unlock(owner)
 
     def _run_rollback(self, approval: dict, parent: dict, child_id: str, runbook, owner: str) -> None:
         """Worker thread: the rollback child holds the lock until it finishes."""
         try:
             # The operator's abort is read by the engine from the child's own row.
-            result = engine.RunbookEngine(self).run(child_id, runbook, origin="rollback")
+            with self._marking_changing(runbook, child_id):
+                result = engine.RunbookEngine(self).run(child_id, runbook, origin="rollback")
             if not self._store.set_execution_status(child_id, result.status, reason=result.reason):
                 log.warning(f"Rollback {child_id}: its outcome was refused; the parent is left as it is")
                 return
@@ -1151,7 +1464,7 @@ class CommandService:
                     else "🔴 <b>Rollback did not finish</b>")
             self._in_background(lambda: self._notify_quietly(
                 f"{done}: {_s(self._row_summary(approval))}. {_s(result.reason)}"))
-            if result.status == "passed":
+            if result.status == "passed" and not owner.startswith("@"):
                 self._ask_for_rescan("a rollback passed")
         except Exception as exc:
             log.exception(f"Rollback {child_id} crashed")
@@ -1163,7 +1476,7 @@ class CommandService:
             except Exception:
                 log.exception(f"Could not record the rollback crash of {child_id}")
         finally:
-            self._state.end_mutation(owner)
+            self._unlock(owner)
 
     @staticmethod
     def _rollback_summary(head: str, report: dict) -> str:
@@ -1226,6 +1539,9 @@ class CommandService:
     def _step_label(step: dict, summary: str) -> str:
         params, kind = step["params"] or {}, step["type"]
         target = "/".join(params[k] for k in ("stack", "service") if params.get(k))
+        if params.get("host"):
+            # Another host: the host is said first, always (design §9).
+            target = f"{remote_host_name(params['host'])} · {target or params.get('container', '')}"
         labels = {
             "service.restart": f"Restart {target}", "service.start": f"Start {target}",
             "service.stop": f"Stop {target}", "wait": f"Wait {params.get('seconds')}s",
@@ -1240,7 +1556,10 @@ class CommandService:
             "compose.restore": f"Undo the compose write in {params.get('stack')}",
             "stack.up": f"Bring {params.get('stack')} up",
             "stack.down": f"Take {params.get('stack')} down",
+            "container.restart": f"Restart {target}",
         }
+        if params.get("host") and kind in ("stack.up", "stack.down"):
+            labels[kind] = ("Bring " if kind == "stack.up" else "Take ") + target + (" up" if kind == "stack.up" else " down")
         return labels.get(kind) or summary
 
     # ── execution (worker thread) ───────────────────────────────────────────
@@ -1292,10 +1611,15 @@ class CommandService:
                 self._finish(row, execution_id, "failed",
                              "refused: its approved plan is missing or does not match its fingerprint")
                 return
-            runner = engine.RunbookEngine(self, on_failure=self._on_failure)     # the engine reads the abort itself
-            result = runner.run(execution_id, plan, origin=row.get("origin") or row["requested_via"])
+            # A step on another host gets no post-failure investigation: Amy reads THIS host's compose files and logs, and a
+            # problem on another host must never become a plan for this one (level 3 review).
+            hook = self._on_failure if runbooks.runbook_host(plan) is None else None
+            runner = engine.RunbookEngine(self, on_failure=hook)     # the engine reads the abort itself
+            with self._marking_changing(plan, execution_id):
+                result = runner.run(execution_id, plan, origin=row.get("origin") or row["requested_via"])
             self._finish(row, execution_id, result.status, result.reason)
-            if result.status == "passed" and runbooks.risk(plan) != "R0":
+            if result.status == "passed" and runbooks.risk(plan) != "R0" and runbooks.runbook_host(plan) is None:
+                # (Another host is read again when its slot is released, not by a local scan.)
                 self._ask_for_rescan("an approved action passed")
         except Exception as e:
             log.exception(f"Typed action {execution_id} crashed")
@@ -1305,7 +1629,7 @@ class CommandService:
                 log.exception(f"Could not settle the steps of {execution_id}")
             self._finish(row, execution_id, "failed", f"crashed: {redact(str(e))[:200]}")
         finally:
-            self._state.end_mutation(owner)
+            self._unlock(owner)
 
     @staticmethod
     def _stack_report(passed: list[str], failed: str | None, reason: str | None,

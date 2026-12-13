@@ -85,6 +85,31 @@
                 {% if not host.docker %}<div class="cryo-footnote" style="margin-top:0">No Docker on this host (docker: false): PE reads its metrics only.</div>{% endif %}
                 {% if host.containers == () %}<div class="cryo-footnote" style="margin-top:0">No containers on this host. It runs none; that is normal here, not a failed read.</div>{% endif %}
                 {% set shown = host.containers if host.source == 'ssh' else (host.containers[:6] if host.containers else host.containers) %}{% if host.containers %}<div class="chip-board">{% for container in shown %}<span class="deploy-chip" title="{{ container.name }} · {{ container.status if container.status is not none else 'not reported' }} · {{ container.health if container.health is not none else 'not reported' }}{{ ' · ' ~ container.restarts ~ ' restarts' if container.restarts }}{{ ' · ' ~ container.ports if container.ports }}{{ ' · update available' if container.updatable }}"><span class="svc">{{ container.name }}</span><span class="t">{{ '✕' if container.health == 'unhealthy' else '■' if container.status in ('exited', 'dead', 'created', 'paused', 'restarting') else 'UPD' if container.updatable else '✓' }}</span></span>{% endfor %}</div>{% endif %}
+                {% if host.source == 'ssh' and host.docker and host.containers and not is_stale %}
+                <details class="pe-remote-controls" data-drawer>
+                  <summary class="cryo-footnote" style="cursor:pointer">CONTROLS · typed steps on {{ host.name }}, verified and recorded</summary>
+                  {% for project in host.containers | map(attribute='project') | reject('none') | unique | sort %}
+                  <div class="cryo-stat-row"><span>STACK · {{ project }}</span><span>
+                    <button type="button" class="pe-btn" data-remote-stack="up" data-host="{{ host.ssh }}" data-stack="{{ project }}">UP</button>
+                    <button type="button" class="pe-btn" data-remote-stack="down" data-host="{{ host.ssh }}" data-stack="{{ project }}">DOWN</button>
+                  </span></div>
+                  {% endfor %}
+                  {% for container in host.containers %}
+                  <div class="cryo-stat-row"><span>{{ container.name }}</span><span>
+                    {% if container.project %}
+                    <button type="button" class="pe-btn" data-remote-container="restart" data-host="{{ host.ssh }}" data-container="{{ container.name }}">RESTART</button>
+                    <button type="button" class="pe-btn" data-remote-container="start" data-host="{{ host.ssh }}" data-container="{{ container.name }}">START</button>
+                    <button type="button" class="pe-btn" data-remote-container="stop" data-host="{{ host.ssh }}" data-container="{{ container.name }}">STOP</button>
+                    {% elif container.compose %}
+                    <span class="cryo-footnote" style="margin:0">Compose project name PE does not act on</span>
+                    {% else %}
+                    <button type="button" class="pe-btn" data-remote-container="restart-plain" data-host="{{ host.ssh }}" data-container="{{ container.name }}" title="No Compose project: docker restart">RESTART</button>
+                    {% endif %}
+                  </span></div>
+                  {% endfor %}
+                  <div class="cryo-footnote" data-drawer-foot></div>
+                </details>
+                {% endif %}
                 {% if host.source != 'ssh' and host.containers and host.containers|length > 6 %}<div class="cryo-footnote" style="margin-top:0">+{{ host.containers|length - 6 }} more containers · expand</div>{% endif %}
               </div>
               {% if is_stale %}<div class="cryo-footnote">Last known values. Nothing on this card is live until the host reports again.</div>{% endif %}
@@ -95,7 +120,7 @@
                 {% for u in host.unrouted %}<div class="cryo-stat-row"><span>NOT ROUTED</span><span class="cell-dim">{{ u.container }}{{ ' · ' ~ u.router if u.router }}: {{ u.reason }}</span></div>{% endfor %}
               </div>{% endif %}
               {% if host.source == 'ssh' %}<div class="cryo-footnote">ssh {{ host.ssh }} · read by Core every minute</div>{% endif %}
-              {% if host.source == 'local' %}<div class="cryo-footnote">Planet Express runs here: the one host it acts on. Its stacks, controls and routes are on Overview and Network.</div>{% endif %}
+              {% if host.source == 'local' %}<div class="cryo-footnote">Planet Express runs here. This host's stacks, controls and routes are on Overview and Network.</div>{% endif %}
             </div>
           {% else %}
             {# Every unread card is an SSH host or a link-only entry (Beszel was removed, multi-host release C). #}
@@ -126,5 +151,8 @@
     </div>
   </main>
 </div>
+{% include "_elevate.html" %}
+<script src="{{ asset('elevate.js') }}"></script>
+<script src="{{ asset('remote_controls.js') }}"></script>
 </body>
 </html>

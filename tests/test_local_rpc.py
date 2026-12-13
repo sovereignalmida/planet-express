@@ -323,7 +323,7 @@ def test_core_handlers():
         "target_json": '{"stack":"media","service":"sonarr"}', "message_id": 5,
     }]
     handlers = build_core_handlers(commands, store)
-    assert set(handlers) == {"logs.tail", "approval.get", "approval.list_recent", "record.list", "needs.list", "action.request", "query.container", "proposal.create", "proposal.list_pending", "approval.decide", "execution.get_status", "execution.abort", "execution.rollback",
+    assert set(handlers) == {"logs.tail", "approval.get", "approval.list_recent", "record.list", "needs.list", "action.request", "action.remote", "query.container", "proposal.create", "proposal.list_pending", "approval.decide", "execution.get_status", "execution.abort", "execution.rollback",
                              "auth.status", "auth.record_failure", "auth.record_success",
                              "auth.consume_totp_step", "auth.device_epoch", "auth.notify_locked",
                              "incident.list", "incident.get", "incident.propose", "incident.dismiss",
@@ -1700,3 +1700,34 @@ def test_incident_dismiss_routes_operator_and_maps_not_found():
     with pytest.raises(RpcError) as error:
         handler({"incident_id": incident_id, "operator": "alice"})
     assert error.value.code == "not_found"
+
+
+def test_action_remote_exact_params_and_a_longer_budget():
+    from planet_express.application.command_service import RequestResult
+    from planet_express.integrations.rpc import REMOTE_RPC_SECONDS
+
+    commands = Mock()
+    commands.request_remote.return_value = RequestResult("started", "ok", "a", "e", {})
+    handler = build_core_handlers(commands, Mock())["action.remote"]
+    params = {"step": "service.restart", "host": "casalab", "container": "CASA4K_SONARR", "operator": "chris"}
+    assert handler(params) == asdict(commands.request_remote.return_value)
+    commands.request_remote.assert_called_once_with(
+        "service.restart", "casalab", stack=None, container="CASA4K_SONARR", operator="chris",
+        origin="dashboard-direct", elevated=False, timeout=REMOTE_RPC_SECONDS - 1)
+
+
+@pytest.mark.parametrize("params", [
+    {"step": "compose.write", "host": "casalab", "stack": "arr4k", "operator": "chris"},
+    {"step": "service.restart", "host": "casalab", "stack": "arr4k", "operator": "chris"},
+    {"step": "stack.up", "host": "casalab", "container": "x", "operator": "chris"},
+    {"step": "stack.up", "host": "-oProxyCommand=x", "stack": "arr4k", "operator": "chris"},
+    {"step": "stack.up", "host": "casalab", "stack": "a;b", "operator": "chris"},
+    {"step": "stack.up", "host": "casalab", "stack": "arr4k", "operator": "?"},
+    {"step": "stack.up", "host": "casalab", "stack": "arr4k", "operator": "chris", "elevated": "yes"},
+    {"step": "stack.up", "host": "casalab", "stack": "arr4k", "operator": "chris", "origin": "zoidberg"},
+])
+def test_action_remote_refuses_anything_else(params):
+    commands = Mock()
+    with pytest.raises(RpcError) as error:
+        build_core_handlers(commands, Mock())["action.remote"](params)
+    assert error.value.code == "bad_request" and not commands.mock_calls

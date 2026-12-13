@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Multi-host level 3, release 3A: PE acts on other hosts. Spec: `docs/designs/multi-host-level-3.md`.
+
+### Added
+- **Typed steps on another Docker host.** Restart, start, stop, stack up and stack down for a remote Compose container or
+  project, and `container.restart` (`docker restart <id>`) for a remote container with no Compose project (an Unraid
+  template container). They come from the Hosts tab's new CONTROLS, from a remote incident's PROPOSE RESTART (an
+  approval card), and from Telegram (`/restart @<host> <project> <service>`, `/up @<host> <project>`,
+  `/down @<host> <project>`, each a card). Authorisation is as local: a direct request runs at once at its tier (stop
+  and down need the passphrase again), anything else is a card, and nothing remote is ever automatic. The planner,
+  chat, Amy, missions and the unattended passes never reach another host.
+- **How it is bound and checked.** A remote step names its host (alias plus Docker engine ID). The project, service and
+  every compose file come from the container's own labels, then are read live: engine ID, full container ID, each
+  file's sha256, `config --services`, `ps -a -q <service>`. All of it is read again before acting, and any difference
+  (another engine behind the alias, a recreated container, an edited compose file) refuses the step. Verification reads
+  the host back: a restart must show a later start time. Every compose command names the project's own directory, a
+  container started with an explicit env file is refused, and an alias that reaches PE's own Docker engine is refused
+  live, not only at the collector's read. A stack PE took down is brought back up from the compose files of its last
+  step there, hashed again first.
+- **The act channel** (`integrations/ssh_act.py`): a closed table of command shapes, checked before SSH starts; the remote
+  shell gets one `shlex`-quoted line. `down` takes no flags, and nothing reads `.Config.Env`. The collector's read
+  channel is unchanged.
+- **One mutation slot per other host.** A change there does not wait for this host's lock or scans, and a change here
+  does not wait for it. Config apply waits for every slot. When a slot is released, the collector reads the hosts at
+  once. While a change runs, the containers it acts on are not judged, so a restart does not open an incident about
+  itself.
+- **A host that drops mid-change.** The step is `unknown`, never guessed. On the next good read of that host it is
+  settled from fresh facts against what was recorded before it ran (applied or not applied), or announced once as
+  still unknown.
+
+### Changed
+- Remote incidents offer a typed restart instead of "fix it there". The Telegram block is headed "Other hosts", and the
+  Console's INVENTORY.md and system prompt say PE changes other hosts only by typed steps the operator approves.
+
 ## [4.10.1] - 2026-12-12
 
 A fix release: open dashboard pages pick up a deploy by themselves. Spec: `docs/designs/v4.10.1-pages-reload-after-a-deploy.md`.

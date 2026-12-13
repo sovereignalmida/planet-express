@@ -245,6 +245,10 @@ class RunbookEngine:
     # ── executors ───────────────────────────────────────────────────────────
     def _execute(self, execution_id, n, step, runbook, dispatch) -> StepOutcome:
         params = self._resolved_params(execution_id, step)
+        if runbooks.is_remote(step):
+            # Another host (multi-host level 3): its own re-check, act channel and verification. Nothing below runs for it.
+            from planet_express.execution import remote
+            return remote.execute(self, execution_id, n, step, params, dispatch)
         handler = {
             "service.restart": self._service_restart,
             "service.start": self._service_start_stop,
@@ -941,6 +945,10 @@ def _is_the_staged_file(pre: dict) -> bool:
 def _now_effect(svc, row: dict) -> str:
     """Re-reconcile an `unknown` conditional step against fresh host state (design §11 A2)."""
     pre = row["pre_state"] or {}
+    if (row["params"] or {}).get("host") is not None:
+        from planet_express.execution import remote
+        factory = getattr(svc, "_remote_docker", None)
+        return remote.now_effect(row, factory(row["params"]["host"]) if factory else None)
     if row["type"] in _INVERSE_SERVICE:
         container = (row["binding"] or {}).get("container")
         reading = svc._read_health(container) if container else None
@@ -1032,6 +1040,11 @@ def plan_rollback(svc, title: str, step_rows: list[dict]) -> RollbackPlan:
             }
             steps.append({"type": "compose.restore", "params": {"stack": params["stack"]},
                           "binding": binding})
+        elif row["type"] in _INVERSE_SERVICE and params.get("host") is not None:
+            from planet_express.execution import remote
+            factory = getattr(svc, "_remote_docker", None)
+            steps.append({"type": _INVERSE_SERVICE[row["type"]], "params": dict(params),
+                          "binding": remote.inverse_binding(row, factory(params["host"]) if factory else None)})
         elif row["type"] in _INVERSE_SERVICE:
             target = svc._resolve(params["stack"], params["service"], for_mutation=True)
             steps.append({"type": _INVERSE_SERVICE[row["type"]], "params": dict(params),

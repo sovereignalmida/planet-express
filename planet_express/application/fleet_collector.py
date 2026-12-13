@@ -108,11 +108,32 @@ def write_atomic(path: Path, data: dict) -> None:
 
 class FleetCollector:
     def __init__(self, inventory, path: Path, *, read=ssh_hosts.run, local_id: Callable[[], str | None] = local_engine_id,
-                 clock: Callable[[], float] = time.time, after: Callable[[dict], object] | None = None):
+                 clock: Callable[[], float] = time.time, after: Callable[[dict], object] | None = None,
+                 changing: Callable[[], dict[str, list[str]]] | None = None,
+                 on_host_read: Callable[[str], object] | None = None,
+                 after_poke: Callable[[list[str]], object] | None = None):
         self.entries = [e for e in inventory.hosts if e.ssh]
         self.path, self._read, self._local_id, self._clock = path, read, local_id, clock
         self.after = after                     # () after each pass: release D's route forwarding (remote_ingress.RemoteIngress.sync)
+        # Multi-host level 3: which containers a change on each host is acting on right now (their record carries `changing`,
+        # and remote_health leaves them unjudged), and what to do after a good read of a host (settle its unknown steps).
+        self.changing = changing
+        self.on_host_read = on_host_read
+        # After a pass that read well a host a change just finished on: re-judge the incidents (the scan reads hosts.json),
+        # so a fixed remote incident closes now rather than at the next scheduled scan (level 3 review).
+        self.after_poke = after_poke
+        self._poked: set[str] = set()
+        self._poked_lock = threading.Lock()
+        self._wake = threading.Event()
         self._local: str | None = None
+
+    def poke(self, alias: str | None = None) -> None:
+        """Read every host now instead of at the next interval: a change on `alias` just finished (design §7)."""
+        log.info("fleet read requested%s", f" after a change on {alias}" if alias else "")
+        if alias:
+            with self._poked_lock:
+                self._poked.add(alias)
+        self._wake.set()
 
     def previous(self) -> dict[str, dict]:
         from planet_express.application.multi_host import (
@@ -128,6 +149,8 @@ class FleetCollector:
             if self._local is None:
                 log.warning("could not read this host's Docker engine ID: other hosts are not checked against it this pass")
         prev = self.previous()
+        with self._poked_lock:
+            poked, self._poked = self._poked, set()
         results: dict[str, dict] = {}
 
         def one(entry):
@@ -144,13 +167,39 @@ class FleetCollector:
         deadline = time.monotonic() + HOST_BUDGET_S
         for t in threads:
             t.join(max(0.0, deadline - time.monotonic()))
+        # A thread past the budget may still write into `results`: everything below reads this one copy (level 3 review).
+        done = dict(results)
         now = self._clock()
         # Keyed by the SSH alias, which config keeps unique; two entries may share a display name (Codex, release A).
-        hosts = [{**merge(prev.get(e.ssh), e, results.get(e.ssh, {"error": f"no answer within {HOST_BUDGET_S}s",
+        changing = {}
+        if self.changing is not None:
+            try:
+                changing = self.changing() or {}
+            except Exception:
+                log.exception("could not read which remote containers are changing")
+        hosts = [{**merge(prev.get(e.ssh), e, done.get(e.ssh, {"error": f"no answer within {HOST_BUDGET_S}s",
                                                                  "cause": "no_contact"}), now),
-                  "locality_checked": self._local is not None} for e in self.entries]
+                  "locality_checked": self._local is not None,
+                  **({"changing": sorted(changing[e.ssh])} if changing.get(e.ssh) else {})} for e in self.entries]
         data = {"collected_at": now, "hosts": hosts, "local": self._local_reading(prev_local=self._previous_local())}
         write_atomic(self.path, data)
+        good = [alias for alias, reading in done.items() if "error" not in reading]
+        if self.on_host_read is not None:
+            for alias in good:
+                try:
+                    self.on_host_read(alias)
+                except Exception:
+                    log.exception("settling after the read of %s failed", alias)
+        fresh = sorted(poked.intersection(good))
+        unread = poked.difference(good)
+        if unread:
+            with self._poked_lock:
+                self._poked |= unread              # not read well this pass: re-judge after the next good one
+        if fresh and self.after_poke is not None:
+            try:
+                self.after_poke(fresh)
+            except Exception:
+                log.exception("the re-scan after a change on %s could not be asked for", ", ".join(fresh))
         return data
 
     def _previous_local(self) -> dict | None:
@@ -196,4 +245,8 @@ class FleetCollector:
                 log.exception("fleet collection pass failed")
             # Every COLLECT_INTERVAL_S from the start of a pass, not from its end: a slow host must not stretch every other host's
             # interval past the two minutes after which a reading reads as stale (Codex, release A).
-            stop.wait(max(1.0, COLLECT_INTERVAL_S - (time.monotonic() - started)))
+            # A poke (a remote change finished) ends the wait early; the stop event is checked at least every second.
+            deadline = started + COLLECT_INTERVAL_S
+            while not stop.is_set() and not self._wake.is_set() and time.monotonic() < deadline:
+                self._wake.wait(min(1.0, max(0.0, deadline - time.monotonic())))
+            self._wake.clear()

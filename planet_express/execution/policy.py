@@ -28,6 +28,16 @@ DIRECT_RUNBOOK_ORIGINS = frozenset({"telegram-direct", "dashboard-direct"})
 # would refuse exactly the runs that most need to work. A rollback's *risk* is still checked
 # (CommandService.rollback), and its steps are the inverses of an approval that already existed.
 LIMIT_EXEMPT_ORIGINS = OPERATOR_ORIGINS | frozenset({"rollback"})
+# Multi-host level 3 (docs/designs/multi-host-level-3.md §4, §7): who may ask for a change on ANOTHER host. A person, or an
+# incident card a person then approves. The planner, chat, Amy, install, missions and the unattended origins never reach
+# another host; nothing remote is ever automatic (decision 1).
+REMOTE_ORIGINS = OPERATOR_ORIGINS | frozenset({"incident"})
+
+
+def _remote_step_guarded(step) -> bool:
+    params = step.params
+    name = params.get("container") if "container" in params else params.get("stack", "")
+    return actions.is_network_guarded(str(name or ""), str(params.get("service", "")))
 
 
 @dataclass(frozen=True)
@@ -143,6 +153,8 @@ def decide_runbook(
             False, False, False, computed_risk,
             f"runbook is {computed_risk}: never allowed", pairs,
         )
+    if runbooks.runbook_host(runbook) is not None:
+        return _decide_remote(runbook, origin, computed_risk, pairs, autonomy)
     if origin == "mission":
         # A mutating step must name a stack, which a scope check can be made against. (`missions.typed_steps` enforces the same rule;
         # this copy is for any path that reaches the policy without it.) One with empty params
@@ -199,6 +211,26 @@ def decide_runbook(
     return RunbookDecision(
         True, True, False, computed_risk, f"{computed_risk}: needs approval", pairs,
     )
+
+
+def _decide_remote(runbook, origin: str, computed_risk: str, pairs, autonomy) -> RunbookDecision:
+    """A runbook on another host: the local tiers and direct-request rules (decision 1), with three differences. Only a
+    person or an incident card may ask; a network-guarded target is refused outright (AdGuard's update exception is 3B); and
+    nothing is ever automatic, R0 included."""
+    host = runbooks.runbook_host(runbook)
+    if origin not in REMOTE_ORIGINS:
+        return RunbookDecision(False, False, False, computed_risk, f"{origin} may not act on another host ({host})", pairs)
+    if any(runbooks.STEP_TYPES[step.type].risk != "R0" and _remote_step_guarded(step) for step in runbook.steps):
+        return RunbookDecision(False, False, False, computed_risk,
+                               "network-guarded services on another host are not changed by PE", pairs)
+    if origin in DIRECT_RUNBOOK_ORIGINS:
+        if not allows_direct_request(computed_risk, origin, autonomy=autonomy):
+            return RunbookDecision(False, False, False, computed_risk, f"{computed_risk}: not directly requestable", pairs)
+        return RunbookDecision(True, False, False, computed_risk, f"{computed_risk}: direct operator request on {host}",
+                               pairs)
+    if computed_risk == "R0":
+        return RunbookDecision(True, False, False, computed_risk, f"R0: a read on {host}, never automatic", pairs)
+    return RunbookDecision(True, True, False, computed_risk, f"{computed_risk}: needs approval ({host})", pairs)
 
 
 DAY_SECONDS = 86400

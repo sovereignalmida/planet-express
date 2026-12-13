@@ -1536,6 +1536,66 @@ class Store:
             ).fetchall()
         return [self._step_row(row) for row in rows]
 
+    def unknown_remote_steps(self, alias: str) -> list[dict]:
+        """Finished steps on another host whose outcome is still `unknown` and not yet settled (multi-host level 3, §8):
+        the collector's next good read of that host settles them from fresh facts. The host is in the step's params; there
+        is no host column, so the alias is matched exactly on the parsed params, never by text search."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM execution_steps WHERE effect='unknown' AND status IN ('passed','failed') "
+                "AND params_json LIKE '%\"host\":%' ORDER BY execution_id, n"
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = self._step_row(row)
+            if (item["params"] or {}).get("host") == alias and not (item["pre_state"] or {}).get("reconciled_at"):
+                result.append(item)
+        return result
+
+    def last_remote_compose_files(self, alias: str, project: str) -> tuple[list[str], str] | None:
+        """The compose files and project directory of the latest step PE ran on `project` on `alias` (multi-host level 3):
+        after a stack.down no container is left to learn them from, so a later stack.up is bound from this record, checked
+        live by the binder. Only steps that were dispatched count; the alias and project are matched on the parsed values."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT params_json, binding_json FROM execution_steps WHERE started_at IS NOT NULL "
+                "AND type IN ('stack.up','stack.down','service.restart','service.start','service.stop') "
+                "AND params_json LIKE '%\"host\":%' ORDER BY started_at DESC LIMIT 500"
+            ).fetchall()
+        for row in rows:
+            params, binding = json.loads(row["params_json"]), json.loads(row["binding_json"])
+            if params.get("host") != alias or binding.get("project") != project:
+                continue
+            files, working_dir = binding.get("config_files"), binding.get("working_dir")
+            if isinstance(files, list) and files and all(isinstance(f, str) for f in files) and isinstance(working_dir, str):
+                return list(files), working_dir
+        return None
+
+    def settle_unknown_step(self, execution_id: str, n: int, *, effect: str | None, reason: str) -> bool:
+        """Settle one unknown remote step. `effect` None keeps it unknown and only records that it was checked, so the same
+        step is not announced again on every read. Only an `unknown` step changes."""
+        if effect not in {None, "applied", "not_applied"}:
+            raise ValueError("invalid settled effect")
+        with self._write() as conn:
+            row = conn.execute(
+                "SELECT pre_state_json, reason FROM execution_steps WHERE execution_id=? AND n=? AND effect='unknown'",
+                (execution_id, n),
+            ).fetchone()
+            if row is None:
+                return False
+            pre = json.loads(row["pre_state_json"]) if row["pre_state_json"] else {}
+            pre = pre | {"reconciled_at": self._clock(), "reconciled": effect or "unknown"}
+            # Keep why it was unknown (the failed command's own words) after the settlement (level 3 review).
+            if row["reason"] and row["reason"] not in reason:
+                reason = f"{reason} · was: {row['reason']}"
+            conn.execute(
+                "UPDATE execution_steps SET effect=?, reason=?, pre_state_json=? "
+                "WHERE execution_id=? AND n=? AND effect='unknown'",
+                (effect or "unknown", reason[:300], json.dumps(pre, sort_keys=True, separators=(",", ":")),
+                 execution_id, n),
+            )
+        return True
+
     def list_steps(self, execution_id: str) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(

@@ -236,6 +236,84 @@ class StackServiceOutput(StrictModel):
 StackServiceOutputs = Annotated[list[StackServiceOutput], Field(min_length=1)]
 
 
+# ── Another host (multi-host level 3, docs/designs/multi-host-level-3.md §5) ──────────────────────────────────────────────
+# A step names a host by carrying `host` in its params. A step without it is local and validates, dumps and hashes exactly as
+# before level 3: the remote models below are only ever chosen when `host` is present, so no local plan gains a field.
+SshAlias = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
+ProjectName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]      # Compose's own project-name rule
+EngineId = Annotated[str, Field(pattern=r"^[A-Za-z0-9:_-]{1,128}$")]
+FullContainerId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+def _no_dotdot_component(value: str) -> str:
+    if ".." in value.split("/"):
+        raise ValueError("must not contain a '..' component")
+    return value
+
+
+# The same character set the act channel accepts (integrations.ssh_act.PATH_RE): a path PE sends to another host.
+RemotePath = Annotated[str, Field(pattern=r"^/[A-Za-z0-9._/@+-]{1,1023}$"), AfterValidator(_no_dotdot_component)]
+
+
+class HostRef(StrictModel):
+    """Which host a step was approved against: the alias says how to reach it, the engine ID which machine answered. Both are
+    re-read before every mutating step; a different engine ID behind the same alias refuses the step."""
+
+    alias: SshAlias
+    engine_id: EngineId
+
+
+class RemoteServiceParams(StrictModel):
+    host: SshAlias
+    stack: ProjectName
+    service: Name
+
+
+class RemoteStackParams(StrictModel):
+    host: SshAlias
+    stack: ProjectName
+
+
+class RemoteContainerParams(StrictModel):
+    host: SshAlias
+    container: ContainerName
+
+
+class RemoteCheckContainerParams(StrictModel):
+    host: SshAlias
+    expect: Literal["running", "healthy", "stopped"]
+
+
+class RemoteComposeBinding(StrictModel):
+    """A Compose project on another host, as its containers' labels name it: every config file in order (an override is part
+    of the project) and the working directory. `compose_sha256` is the sha256 of the files' own sha256s, in order. PE writes no
+    file on another host, so the local rule that the file sits directly under STACKS_ROOT does not apply."""
+
+    host: HostRef
+    project: ProjectName
+    config_files: list[RemotePath] = Field(min_length=1, max_length=8)
+    working_dir: RemotePath
+    compose_sha256: Sha256
+
+
+class RemoteServiceBinding(RemoteComposeBinding):
+    service: Name
+    container: ContainerName
+    container_id: FullContainerId
+
+
+class RemoteStackBinding(RemoteComposeBinding):
+    services: list[Name] = Field(min_length=1)
+
+
+class RemoteContainerBinding(StrictModel):
+    """A container with no Compose project (an Unraid template container): bound by its full ID alone."""
+
+    host: HostRef
+    container: ContainerName
+    container_id: FullContainerId
+
+
 @dataclass(frozen=True)
 class StepType:
     params_model: type[BaseModel]
@@ -251,6 +329,13 @@ class StepType:
     # stale repeat cannot apply at all because its expectation no longer holds. Counting it would
     # only block a second, legitimate edit of the same stack (found in the T43 VM rehearsal).
     limited: bool = True
+    # Multi-host level 3: the params and binding a step uses when it names another host. None means the step cannot run on
+    # another host at all, and a `host` in its params is refused. These two fields ARE the list of what may go remote: the
+    # reviewed surface in the catalogue (design §5).
+    remote_params: type[BaseModel] | None = None
+    remote_binding: type[BaseModel] | None = None
+    # A step that exists only on another host (container.restart): it has no local form.
+    remote_only: bool = False
 
     def rollback_for(self, params: dict[str, Any]) -> RollbackKind:
         if self.rollback_by_action is None:
@@ -259,19 +344,25 @@ class StepType:
 
 
 STEP_TYPES: dict[str, StepType] = {
-    "service.restart": StepType(ServiceParams, ServiceBinding, "R1", "none", {}, {}, "service"),
-    "service.start": StepType(ServiceParams, ServiceBinding, "R1", "conditional", {}, {}, "service"),
-    "service.stop": StepType(ServiceParams, ServiceBinding, "R2", "conditional", {}, {}, "service"),
+    "service.restart": StepType(ServiceParams, ServiceBinding, "R1", "none", {}, {}, "service",
+                                remote_params=RemoteServiceParams, remote_binding=RemoteServiceBinding),
+    "service.start": StepType(ServiceParams, ServiceBinding, "R1", "conditional", {}, {}, "service",
+                              remote_params=RemoteServiceParams, remote_binding=RemoteServiceBinding),
+    "service.stop": StepType(ServiceParams, ServiceBinding, "R2", "conditional", {}, {}, "service",
+                             remote_params=RemoteServiceParams, remote_binding=RemoteServiceBinding),
     "stack.up": StepType(
         StackParams, StackBinding, "R1", "none",
         {"services": StackServiceOutputs}, {}, "stack",
+        remote_params=RemoteStackParams, remote_binding=RemoteStackBinding,
     ),
-    "stack.down": StepType(StackParams, StackBinding, "R2", "none", {}, {}, "stack"),
+    "stack.down": StepType(StackParams, StackBinding, "R2", "none", {}, {}, "stack",
+                           remote_params=RemoteStackParams, remote_binding=RemoteStackBinding),
     "stack.up_all": StepType(Empty, StackSetBinding, "R2", "none", {}, {}, "stack_set"),
     "stack.down_all": StepType(Empty, StackSetBinding, "R3", "none", {}, {}, "stack_set"),
     "stack.down_ingress": StepType(StackParams, StackBinding, "R3", "none", {}, {}, "stack"),
     "wait": StepType(WaitParams, Empty, "R0", "none", {}, {}, "none"),
-    "check.container": StepType(CheckContainerParams, ServiceBinding, "R0", "none", {}, {}, "none"),
+    "check.container": StepType(CheckContainerParams, ServiceBinding, "R0", "none", {}, {}, "none",
+                                remote_params=RemoteCheckContainerParams, remote_binding=RemoteServiceBinding),
     "check.log_since_start": StepType(
         CheckLogParams, ServiceBinding, "R0", "none", {}, {"port": PortNumber}, "none",
     ),
@@ -300,6 +391,12 @@ STEP_TYPES: dict[str, StepType] = {
         ComposeRestoreParams, ComposeRestoreBinding, "R3", "none", {}, {}, "stack", limited=False,
     ),
     "prune.safe": StepType(Empty, Empty, "R2", "none", {}, {}, "global"),
+    # Level 3, decision 4: a container on another host with no Compose project (an Unraid template container) gets a plain
+    # `docker restart <id>`. R1 like a service restart. Remote only.
+    "container.restart": StepType(
+        RemoteContainerParams, RemoteContainerBinding, "R1", "none", {}, {}, "container",
+        remote_params=RemoteContainerParams, remote_binding=RemoteContainerBinding, remote_only=True,
+    ),
 }
 
 
@@ -321,6 +418,38 @@ def _check_binding_matches_params(step_type: str, params: dict, binding: dict) -
         raise ValueError(f"{step_type}: service {service!r} is not in the bound services")
 
 
+def _check_remote_binding_matches_params(step_type: str, params: dict, binding: dict) -> None:
+    """A remote step's card and target key come from params, its execution from the binding: they must name the same host,
+    project, service and container (as `_check_binding_matches_params` does locally)."""
+    if binding["host"]["alias"] != params["host"]:
+        raise ValueError(f"{step_type}: binding host differs from params")
+    if "stack" in params and binding.get("project") != params["stack"]:
+        raise ValueError(f"{step_type}: binding project differs from params")
+    if "container" in params and binding.get("container") != params["container"]:
+        raise ValueError(f"{step_type}: binding container differs from params")
+    service = params.get("service")
+    if service is not None and binding.get("service") != service:
+        raise ValueError(f"{step_type}: binding service differs from params")
+    working_dir = binding.get("working_dir")
+    if working_dir is not None:
+        root = working_dir.rstrip("/") + "/"
+        if any(not path.startswith(root) for path in binding["config_files"]):
+            raise ValueError(f"{step_type}: a compose file is outside the project's working directory")
+
+
+def is_remote(step: Step) -> bool:
+    return "host" in step.params
+
+
+def step_host(step: Step) -> str | None:
+    return step.params.get("host")
+
+
+def runbook_host(runbook: Runbook) -> str | None:
+    """The one host a runbook acts on, or None for this host. Validation guarantees all steps agree."""
+    return step_host(runbook.steps[0])
+
+
 class Step(StrictModel):
     type: str
     params: dict[str, Any]
@@ -331,6 +460,15 @@ class Step(StrictModel):
         spec = STEP_TYPES.get(self.type)
         if spec is None:
             raise ValueError(f"unknown step type {self.type!r}")
+        if "host" in self.params or spec.remote_only:
+            if spec.remote_params is None or spec.remote_binding is None:
+                raise ValueError(f"{self.type} cannot run on another host")
+            params = spec.remote_params.model_validate(self.params)
+            binding = spec.remote_binding.model_validate(self.binding)
+            self.params = params.model_dump(mode="json")
+            self.binding = binding.model_dump(mode="json")
+            _check_remote_binding_matches_params(self.type, self.params, self.binding)
+            return self
         params = spec.params_model.model_validate(self.params)
         binding = spec.binding_model.model_validate(self.binding)
         self.params = params.model_dump(mode="json")
@@ -365,6 +503,12 @@ class Runbook(StrictModel):
                     raise ValueError(f"step {reference.from_step} has no output {reference.output!r}")
                 if output_type != expected_type:
                     raise ValueError("reference output type does not match the consuming field")
+
+        hosts = {step.params.get("host") for step in self.steps}
+        if len(hosts) > 1:
+            # One host per runbook: a run takes exactly one host's mutation slot (design §7). Cross-host runbooks are out of
+            # scope, and so is a runbook mixing this host with another.
+            raise ValueError("every step of a runbook must act on the same host")
 
         used_artifacts = set()
         for key, content in self.artifacts.items():
@@ -433,6 +577,16 @@ def risk(runbook: Runbook) -> Risk:
 
 
 def _target_key(step: Step, spec: StepType) -> str:
+    host = step.params.get("host")
+    if host is not None:
+        # Another host: T24 limits, the one-pending-card index and supersession then work per host unchanged (design §5).
+        return f"@{host}/{_local_target_key(step, spec)}"
+    return _local_target_key(step, spec)
+
+
+def _local_target_key(step: Step, spec: StepType) -> str:
+    if spec.target == "container":
+        return f"container:{step.params['container']}"
     if spec.target == "service":
         return f"{step.params['stack']}/{step.params['service']}"
     if spec.target == "stack":

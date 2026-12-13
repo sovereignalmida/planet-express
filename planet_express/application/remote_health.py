@@ -2,7 +2,9 @@
 
 Pure over `state/hosts.json`: no SSH here. Leela puts the answer in its snapshot as `other_hosts`; incidents and the Telegram report
 read it from there. It is never given to Hermes or the planner, by construction (Hermes's input is built from named fields only):
-a problem on another host must never become a plan for this one. PE does not change other hosts (that is level 3).
+a problem on another host must never become a plan for this one. A change on another host is only ever a typed step a person
+asked for or approved (multi-host level 3); while one runs, the containers it acts on are in the record's `changing` and are not
+judged here (a restart in progress must not open an incident about itself).
 
 The rules are Leela's local ones, said in Docker's own state words:
   * restarting, or dead: a problem; created and never started: a problem;
@@ -96,9 +98,12 @@ def assess(inventory, hosts_file, *, now: float | None = None) -> list[dict]:
         reading = card.liveness.state in ("current", "stale") and (
             not entry.docker or isinstance((record or {}).get("containers"), list))
         problems = []
+        changing = set((record or {}).get("changing") or [])
         if reading and entry.docker:
             for c in record["containers"]:
                 if not isinstance(c, dict) or not isinstance(c.get("name"), str):
+                    continue
+                if c["name"] in changing:
                     continue
                 issue, crash = container_issue(c, now, _read_at(record))
                 if issue:
@@ -114,7 +119,8 @@ def assess(inventory, hosts_file, *, now: float | None = None) -> list[dict]:
                     if reading and entry.docker else [],
                     # A healthcheck still starting is not yet healthy: its incident must not close on it (Codex, release B).
                     "starting": sorted(c["name"] for c in record["containers"] if isinstance(c, dict) and isinstance(c.get("name"), str)
-                                       and c.get("health") == "starting" and container_issue(c, now, _read_at(record))[0] is None)
+                                       and (c["name"] in changing or c.get("health") == "starting"
+                                            and container_issue(c, now, _read_at(record))[0] is None))
                     if reading and entry.docker else [],
                     "problems": problems})
     return out

@@ -357,6 +357,9 @@ def _params(params, strings, booleans=()):
             raise RpcError(f"Invalid {name}", "bad_request")
 
 
+REMOTE_RPC_SECONDS = 15.0
+
+
 def build_core_handlers(
     commands: CommandService, store: Store, notifier=None, chat=None, config_service=None,
     *, start_scan=None, missions=None, pipeline_status=None,
@@ -395,6 +398,35 @@ def build_core_handlers(
             raise RpcError("Invalid operator", "bad_request")
         return asdict(commands.request_action(**rest, elevated=elevated,
                                               timeout=actions.RPC_DOCKER_TIMEOUT_SECONDS))
+
+    remote_steps = {"service.restart", "service.start", "service.stop", "stack.up", "stack.down", "container.restart"}
+
+    def request_remote(params):
+        """A direct request for a change on another host (the Hosts tab). Same elevation rule as action.request; the
+        binding reads the host over SSH, so this answers within REMOTE_RPC_SECONDS, not the 4 s Docker budget."""
+        if not isinstance(params, dict):
+            raise RpcError("Invalid params", "bad_request")
+        elevated = params.get("elevated", False)
+        if type(elevated) is not bool:
+            raise RpcError("Invalid elevated flag", "bad_request")
+        rest = {key: value for key, value in params.items() if key != "elevated"}
+        step = rest.get("step")
+        if step not in remote_steps:
+            raise RpcError("Invalid step", "bad_request")
+        if step == "container.restart" or step.startswith("service."):
+            keys = {"step": 64, "host": 64, "container": 255, "operator": 32}
+        else:
+            keys = {"step": 64, "host": 64, "stack": 64, "operator": 32}
+        _params(rest, keys)
+        auth_params({"operator": rest["operator"]})
+        if rest["operator"] == "?":
+            raise RpcError("Invalid operator", "bad_request")
+        names = {key: rest.get(key) for key in ("host", "stack", "container") if key in rest}
+        if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", value or "") is None for value in names.values()):
+            raise RpcError("Invalid name", "bad_request")
+        return asdict(commands.request_remote(
+            step, rest["host"], stack=rest.get("stack"), container=rest.get("container"), operator=rest["operator"],
+            origin="dashboard-direct", elevated=elevated, timeout=REMOTE_RPC_SECONDS - 1))
 
     def container(params):
         _params(params, {"stack": 255, "service": 255})
@@ -598,9 +630,12 @@ def build_core_handlers(
 
     def incident_propose(params):
         incident_params(params, item=True, operator=True)
+        now = time.monotonic()
         result = commands.propose_incident(
             params["incident_id"], operator=params["operator"],
-            deadline=time.monotonic() + actions.RPC_DOCKER_TIMEOUT_SECONDS,
+            deadline=now + actions.RPC_DOCKER_TIMEOUT_SECONDS,
+            # An incident on another host binds over SSH after the local lock is released; the caller waits this long.
+            remote_deadline=now + REMOTE_RPC_SECONDS - 1,
         )
         if not result.ok and result.reason == "incident not found":
             raise RpcError("Incident not found", "not_found")
@@ -1020,6 +1055,7 @@ def build_core_handlers(
 
     handlers = {"logs.tail": logs, "approval.get": approval_get, "record.list": record_list, "needs.list": needs_list,
             "approval.list_recent": approval_recent, "action.request": request_action, "query.container": container,
+            "action.remote": request_remote,
             "scan.start": scan_start,
             "pipeline.status": pipeline_status_get,
             "proposal.create": propose, "proposal.list_pending": pending,

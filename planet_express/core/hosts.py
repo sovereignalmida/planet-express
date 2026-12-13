@@ -93,7 +93,7 @@ class HostMetrics:
 
 @dataclass(frozen=True)
 class RemoteContainer:
-    """A container on another host. Observation only -- there is no control path to it.
+    """A container on another host, as observed. Changes to it go through typed steps (execution.remote, multi-host level 3).
 
     `name` is the only required field: without it there is nothing to identify or to compare
     against the local set. It carries no labels, because the collector's `containers` table
@@ -114,6 +114,11 @@ class RemoteContainer:
     ports: str | None = None
     updatable: bool | None = None
     restarts: int | None = None          # the SSH collector reads it; Beszel does not
+    # The Compose project it belongs to (level 3's controls address it by project); None for a container without one.
+    project: str | None = None
+    # Whether it carries any Compose project label at all: a container with a label PE does not act on (project None) is
+    # still a Compose container, and gets no plain `docker restart` (level 3 review).
+    compose: bool | None = None
 
 
 @dataclass(frozen=True)

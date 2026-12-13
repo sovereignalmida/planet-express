@@ -43,8 +43,10 @@ class FakeRpc:
         self.calls = []
         self.results = {}
 
-    def __call__(self, method, params):
+    def __call__(self, method, params, timeout=None):
         self.calls.append((method, params))
+        if timeout is not None:
+            self.timeouts = getattr(self, "timeouts", []) + [(method, timeout)]
         result = self.results.get((method, params.get("operator")), self.results.get(method))
         if isinstance(result, list):
             result = result.pop(0)
@@ -2558,3 +2560,53 @@ def test_screen_reader_only_text_is_still_hidden():
     css = (Path(__file__).resolve().parent.parent / "static" / "cockpit.css").read_text()
     assert ".pe-visually-hidden { position: absolute;" in css
     assert 'class="pe-visually-hidden"' in (Path(__file__).resolve().parent.parent / "templates" / "container.html").read_text()
+
+
+# ── another host's controls (multi-host level 3) ─────────────────────────────────────────────────
+
+def _remote_client(outcome="started", message="ok"):
+    client, rpc, now = make_client()
+    login(client, now)
+    rpc.results["action.remote"] = {"outcome": outcome, "message": message, "approval_id": None,
+                                    "execution_id": "exec-1", "capabilities": {}}
+    return client, rpc
+
+
+@pytest.mark.parametrize("path, params", [
+    ("/api/hosts/casalab/containers/CASA4K_SONARR/restart", {"step": "service.restart", "container": "CASA4K_SONARR"}),
+    ("/api/hosts/casalab/containers/CASA4K_SONARR/stop", {"step": "service.stop", "container": "CASA4K_SONARR"}),
+    ("/api/hosts/unraid/containers/homepage/restart-plain", {"step": "container.restart", "container": "homepage"}),
+    ("/api/hosts/casalab/stacks/arr4k/up", {"step": "stack.up", "stack": "arr4k"}),
+    ("/api/hosts/casalab/stacks/arr4k/down", {"step": "stack.down", "stack": "arr4k"}),
+])
+def test_the_hosts_tab_controls_ask_core_for_a_remote_step(path, params):
+    client, rpc = _remote_client()
+    response = client.post(path, data={"csrf_token": csrf(client)})
+    assert response.status_code == 200
+    host = path.split("/")[3]
+    assert ("action.remote", {**params, "host": host, "operator": "alice", "elevated": False}) in rpc.calls
+    assert ("action.remote", casa_scruffy.REMOTE_RPC_SECONDS) in rpc.timeouts      # longer than the local 5 s
+
+
+@pytest.mark.parametrize("path", [
+    "/api/hosts/casalab/containers/x/rm", "/api/hosts/casalab/containers/x/exec", "/api/hosts/casalab/stacks/arr4k/pull",
+    "/api/hosts/casalab/stacks/Arr4k/up", "/api/hosts/-oProxy/containers/x/restart", "/api/hosts/casalab/stacks/a;b/up",
+])
+def test_only_the_listed_remote_controls_exist(path):
+    client, rpc = _remote_client()
+    assert client.post(path, data={"csrf_token": csrf(client)}).status_code == 404
+    assert not [c for c in rpc.calls if c[0] == "action.remote"]
+
+
+def test_a_remote_stop_needing_elevation_comes_back_as_a_403():
+    client, _rpc = _remote_client(outcome="elevation_required", message="Stop needs your passphrase again.")
+    response = client.post("/api/hosts/casalab/containers/CASA4K_SONARR/stop", data={"csrf_token": csrf(client)})
+    assert response.status_code == 403 and response.json["reason"] == "elevation_required"
+
+
+def test_remote_controls_need_csrf_and_a_session():
+    client, rpc = _remote_client()
+    assert client.post("/api/hosts/casalab/stacks/arr4k/up").status_code == 400
+    stranger, rpc2, _ = make_client()
+    assert stranger.post("/api/hosts/casalab/stacks/arr4k/up").status_code == 401
+    assert not [c for c in rpc.calls + rpc2.calls if c[0] == "action.remote"]

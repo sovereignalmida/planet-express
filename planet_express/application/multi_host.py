@@ -6,6 +6,7 @@ before release C, is gone: an entry without an alias is shown with its link only
 """
 
 import json
+import re
 import time
 from dataclasses import dataclass
 
@@ -113,13 +114,25 @@ def ssh_card(entry, record: dict | None, now: float) -> HostCard:
     raw = record.get("containers")
     containers = None if not isinstance(raw, list) else tuple(
         RemoteContainer(name=c["name"], image=text(c.get("image")), status=text(c.get("state")), health=text(c.get("health")),
-                        ports=_port_text(c.get("ports")), restarts=integer(c.get("restarts")))
+                        ports=_port_text(c.get("ports")), restarts=integer(c.get("restarts")),
+                        project=_project(c), compose=_is_compose(c))
         for c in raw if isinstance(c, dict) and isinstance(c.get("name"), str))
     return HostCard(entry.ssh, entry.name, entry.link, True, live, details=details, metrics=metrics,
                     containers=containers if entry.docker else None, containers_liveness=live, status=error, source="ssh",
                     ssh=entry.ssh, problem=problem if error else None,
                     # A metrics-only host has no engine to compare: nothing to say about it.
                     locality_checked=record.get("locality_checked") is not False or not entry.docker, docker=entry.docker)
+
+
+def _is_compose(c: dict) -> bool:
+    labels = c.get("labels")
+    return isinstance(labels, dict) and labels.get("com.docker.compose.project") is not None
+
+
+def _project(c: dict) -> str | None:
+    """The container's Compose project, only when it is a name level 3 can act on (Compose's own rule)."""
+    value = (c.get("labels") or {}).get("com.docker.compose.project") if isinstance(c.get("labels"), dict) else None
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", value) else None
 
 
 def load_hosts_file(path) -> dict[str, dict]:
@@ -242,7 +255,8 @@ def other_hosts_text(inventory=None, hosts_file=None, *, wall=time.time) -> str:
     if not entries:
         return ""
     records, now = load_hosts_file(hosts_file), wall()
-    out = ["", "Other hosts (read over SSH by PE every minute; READ-ONLY: PE does not change them, and a plan must not name them):"]
+    out = ["", ("Other hosts (read over SSH by PE every minute; you cannot reach them and a plan must not name them. PE itself can "
+                "restart, start, stop, bring up or take down their containers as typed steps the operator approves on the dashboard):")]
     for entry in entries:
         card = _safe_card(entry, records.get(entry.ssh), now)
         if card.liveness.state == "unknown":

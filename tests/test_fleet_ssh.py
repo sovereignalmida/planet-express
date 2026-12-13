@@ -476,20 +476,14 @@ def test_the_scan_report_says_other_hosts_problems_itself_and_a_quiet_rescan_doe
     assert sent == []
     casa_farnsworth._report_other_hosts(notifier, snap, quiet=False)
     assert "CASALAB &lt;x&gt; · radarr: healthcheck failing" in sent[0] and "UNRAID: not reading (no SSH contact)" in sent[0]
-    assert "does not change them" in sent[0]
+    assert "<b>Other hosts</b>" in sent[0]
     sent.clear()
     casa_farnsworth._report_other_hosts(notifier, as_scan(other_hosts=[{"host": "A", "ssh": "a", "reading": True, "problems": []}]),
                                         quiet=False)
     assert sent == []
 
 
-def test_an_incident_on_another_host_says_fix_it_there_and_offers_no_remediation():
-    import inspect
-
-    from planet_express.application import command_service
-    src = inspect.getsource(command_service)
-    assert '"remote_container", "remote_host"' in src and "fix it there" in src
-    assert 'row["kind"] == "container_health"' in src                 # the only kind ever proposed for a restart
+# Release B's 'fix it there' pin is replaced by level 3's own tests (tests/test_multi_host_level3.py).
 
 
 # ── release C: the Console sees the other hosts, read-only ───────────────────────────────────────────────────────────────────
@@ -498,7 +492,7 @@ def test_the_console_inventory_lists_other_hosts_read_only(tmp_path):
     inv = _inventory({"name": "CASALAB", "ssh": "casalab"}, {"name": "UNRAID", "ssh": "unraid"}, {"name": "SOLAR", "link": "http://s"})
     path = _health_file(tmp_path, [_container("radarr", health="unhealthy", restarts=2)])
     text = other_hosts_text(inv, path, wall=lambda: 1000.0)
-    assert "READ-ONLY" in text and "a plan must not name them" in text
+    assert "you cannot reach them" in text and "a plan must not name them" in text
     assert "- CASALAB (1 containers, read 10s ago):" in text and "radarr: running, unhealthy, 2 restarts, ports 8080→8080/tcp" in text
     assert "- UNRAID: not reading" in text and "SOLAR" not in text
     assert other_hosts_text(_inventory({"name": "SOLAR", "link": "http://s"}), path) == ""

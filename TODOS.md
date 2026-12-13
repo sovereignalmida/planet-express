@@ -21,7 +21,9 @@ it there". Zoidberg's updates, Bender's repairs and the planner change only this
 - trust-mode sessions stay on this host;
 - a host that vanishes mid-change leaves the change `unknown`, and it is re-scanned when the host returns.
 
-Design: `docs/designs/multi-host-level-3.md` (draft 1, 2026-12-13; releases 3A and 3B). It gets the second-review gate
+Design: `docs/designs/multi-host-level-3.md`. **3A built 2026-12-13** (restart/start/stop/up/down and
+`container.restart` on another host). Left: 3B (remote canary updates, per-host weekly opt-in), remote steps still unknown
+shown on NEEDS YOU, and the live acceptance run. It gets the second-review gate
 (execution scope).
 
 **Effort:** L (design first)

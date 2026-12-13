@@ -1,6 +1,7 @@
 # Multi-host level 3: PE acts on other hosts (design, draft 1, 2026-12-13)
 
-Status: draft for the operator. The four decisions in §2 were taken on 2026-12-13. This touches execution scope (a new
+Status: release 3A built 2026-12-13 (see "As built" at the end); 3B not started. The four decisions in §2 were taken on
+2026-12-13. This touches execution scope (a new
 transport that changes hosts, the step catalogue, policy, the mutation lock), so every release in it gets the second
 review (CLAUDE.md).
 
@@ -314,3 +315,56 @@ Second review on each release: Codex plus `/code-review`. The parts that must be
 - the policy rule;
 - the host slots against the local slot and config apply;
 - the reconcile rules.
+
+## As built (3A, 2026-12-13)
+
+**Where it lives.**
+- `integrations/ssh_act.py`: the shape table (`classify`) and `run`.
+- `execution/remote.py`: `RemoteDocker`, binding, re-check, executors, verification, reconcile.
+- `execution/runbook.py`: `HostRef`, the remote params and bindings, `StepType.remote_params` / `remote_binding` /
+  `remote_only`, `container.restart`, one host per runbook, host-prefixed target keys.
+- `execution/policy.py`: `REMOTE_ORIGINS`, `_decide_remote`.
+- `agents/farnsworth.py` `PipelineState`: host slots, plus the Telegram `@<host>` forms.
+- `application/command_service.py`: `request_remote`, `propose_remote`, `build_remote_runbook`, lock routing by owner
+  (`@<alias>:<owner>`), `remote_incident_step`, `remote_changing`.
+- `application/fleet_collector.py`: `changing`, `poke`, `on_host_read`.
+- Dashboard: `/api/hosts/<host>/containers/<c>/<restart|start|stop|restart-plain>`, `/api/hosts/<host>/stacks/<p>/<up|down>`,
+  RPC `action.remote` (15 s budget), and CONTROLS on the Hosts tab (`static/remote_controls.js`).
+
+**Different from the draft above:**
+- **No `host` column (§9).** The host is in the step params and binding (inside the plan hash) and in the target key
+  (`@<alias>/…`). A schema bump with its snapshot gate bought nothing 3A needs. Listing by host can add one later.
+- **Unknown steps and NEEDS YOU (§8).** A step still unknown after its host answers is recorded as checked, its reason
+  says "check it by hand", and it is announced once on Telegram. It is not counted on NEEDS YOU yet (TODOS).
+- **Where `stack.up` gets its compose files (§5).** From a container's labels. When no container is left (after a
+  `down`), from the binding of PE's last step on that project (`Store.last_remote_compose_files`), checked live: every
+  file hashed and `config --services` answered. A project PE never saw running cannot be brought up. PE writes no compose
+  file on another host.
+- **Every compose command names its project directory** (`--project-directory`, the `working_dir` label), so `.env`
+  and relative paths resolve as they did for the running containers. A container started with an explicit `--env-file`
+  (the `environment_file` label) is refused at binding and at re-check.
+- **This host is refused live.** Besides the collector's `this_host`, binding and every re-check compare the engine
+  behind the alias with PE's own (`remote.local_engine_id`). They refuse when the two match, when PE's own is
+  unreadable, or when the last read could not check locality.
+- **A poke reads every host**, not just the one whose slot was released. It is the same pass, a minute early. After a
+  pass that read a poked host well, the collector asks for a scan (`after_poke`), so a fixed remote incident closes then.
+- **A remote incident's PROPOSE** checks the incident under this host's incident lock (`incident:<id>`), then releases
+  it and binds over SSH outside the lock. The store re-checks that the incident is still current when the card is
+  written. The RPC gives it the 15 s remote budget.
+- **A compose container with a project name PE does not act on** gets no controls on the Hosts tab, and no plain
+  restart.
+- **Telegram `/restart @<host>` always gives a card** (origin `telegram`), as the local command does.
+- **Dashboard requests for another host get 15 s, not the local 4 s.** Binding is about five fresh SSH connections
+  (measured 0.2 to 0.5 s each from the server), plus compose's own time.
+
+**Tests.** `tests/test_multi_host_level3.py` (about 100 tests) runs every step through the real act channel against a fake host
+behind a fake `ssh`. It covers the shape table both ways, the catalogue, policy, binding drift, the engine, unknown and
+reconcile, the slots, the collector and incidents. The local plan hash is pinned to the value computed at `d3bb26e`. The
+route and RPC tests are in `tests/test_scruffy_routes.py` and `tests/test_local_rpc.py`.
+
+**Review.** Codex was unavailable (usage limit), so the gate ran Claude's `/code-review high` only. All ten findings
+were fixed: the Amy hook on remote failures, the incident lock held over SSH, the collector's results race, locality,
+the project directory and env file, the incident staying open after a fix, stack up after a down, the button for an
+unusable project name, the settled reason, and the hint ignoring forbidden risks.
+
+**Live acceptance (§12) is not run yet.** It needs the deploy.

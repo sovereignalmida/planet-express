@@ -56,7 +56,8 @@ second transport later. One channel, from the start.
   config names the alias.
 - **Secrets:** `docker inspect` includes `Config.Env`. PE uses `--format` to take only the fields it needs, so env is never read; logs
   pass the redactor before anything is kept.
-- **Per-host quirks:** Unraid allows SSH as root only (as today). macOS needs `docker` on the non-interactive PATH
+- **Per-host quirks:** Unraid allows SSH as root only (as today). The Mac mini runs Linux since 2026 (checked 2026-12-13);
+  a macOS host needs `docker` on the non-interactive PATH
   (`/usr/local/bin` or `/opt/homebrew/bin`) and Docker Desktop running; collection says which when it fails.
 
 PE's own host keeps the local socket.
@@ -83,7 +84,8 @@ multi_host:
 schema change; the inventory is config, as T48 decided.
 
 **Collector in Core**, not the web process. One collector per host, its own timeout, run with every scan and every 60 s between;
-a snapshot per host next to Leela's (`state/hosts/<name>.json`). The dashboard reads the files as it reads Leela's.
+one snapshot of every host next to Leela's (`state/hosts.json`, keyed by alias; as built). The dashboard reads it as it reads
+Leela's.
 
 - Containers: `docker ps -a` and a batched `docker inspect --format` (state, health, restart count, started at, image, labels,
   published ports).
@@ -94,7 +96,7 @@ a snapshot per host next to Leela's (`state/hosts/<name>.json`). The dashboard r
 - Absent is not zero: an unreachable host is `unknown` with a reason (no contact, refused, host key changed, docker not found),
   never "0 containers".
 - Locality is derived, never declared: an alias whose Docker engine ID (`docker info --format '{{.ID}}'`) equals the local daemon's
-  is refused at config apply ("that is this host").
+  is refused ("that is this host"). As built, the check runs at collect time, every pass, not at config apply.
 
 **Surfaces.** Overview: "87 here · N on 3 hosts" (an unknown host said as such, never summed as zero). Hosts tab: each host's full
 container list with state, health and restarts, and its metrics.
@@ -107,6 +109,7 @@ Hermes names the host; Telegram alerts say which host; NEEDS YOU lists remote fi
 until level 3.
 
 **Boot settle** per host: a remote host that just rebooted waits past its containers' health-check start periods, as locally.
+(Not built: the remote rule uses a fixed 300 s grace for a healthcheck still starting.)
 
 **Observe missions** get a brokered read tool, `fleet.read` (list, inspect without env, logs tail with the redactor), going through
 the same allowlisted runner. Second review, like every brokered tool. A Repair still changes this host only; its card says so.

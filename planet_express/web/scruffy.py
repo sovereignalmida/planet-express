@@ -46,7 +46,7 @@ from planet_express.checkout import NotACheckout, check_checkout
 from planet_express.core import config
 from planet_express.core.config_io import validate_config_text
 from planet_express.execution.actions import LOG_CURSOR_HASH_LIMIT, LOG_TIMESTAMP_RE
-from planet_express.integrations.rpc import RpcError, call
+from planet_express.integrations.rpc import REMOTE_RPC_SECONDS, RpcError, call
 from planet_express.memory.models import SLUG_RE
 from planet_express.web import dashboard_data, scruffy_net as casa_scruffy_net
 from planet_express.widgets.fetcher import WidgetFetcher
@@ -219,8 +219,8 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
         epochs[operator] = (value, now)
         return value
 
-    def core(method, params):
-        response = rpc_call(method, params)
+    def core(method, params, timeout=None):
+        response = rpc_call(method, params) if timeout is None else rpc_call(method, params, timeout=timeout)
         if not isinstance(response, dict):
             raise RpcError("Core unavailable")
         if response.get("ok") is not True:
@@ -250,6 +250,7 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
                 or request.path.startswith("/api/canary/")
                 or request.path.startswith("/api/elevate")
                 or request.path.startswith("/api/stacks/")
+                or request.path.startswith("/api/hosts/")          # level 3: another host's controls (CSRF, JSON 401)
                 or request.path.startswith("/api/config"))
 
     def check_csrf():
@@ -370,6 +371,10 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
             status, message = {"bad_request": (400, "Invalid stack request"),
                                "not_found": (404, "Stack not found")}.get(
                                    error.code, (503, "host slow, retry"))
+            return jsonify(error=message), status
+        if request.path.startswith("/api/hosts/"):
+            status, message = {"bad_request": (400, "Invalid request for another host"),
+                               "not_found": (404, "Not found")}.get(error.code, (503, "host slow, retry"))
             return jsonify(error=message), status
         if request.path.startswith("/api/elevate"):
             return jsonify(error="Authentication unavailable; try again shortly",
@@ -785,6 +790,31 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
             "elevated": elevated_operator() is not None,
         }))
 
+    # Multi-host level 3: the Hosts tab's controls for another host's containers and stacks. Core decides everything (the
+    # policy, elevation, the binding over SSH); this only shapes the request and waits longer than the local 5 s.
+    _REMOTE_CONTAINER_STEPS = {"restart": "service.restart", "start": "service.start", "stop": "service.stop",
+                               "restart-plain": "container.restart"}
+    _REMOTE_STACK_STEPS = {"up": "stack.up", "down": "stack.down"}
+    _REMOTE_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}"
+
+    @app.post("/api/hosts/<host>/containers/<container>/<what>")
+    def remote_container_action(host, container, what):
+        step = _REMOTE_CONTAINER_STEPS.get(what)
+        if step is None or not re.fullmatch(_REMOTE_NAME, host) or not re.fullmatch(_REMOTE_NAME, container):
+            raise RpcError("Not found", "not_found")
+        return _requested(core("action.remote", {
+            "step": step, "host": host, "container": container, "operator": g.operator,
+            "elevated": elevated_operator() is not None}, timeout=REMOTE_RPC_SECONDS))
+
+    @app.post("/api/hosts/<host>/stacks/<stack>/<what>")
+    def remote_stack_action(host, stack, what):
+        step = _REMOTE_STACK_STEPS.get(what)
+        if step is None or not re.fullmatch(_REMOTE_NAME, host) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", stack):
+            raise RpcError("Not found", "not_found")
+        return _requested(core("action.remote", {
+            "step": step, "host": host, "stack": stack, "operator": g.operator,
+            "elevated": elevated_operator() is not None}, timeout=REMOTE_RPC_SECONDS))
+
     def action_id(value, kind):
         if re.fullmatch(r"[0-9a-f]{12}", value) is None:
             raise RpcError(f"{kind} not found", "not_found")
@@ -859,7 +889,7 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
             raise RpcError("Invalid incident ID", "bad_request")
         return jsonify(core("incident.propose", {
             "incident_id": incident_id, "operator": g.operator,
-        }))
+        }, timeout=REMOTE_RPC_SECONDS))       # an incident on another host is bound over SSH
 
     @app.post("/api/incidents/<incident_id>/dismiss")
     def incident_dismiss(incident_id):

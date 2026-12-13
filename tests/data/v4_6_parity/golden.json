@@ -846,7 +846,7 @@
     "\ud83d\udd35 *1 image(s) built over 30 days ago* (age only: an old image can just mean the publisher has released nothing newer. The weekly pass checks the registry, and /patchnow runs it now.)\n  `jellyfin/jellyfin:latest` \u2014 60d old"
    ],
    "other_hosts_report": [
-    "\ud83c\udf10 <b>Other hosts</b> (PE reads these, it does not change them)\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
+    "\ud83c\udf10 <b>Other hosts</b>\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
    ],
    "baseline": [
     {
@@ -2246,7 +2246,7 @@
     "\ud83d\udd35 *1 image(s) built over 30 days ago* (age only: an old image can just mean the publisher has released nothing newer. The weekly pass checks the registry, and /patchnow runs it now.)\n  `jellyfin/jellyfin:latest` \u2014 60d old"
    ],
    "other_hosts_report": [
-    "\ud83c\udf10 <b>Other hosts</b> (PE reads these, it does not change them)\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
+    "\ud83c\udf10 <b>Other hosts</b>\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
    ],
    "baseline": [
     {
@@ -3058,7 +3058,7 @@
     "\ud83d\udd35 *1 image(s) built over 30 days ago* (age only: an old image can just mean the publisher has released nothing newer. The weekly pass checks the registry, and /patchnow runs it now.)\n  `jellyfin/jellyfin:latest` \u2014 60d old"
    ],
    "other_hosts_report": [
-    "\ud83c\udf10 <b>Other hosts</b> (PE reads these, it does not change them)\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
+    "\ud83c\udf10 <b>Other hosts</b>\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
    ],
    "baseline": [
     {
@@ -3988,7 +3988,7 @@
     "\ud83d\udd35 *1 image(s) built over 30 days ago* (age only: an old image can just mean the publisher has released nothing newer. The weekly pass checks the registry, and /patchnow runs it now.)\n  `jellyfin/jellyfin:latest` \u2014 60d old"
    ],
    "other_hosts_report": [
-    "\ud83c\udf10 <b>Other hosts</b> (PE reads these, it does not change them)\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
+    "\ud83c\udf10 <b>Other hosts</b>\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
    ],
    "baseline": [
     {
@@ -4901,7 +4901,7 @@
     "\ud83d\udd35 *1 image(s) built over 30 days ago* (age only: an old image can just mean the publisher has released nothing newer. The weekly pass checks the registry, and /patchnow runs it now.)\n  `jellyfin/jellyfin:latest` \u2014 60d old"
    ],
    "other_hosts_report": [
-    "\ud83c\udf10 <b>Other hosts</b> (PE reads these, it does not change them)\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
+    "\ud83c\udf10 <b>Other hosts</b>\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
    ],
    "baseline": [
     {
@@ -5845,7 +5845,7 @@
     "\ud83d\udd35 *1 image(s) built over 30 days ago* (age only: an old image can just mean the publisher has released nothing newer. The weekly pass checks the registry, and /patchnow runs it now.)\n  `jellyfin/jellyfin:latest` \u2014 60d old"
    ],
    "other_hosts_report": [
-    "\ud83c\udf10 <b>Other hosts</b> (PE reads these, it does not change them)\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
+    "\ud83c\udf10 <b>Other hosts</b>\n\u2022 NAS \u00b7 b: not running (exited)\n\u2022 MINI: not reading (no fresh reading)"
    ],
    "baseline": [
     {

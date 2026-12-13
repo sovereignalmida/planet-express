@@ -811,6 +811,9 @@ def owner_words(owner: str | None) -> str | None:
     """The host lock's owner as the dashboard says it (rc14.7.9). The owner strings are internal; anything unknown is shown as is."""
     if not owner:
         return None
+    if owner.startswith("@"):
+        # Another host's slot (multi-host level 3): "@<alias>:<owner>". The host is said by the caller.
+        owner = owner.partition(":")[2]
     head, _, rest = owner.partition(":")
     words = {"safe-prune": "a safe prune", "zoidberg-weekly": "Zoidberg's weekly update", "zoidberg-patchnow": "an update you asked for",
              "config-apply": "a config change"}
@@ -853,6 +856,11 @@ class PipelineState:
         # Host-mutation lock, deliberately separate from _state: a scan and a mutation are
         # different things, and one must be able to refuse the other without either owning _state.
         self._mutation_owner: str | None = None
+        # Multi-host level 3: one mutation slot per OTHER host (alias -> owner), under the same _lock. A change on another
+        # host does not block this host's scans or changes, and a change here does not block one there
+        # (docs/designs/multi-host-level-3.md §7). Config apply waits for every slot, because it can change multi_host.
+        self._host_owners: dict[str, str] = {}
+        self._host_released: Callable[[str], None] | None = None
         # "Look again once things are quiet": set by anything that fixed something, fired when the pipeline is idle
         # and no mutation holds the lock. A single flag, so a pass that fixes 26 services asks for ONE scan.
         self._rescan_wanted = False
@@ -985,8 +993,10 @@ class PipelineState:
             except Exception:  # noqa: BLE001 -- the bar says less; the lock itself still refuses on an unreadable claim
                 claim = None
         with self._lock:
-            state, owner = self._state, self._mutation_owner
+            state, owner, hosts = self._state, self._mutation_owner, dict(self._host_owners)
         changing = owner_words(owner) or (claim.split(" (it finishes")[0] if claim else None)
+        if changing is None and hosts:
+            changing = ", ".join(f"{owner_words(o) or 'a change'} on {alias}" for alias, o in sorted(hosts.items()))
         return {"state": state, "changing": changing, "maintenance": window.reason if window else None}
 
     @property
@@ -1033,6 +1043,10 @@ class PipelineState:
                 return False
             if require_idle and self._state != self.IDLE:
                 return False
+            if require_idle and self._host_owners:
+                # Config apply and the weekly pass wait for every other host's change too: config apply can rewrite the
+                # very multi_host entry a remote change is bound to.
+                return False
             self._mutation_owner = owner
         log.info(f"Mutation lock taken by {owner}")
         return True
@@ -1062,6 +1076,57 @@ class PipelineState:
             self._fire_rescan_if_idle()
         else:
             log.warning(f"end_mutation({owner!r}) ignored: lock held by {held_by!r}")
+
+    # ── Other hosts' mutation slots (multi-host level 3) ─────────────────────────────────────────────────────────────────
+    def set_host_released(self, callback: Callable[[str], None] | None) -> None:
+        """Called (outside the lock) with the alias whenever a host slot is released: the collector reads that host again."""
+        with self._lock:
+            self._host_released = callback
+
+    def try_begin_host_mutation(self, alias: str, owner: str) -> bool:
+        """Take `alias`'s slot. Refused during maintenance, while that host's slot is held, and while config apply holds the
+        local slot. A local change or a scan does not refuse it."""
+        with self._lock:
+            if self.maintenance() is not None:
+                return False
+            if alias in self._host_owners:
+                return False
+            if self._mutation_owner == "config-apply":
+                return False
+            self._host_owners[alias] = owner
+        log.info(f"Mutation slot of {alias} taken by {owner}")
+        return True
+
+    def end_host_mutation(self, alias: str, owner: str) -> None:
+        with self._lock:
+            release = self._host_owners.get(alias) == owner
+            if release:
+                del self._host_owners[alias]
+            held_by = self._host_owners.get(alias)
+            callback = self._host_released
+        if not release:
+            log.warning(f"end_host_mutation({alias!r}, {owner!r}) ignored: held by {held_by!r}")
+            return
+        log.info(f"Mutation slot of {alias} released by {owner}")
+        if callback is not None:
+            try:
+                callback(alias)
+            except Exception:                           # a failed poke must never break a release
+                log.exception(f"Could not ask for a read of {alias}")
+
+    def host_mutations(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._host_owners)
+
+    def host_busy_reason(self, alias: str) -> str:
+        with self._lock:
+            if window := self.maintenance():
+                return f"maintenance: {window.reason}"
+            if alias in self._host_owners:
+                return f"{owner_words(self._host_owners[alias]) or 'a change'} on {alias}"
+            if self._mutation_owner == "config-apply":
+                return "a config change"
+            return "free"
 
     def try_start_run(self) -> bool:
         """IDLE -> RUNNING for a pipeline scan, refused unless IDLE AND no host mutation
@@ -1621,7 +1686,7 @@ def _report_other_hosts(notifier: Notifier, monitor: MonitorSnapshot, *, quiet: 
     from planet_express.application import remote_health
     lines = remote_health.report_lines(monitor.other_hosts)
     if lines:
-        notifier.notify("🌐 <b>Other hosts</b> (PE reads these, it does not change them)\n"
+        notifier.notify("🌐 <b>Other hosts</b>\n"
                         + "\n".join("• " + TelegramClient.s(line) for line in lines[:20])
                         + (f"\n… and {len(lines) - 20} more" if len(lines) > 20 else ""))
 
@@ -1837,6 +1902,23 @@ def handle_message(
 
     elif cmd == "/backups":
         threading.Thread(target=_run_backups_check, args=(notifier,), daemon=True).start()
+
+    elif cmd in ("/restart", "/up", "/down") and len(text.split()) > 1 and text.split()[1].startswith("@"):
+        # Another host (multi-host level 3): `/restart @<alias> <project> <service>`, `/up @<alias> <project>`,
+        # `/down @<alias> <project>`. Each is a card, as the local commands are.
+        parts = text.split()
+        want = 4 if cmd == "/restart" else 3
+        if commands is None:
+            notifier.notify("⚠️ Typed actions are unavailable (command service not started).")
+        elif len(parts) != want:
+            notifier.notify(_plain(f"Usage: `{cmd} @<host> <project>{' <service>' if cmd == '/restart' else ''}`"))
+        else:
+            threading.Thread(
+                target=_run_remote_request,
+                args=(commands, notifier, cmd, parts[1][1:], parts[2].lower(), parts[3] if want == 4 else None,
+                      _telegram_operator(msg)),
+                daemon=True,
+            ).start()
 
     elif cmd == "/up":
         parts = text.split()
@@ -2055,6 +2137,7 @@ def handle_message(
             "/down `<stack>`|`all` — Needs approval (R2; ingress/all is R3)\n"
             "/prepare_reboot — Propose bringing every stack down in dependency order before you reboot (needs approval)\n"
             "/restart `<stack>` `<service>` — Propose a verified restart (needs approval)\n"
+            "/restart `@<host>` `<project>` `<service>`, /up `@<host>` `<project>`, /down `@<host>` `<project>` — the same on another host\n"
             "/update `<stack>` `<service>` — Pull and update one service now, with a canary and automatic rollback (needs approval)\n"
             "/abort `<execution_id>` — Stop a running action before its next step\n"
             "/install `<url>` `<domain>` — Fry resolves a project URL and proposes a new LAN-only "
@@ -2143,6 +2226,25 @@ def _run_restart_request(
             f"ℹ️ A restart of {where} is already awaiting approval "
             f"(request <code>{TelegramClient.s(result.approval_id)}</code>)."
         )
+
+
+def _run_remote_request(commands: CommandService, notifier: Notifier, cmd: str, alias: str, project: str,
+                        service: str | None, requested_by: str) -> None:
+    """A Telegram request for a change on another host: an approval card, like the local commands."""
+    step_type = {"/restart": "service.restart", "/up": "stack.up", "/down": "stack.down"}[cmd]
+    where = f"<code>{TelegramClient.s(alias)}: {TelegramClient.s(project)}{'/' + TelegramClient.s(service) if service else ''}</code>"
+    try:
+        result = commands.propose_remote(step_type, alias, stack=project, service=service, requested_via="telegram",
+                                         requested_by=requested_by)
+    except Exception:
+        log.exception("remote request crashed")
+        notifier.notify(f"🚫 {cmd[1:].capitalize()} of {where} failed unexpectedly.")
+        return
+    if not result.ok:
+        notifier.notify(f"🚫 {cmd[1:].capitalize()} of {where} refused: {TelegramClient.s(result.reason)}")
+    elif not result.created:
+        notifier.notify(f"ℹ️ That change on {where} is already awaiting approval "
+                        f"(request <code>{TelegramClient.s(result.approval_id)}</code>).")
 
 
 def _run_update_request(
@@ -3317,6 +3419,15 @@ def run_bot() -> None:
     # own metrics for its Hosts card (rc14.12): the collector always runs.
     from planet_express.application.fleet_collector import FleetCollector
     collector = FleetCollector(config.MULTI_HOST, config.STATE_HOSTS)
+    # Multi-host level 3: a finished change on another host asks for a read of it at once; while one runs, the containers it
+    # acts on are marked `changing` (not judged); after a good read, that host's unknown steps are settled from fresh facts.
+    from planet_express.execution import remote as remote_steps
+    collector.changing = commands.remote_changing
+    state.set_host_released(collector.poke)
+    collector.on_host_read = lambda alias: remote_steps.reconcile_host(
+        store, alias, docker=commands._docker(alias),
+        announce=lambda text: notifier.notify("🌐 " + TelegramClient.s(text)))
+    collector.after_poke = lambda aliases: state.request_rescan(f"a change on {', '.join(aliases)} finished")
     ingress_runs = config.MULTI_HOST.ingress.enabled and any(e.ssh and e.docker for e in config.MULTI_HOST.hosts)
     if ingress_runs:
         # Release D: the other hosts' traefik labels become routes in one generated file, under the host-mutation lock.
