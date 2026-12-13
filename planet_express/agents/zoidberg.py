@@ -538,7 +538,7 @@ def run_remote_update_pass(state, commands, *, sleep=time.sleep) -> list[dict]:
                                          "status": status, "reason": reason})
                 results.append(entry)
                 sleep(INTER_SERVICE_DELAY_SECONDS)
-        except Exception as exc:  # noqa: BLE001 -- one host's failure never stops the next host's pass
+        except Exception as exc:
             log.exception(f"Zoidberg's pass on {alias} crashed")
             results.append({"host": alias, "stack": "*", "service": "*", "status": "error", "reason": str(exc)[:300]})
         finally:

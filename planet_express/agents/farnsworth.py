@@ -3445,7 +3445,7 @@ def run_bot() -> None:
     collector.changing = commands.remote_changing
     state.set_host_released(collector.poke)
     def on_host_read(alias: str) -> None:
-        announce = lambda text: notifier.notify("🌐 " + TelegramClient.s(text))  # noqa: E731
+        announce = lambda text: notifier.notify("🌐 " + TelegramClient.s(text))
         remote_steps.reconcile_host(store, alias, docker=commands._docker(alias), announce=announce)
         if alias not in state.host_mutations():                # never beside a change running on that host (3B §7)
             remote_steps.release_holds(store, alias, docker=commands._docker(alias), announce=announce)

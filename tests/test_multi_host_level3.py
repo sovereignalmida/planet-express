@@ -1011,7 +1011,7 @@ def test_the_compose_config_is_read_for_its_image_only(host):
 
 def test_a_clean_update_holds_the_old_image_then_releases_it_when_the_window_ends(env, host):
     host.registry[SONARR_REF] = NEW
-    proposed, step = _update(env)
+    _proposed, step = _update(env)
     card = env.notifier.approval_requests[-1][0]
     assert "CASALAB" in card and "Update" in card
     assert (step["status"], step["effect"]) == ("passed", "applied"), step["reason"]
@@ -1292,6 +1292,7 @@ def test_a_busy_host_is_skipped_for_the_week(env, host, monkeypatch):
 
 def test_migration_6_to_7_reads_existing_windows_as_local(tmp_path):
     import sqlite3
+
     from planet_express.core.store import write_snapshot_marker
     path = tmp_path / "pe.db"
     store = Store(path)

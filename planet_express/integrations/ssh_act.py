@@ -21,7 +21,10 @@ import shlex
 import subprocess
 from collections.abc import Callable
 
-from planet_express.execution.runbook import IMAGE_REFERENCE_MAX, IMAGE_REFERENCE_PATTERN
+from planet_express.execution.runbook import (
+    IMAGE_REFERENCE_MAX,
+    IMAGE_REFERENCE_PATTERN,
+)
 from planet_express.integrations import ssh_hosts
 
 TIMEOUT_EXIT = 124
