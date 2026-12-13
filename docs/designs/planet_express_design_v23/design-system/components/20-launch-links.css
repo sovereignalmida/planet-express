@@ -74,6 +74,10 @@
 .pe-drawer-host { font: 9.5px var(--pe-font-mono); color: var(--pe-ink-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pe-drawer-host.none { color: var(--pe-ink-ghost); }
 .pe-drawer-actions { display: flex; gap: 5px; }
+.pe-act-live { align-self: center; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 9.5px var(--pe-font-mono); color: var(--pe-ink-faint); }
+.pe-act-live[data-level="ok"] { color: var(--pe-ok-ink); }
+.pe-act-live[data-level="warn"] { color: var(--pe-warn-ink); }
+.pe-act-live[data-level="crit"] { color: var(--pe-crit-ink); }
 .pe-drawer-foot { padding: 11px 18px; border-top: 1px solid var(--pe-border-dash); font: 9.5px/1.5 var(--pe-font-mono); color: var(--pe-ink-faint); }
 
 /* Network pills: the pill IS the link. Calm at rest; cyan and ↗ on hover or focus. */

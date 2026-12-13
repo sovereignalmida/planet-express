@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.12.1] - 2026-12-13
+
+### Changed
+- **A stack drawer follows the run it started, where it started it.** Beside the button: restarting… (or bringing
+  up…, taking down…), verifying…, then done with PE's own verdict ("done · healthy for 16s"), failed with the reason,
+  or outcome unknown. It reads Core's record of the run, on this host and on the others alike, and a drawer closed and
+  reopened mid-run shows it again with its buttons held. A stack's UP and DOWN share one status. A refusal is said there
+  too, with Core's reason in the drawer foot. The foot no longer sends you to an Actions tab that no longer exists
+  (operator, 4.12 live).
+
 ## [4.12.0] - 2026-12-13
 
 Other hosts in the existing UI. Spec: `docs/designs/multi-host-level-3-ui.md`.
