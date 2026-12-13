@@ -21,7 +21,8 @@ it there". Zoidberg's updates, Bender's repairs and the planner change only this
 - trust-mode sessions stay on this host;
 - a host that vanishes mid-change leaves the change `unknown`, and it is re-scanned when the host returns.
 
-Its own design doc comes first, and it gets the second-review gate (execution scope).
+Design: `docs/designs/multi-host-level-3.md` (draft 1, 2026-12-13; releases 3A and 3B). It gets the second-review gate
+(execution scope).
 
 **Effort:** L (design first)
 **Priority:** P1

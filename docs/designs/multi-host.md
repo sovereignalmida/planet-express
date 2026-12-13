@@ -7,8 +7,8 @@ Status (2026-12-13): levels 1, 2 and 2b are built and live.
   whole fleet on every tab.
 
 Release C took the Console route (the other hosts in INVENTORY.md), not a `fleet.read` tool: Console sessions are granted
-no brokered tools. Level 3, acting on another host, is not designed yet; §7 holds its starting position, and it needs
-its own design doc. T48 (`docs/handoff/T48-multi-host-spec.md`, observe-only via Beszel) is history: Beszel was removed
+no brokered tools. Level 3, acting on another host, is designed in `docs/designs/multi-host-level-3.md` (draft 1, 2026-12-13), which
+replaces §7's starting position. T48 (`docs/handoff/T48-multi-host-spec.md`, observe-only via Beszel) is history: Beszel was removed
 in release C.
 
 ## 1. The problem
