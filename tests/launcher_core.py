@@ -214,12 +214,12 @@ class CoreOps:
                 "reserved": self.con["ms"].reserved_uid(conv.mission_id), "sessions": rows,
                 "messages": [[m.role, m.text] for m in self.con["console"].messages(conversation_id)]}
 
-    def op_preflight(self, workspace_root, helper, conf, python, strategy):
+    def op_preflight(self, workspace_root, helper, conf, python, strategy, log_groups=()):
         from planet_express.missions.launcher.preflight import run_preflight
         low, high = self.c.uid_range[0], self.c.uid_range[1] + 1
         report = run_preflight(self.c, strategy=strategy, workspace_root=workspace_root, sock_root=self.c.sock_root,
                                probe_uid=high, helper=helper, conf=conf, python=python, uid_range=(low, high),
-                               sudo=strategy == "sudo")
+                               sudo=strategy == "sudo", log_groups=tuple(log_groups))
         return report.to_dict()
 
 

@@ -1,6 +1,6 @@
 # The privileged suite passes in Docker mode again
 
-Status: proposed 2026-12-12. Test-only: no product code, no release, nothing to deploy. Taken from the 4.10 "Out of scope /
+Status: implemented 2026-12-12 (on `v4-next`). Test-only: no product code, no release, nothing to deploy. Taken from the 4.10 "Out of scope /
 next" list ("the privileged suite's Docker-mode failures ... about 90 tests").
 
 ## Context
@@ -93,3 +93,31 @@ apply to it unchanged.
 
 - Running the privileged suite in CI. It needs a privileged runner, which is an operator decision.
 - The rest of the 4.10 list: the locked runtime install, `console/**` on the delegation guard, v5.
+
+## As built (2026-12-12)
+
+As specced.
+- **`scripts/run_privileged_tests.sh`:** installs `systemd` in Docker mode, and the VM note now says what it needs.
+- **`tests/launcher_core.py`:** `op_preflight` passes `log_groups`.
+- **`tests/test_launcher_privileged.py`:**
+  - the four preflight calls pass the fixture's groups;
+  - the account test uses the current check name;
+  - the two refusal tests plant on either host and assert the plant;
+  - the `host` fixture runs its clean-up when its own setup fails.
+
+**Results:**
+- **Criterion 1:** `scripts/run_privileged_tests.sh --docker` exits 0: 274 passed, 15 skipped. The skips are the 10 with
+  no `claude` CLI and 5 root-only or sudo-only cases.
+- **Criterion 2:** in a throwaway container, both refusals were removed from `pe_launch.check_identity_unused`. Both tests
+  then failed on both strategies (4 of 4), and neither left its group or account behind.
+- **Fixture clean-up:** a run without `systemd` fails only the `[sudo]` tests. The console module's `[direct]` tests
+  pass, and `/var/lib/pe-launcher-test` is gone afterwards.
+- **Criterion 3:** the normal suite gives 7100 passed and 169 skipped, and `ruff check .` is clean.
+
+**Second review:**
+- Codex (`codex review --uncommitted`): no actionable regressions. Its own sandbox blocks sockets, so three socket tests
+  failed there.
+- `/code-review` (high): one finding, fixed. The two plants ran before their `try`, so a plant that failed halfway (for
+  example, `groupadd` succeeds and `usermod` fails) would leave its group behind. That group would then fail the next
+  module's setup, the cascade this change removes. The plants now run inside the `try`, and the `finally` undoes only
+  what was made. The full Docker run and the mutation check were repeated after the fix, with the same results.

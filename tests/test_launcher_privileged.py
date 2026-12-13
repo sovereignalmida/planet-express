@@ -8,8 +8,10 @@ container (or on the MOS VM, when told to). Everywhere else they are skipped, so
 Each test runs twice: `direct` (Core is root, as on MOS) and `sudo` (Core is an unprivileged uid with no groups,
 `sudo -n pe-launch`, as on Ubuntu).
 """
+import grp
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -137,16 +139,26 @@ def host(request):
                   boot_script="/tmp/pe-launcher-test-boot.sh", systemctl="/bin/true", log_groups=("adm",))
     journal = MemoryJournal()
     steps = launcher_steps(paths)
-    done = repair_all(steps, journal)
-    assert not any(v.startswith("FAILED") for v in done.values()), done
-    cfg = {"cgroup_root": str(SESSIONS), "sock_root": SOCKS, "uid_range": RANGE}
-    core = Core.as_user(CORE_UID, **cfg) if strategy == "sudo" else Core.direct(**cfg)
+
+    def clean_up():
+        remove_cgroups()
+        undo_all(steps, journal)
+        shutil.rmtree("/var/lib/pe-launcher-test", ignore_errors=True)
+        shutil.rmtree(SOCKS, ignore_errors=True)
+
+    # A setup that fails cleans up too: otherwise the workspace it made, owned by this strategy's Core, is left for the
+    # next module, whose setup rightly refuses a directory it did not make, and fails for a reason that is not its own.
+    try:
+        done = repair_all(steps, journal)
+        assert not any(v.startswith("FAILED") for v in done.values()), done
+        cfg = {"cgroup_root": str(SESSIONS), "sock_root": SOCKS, "uid_range": RANGE}
+        core = Core.as_user(CORE_UID, **cfg) if strategy == "sudo" else Core.direct(**cfg)
+    except BaseException:
+        clean_up()
+        raise
     yield Host(strategy, core, paths)
     core.close()
-    remove_cgroups()
-    undo_all(steps, journal)
-    shutil.rmtree("/var/lib/pe-launcher-test", ignore_errors=True)
-    shutil.rmtree(SOCKS, ignore_errors=True)
+    clean_up()
 
 
 def py(code, *args):
@@ -562,29 +574,52 @@ def test_a_session_that_already_has_a_cgroup_is_refused_and_the_first_is_untouch
         host.finish(sid)
 
 
-def test_a_uid_with_a_group_that_has_members_is_refused_by_the_helper(host):
-    sh("groupadd", "-g", str(UIDS[2]), "pe-test-shared", check=False)
-    sh("usermod", "-a", "-G", "pe-test-shared", "nobody", check=False)
+def _group_of(gid):
     try:
+        return grp.getgrgid(gid).gr_name
+    except KeyError:
+        return None
+
+
+def test_a_uid_with_a_group_that_has_members_is_refused_by_the_helper(host):
+    # The sudo setup already made PE's own pe-s<uid> group at this gid (session-access); the direct one did not. Either
+    # way the group of this gid gets a member, and the plant is checked, so a no-op plant cannot pass as a refusal. The
+    # plant is inside the try: one that fails halfway is still undone, so it cannot fail the next module's setup.
+    made = group = None
+    try:
+        if _group_of(UIDS[2]) is None:
+            sh("groupadd", "-g", str(UIDS[2]), "pe-test-shared")
+            made = "pe-test-shared"
+        group = _group_of(UIDS[2])
+        sh("usermod", "-a", "-G", group, "nobody")
+        assert "nobody" in grp.getgrgid(UIDS[2]).gr_mem
         assert_refused(host, raw_spec(host, worker_uid=UIDS[2]), "group|members")
     finally:
-        sh("gpasswd", "-d", "nobody", "pe-test-shared", check=False)
-        sh("groupdel", "pe-test-shared", check=False)
+        if group:
+            sh("gpasswd", "-d", "nobody", group, check=False)
+        if made:
+            sh("groupdel", made, check=False)
 
 
 def test_a_real_account_in_the_range_is_refused_by_the_helper_and_by_preflight(host):
-    sh("groupadd", "-g", str(UIDS[2]), "pe-test-acct", check=False)
-    sh("useradd", "-M", "-N", "-u", str(UIDS[2]), "-g", str(UIDS[2]), "-s", "/usr/sbin/nologin", "pe-test-acct",
-       check=False)
+    # A second account at the session uid (-o: the sudo setup already holds it for pe-s<uid>), checked, as above.
+    made = None
     try:
+        if _group_of(UIDS[2]) is None:
+            sh("groupadd", "-g", str(UIDS[2]), "pe-test-acct")
+            made = "pe-test-acct"
+        sh("useradd", "-o", "-M", "-N", "-u", str(UIDS[2]), "-g", str(UIDS[2]), "-s", "/usr/sbin/nologin",
+           "pe-test-acct")
+        assert pwd.getpwnam("pe-test-acct").pw_uid == UIDS[2]
         assert_refused(host, raw_spec(host, worker_uid=UIDS[2]), "belongs to an account")
         report = host.core.call("preflight", workspace_root=WS, helper=HELPER_PATH, conf=host.paths.conf, python=INTERP,
-                                strategy=host.strategy)
-        assert report["ok"] is False and any(c["name"] == "no account or group uses the session uid range"
+                                strategy=host.strategy, log_groups=list(host.paths.log_groups))
+        assert report["ok"] is False and any(c["name"] == "only PE's own accounts and groups use the session uid range"
                                              and not c["ok"] for c in report["checks"])
     finally:
-        sh("userdel", "pe-test-acct", check=False)
-        sh("groupdel", "pe-test-acct", check=False)
+        sh("userdel", "pe-test-acct", check=False)             # removes nothing when useradd never ran
+        if made:
+            sh("groupdel", made, check=False)
 
 
 def test_a_workspace_with_a_subdirectory_is_refused_by_the_helper_and_nothing_is_left_behind(host):
@@ -754,7 +789,7 @@ def test_a_world_writable_helper_directory_in_the_real_chain_is_caught_by_prefli
     os.chmod(directory, 0o777)
     try:
         report = host.core.call("preflight", workspace_root=WS, helper=HELPER_PATH, conf=host.paths.conf, python=INTERP,
-                                strategy=host.strategy)
+                                strategy=host.strategy, log_groups=list(host.paths.log_groups))
     finally:
         os.chmod(directory, before)
     assert report["ok"] is False and any(c["name"] == "helper install" and not c["ok"] for c in report["checks"])
@@ -774,7 +809,7 @@ def test_a_conf_readable_by_others_is_refused_by_the_helper(host):
 
 def test_the_real_preflight_passes_on_a_correctly_installed_host(host):
     report = host.core.call("preflight", workspace_root=WS, helper=HELPER_PATH, conf=host.paths.conf, python=INTERP,
-                            strategy=host.strategy)
+                            strategy=host.strategy, log_groups=list(host.paths.log_groups))
     assert report["ok"], json.dumps(report, indent=1)
     names = {c["name"] for c in report["checks"]}
     assert {"Core freezes the session and sees frozen 1", "the killed session is empty (populated 0)",
@@ -785,7 +820,7 @@ def test_preflight_failure_makes_the_supervisor_proposal_only_on_the_real_host(h
     os.chmod(host.paths.conf, 0o666)
     try:
         report = host.core.call("preflight", workspace_root=WS, helper=HELPER_PATH, conf=host.paths.conf, python=INTERP,
-                                strategy=host.strategy)
+                                strategy=host.strategy, log_groups=list(host.paths.log_groups))
     finally:
         os.chmod(host.paths.conf, 0o600)
     assert report["ok"] is False

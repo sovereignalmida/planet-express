@@ -45,15 +45,16 @@ case "$MODE" in
     exec docker run --rm --privileged --cgroupns=private -e PE_PRIVILEGED_TESTS_OK=1 \
       -v "$HERE":/src:ro "$IMAGE" sh -c '
         set -eu
-        apt-get update -qq && apt-get install -y -qq sudo passwd iproute2 >/dev/null
+        apt-get update -qq && apt-get install -y -qq sudo passwd iproute2 systemd >/dev/null
         cp -a /src /work && cd /work
         pip install -q -e ".[dev]"
         python -m pytest '"$TESTS"' -v -p no:cacheprovider "$@"
       ' sh "$@"
     ;;
   vm)
-    # The VM must be disposable AND have cgroup v2, python3 with this project'"'"'s requirements, and sudo (for the
-    # sudo strategy; its tests are skipped without it).
+    # The VM must be disposable AND have cgroup v2, python3 with this project'"'"'s requirements, and sudo and
+    # systemd-tmpfiles (for the sudo strategy; its tests are skipped without sudo, and its setup applies the
+    # tmpfiles.d entry for the session sockets with systemd-tmpfiles, as boot will).
     # shellcheck disable=SC2086
     rsync -a --delete --exclude .git --exclude .venv --exclude __pycache__ -e "ssh ${PE_SSH_OPTS:-}" \
       "$HERE"/ "root@$TARGET":${PE_VM_DIR:-/root/pe-privileged-tests}/
