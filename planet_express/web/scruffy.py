@@ -953,6 +953,21 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
             elevation_acted()
         return jsonify(settled)
 
+    @app.post("/api/executions/<execution_id>/<int:step_n>/checked")
+    def unknown_step_checked(execution_id, step_n):
+        """The operator checked an unknown outcome on another host by hand (4.13.1). It can close a held rollback window
+        with it, which releases the old image, so it asks for the passphrase like SETTLE."""
+        if re.fullmatch(r"[0-9a-f]{12}", execution_id) is None:
+            raise RpcError("Invalid execution ID", "bad_request")
+        denied = require_elevation()
+        if denied is not None:
+            return denied
+        done = core("execution.acknowledge_unknown", {
+            "execution_id": execution_id, "step_n": step_n, "operator": g.operator})
+        if done.get("outcome") == "acknowledged":
+            elevation_acted()
+        return jsonify(done)
+
     def _execution_control(execution_id):
         if re.fullmatch(r"[0-9a-f]{12}", execution_id) is None:
             raise RpcError("Invalid execution ID", "bad_request")
@@ -1245,13 +1260,19 @@ def register_mission_pages(app, core) -> None:
         findings. Works with missions off: none of it needs them."""
         needs = needs_read()
         waiting = waiting_missions(needs)
-        live = {"findings": dashboard_data.summarize_findings(), "rollback_candidates": [], "waiting_missions": waiting}
+        live = {"findings": dashboard_data.summarize_findings(), "rollback_candidates": [], "waiting_missions": waiting,
+                "unknown_steps": []}
         try:
             # Core's database holds the windows; this process may not read it (web_access.py). Core down empties
             # the panel, it never fails the page.
             live["rollback_candidates"] = core("canary.candidates", {})
         except Exception:  # noqa: BLE001 -- see above
             current_app.logger.warning("Could not read the canary rollback windows from core")
+        try:
+            live["unknown_steps"] = core("execution.unknown_remote", {})
+        except Exception:  # noqa: BLE001 -- see above; None says "could not read", never "none"
+            live["unknown_steps"] = None
+            current_app.logger.warning("Could not read the unknown outcomes on other hosts from core")
         return shell("missions_needs_you.html", page="missions", sub="needs", disabled=False, notice=None,
                      live=live, needs_count=needs_count(needs))
 
@@ -1450,6 +1471,27 @@ def _extra_host_count(rule: str) -> int:
     return max(len(_HOST_RULE_RE.findall(rule or "")) - 1, 0)
 
 
+# Why the last read of container routers failed, or None: the warning is logged once per change, not on every page
+# load (4.13.1; a stale sharer logged it 175 times in three hours, with no reason given).
+_routers_failed: list = [None]
+
+
+def _routers_failure(exc: Exception | None) -> None:
+    """Log a failed read of container routers once per distinct reason, and its recovery once."""
+    if exc is None:
+        if _routers_failed[0] is not None:
+            current_app.logger.info("Container routers read from core again")
+        _routers_failed[0] = None
+        return
+    code = getattr(exc, "code", None) or type(exc).__name__
+    detail = getattr(exc, "detail", None) or str(exc)
+    reason = f"{code}: {detail}"
+    if _routers_failed[0] != reason:
+        current_app.logger.warning("Could not read container routers from core (%s); launch links are withheld "
+                                   "until it answers", reason)
+    _routers_failed[0] = reason
+
+
 def _launch_links(core, traefik: dict, enforced) -> tuple[dict, dict]:
     """(launch URLs keyed by container, core's router/service owners).
 
@@ -1466,8 +1508,11 @@ def _launch_links(core, traefik: dict, enforced) -> tuple[dict, dict]:
             if isinstance(answer, dict) and isinstance(answer.get("routers"), dict) \
                     and isinstance(answer.get("services"), dict):
                 owners = answer
-        except Exception:  # noqa: BLE001 -- see above
-            current_app.logger.warning("Could not read container routers from core")
+                _routers_failure(None)
+            else:
+                _routers_failure(RpcError("an answer of the wrong shape", "malformed"))
+        except Exception as exc:  # noqa: BLE001 -- see above
+            _routers_failure(exc)
     urls = casa_scruffy_net.merge_declared_links(
         casa_scruffy_net.container_urls(traefik.get("routers", []), owners,
                                         lan_domain=config.LAN_ONLY_DOMAIN),

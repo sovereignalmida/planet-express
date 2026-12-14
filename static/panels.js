@@ -16,9 +16,23 @@
     var label = btn.dataset.label;
     if (!window.confirm("Close the rollback window for " + label + "? Its old image becomes " +
         "prunable, so confirm the service is healthy first.")) return;
+    decide(btn, "/api/canary/" + encodeURIComponent(btn.dataset.execution) + "/" +
+                encodeURIComponent(btn.dataset.step) + "/settle");
+  }
+
+  // Mark an unknown outcome on another host checked by hand (4.13.1). PE never guesses the outcome; this only takes it off
+  // NEEDS YOU, and closes a rollback window held for it.
+  function checkedStep(btn) {
+    var label = btn.dataset.label;
+    var held = btn.dataset.windowHeld === "1";
+    if (!window.confirm("Mark " + label + " checked? PE keeps its outcome as unknown and stops asking." +
+        (held ? " Its rollback window closes too, and the old image is released." : ""))) return;
+    decide(btn, "/api/executions/" + encodeURIComponent(btn.dataset.execution) + "/" +
+                encodeURIComponent(btn.dataset.step) + "/checked");
+  }
+
+  function decide(btn, url) {
     var meta = document.querySelector('meta[name="csrf-token"]');
-    var url = "/api/canary/" + encodeURIComponent(btn.dataset.execution) + "/" +
-              encodeURIComponent(btn.dataset.step) + "/settle";
     function post() {
       return fetch(url, {
         method: "POST", cache: "no-store",
@@ -263,7 +277,8 @@
   // Fetch this same page again and swap in the panels that show live data. Each swap is by id, so a
   // page that does not carry a panel simply skips it.
   // mc-subtabs carries the NEEDS YOU count, which changes when a plan is approved or a window settled.
-  var LIVE_PANELS = ["mc-subtabs", "waiting-missions-panel", "hull-diagnostics-panel", "rollback-candidates-panel",
+  var LIVE_PANELS = ["mc-subtabs", "waiting-missions-panel", "hull-diagnostics-panel", "unknown-steps-panel",
+                     "rollback-candidates-panel",
                      "manifest-panel"];
 
   function refreshPanels() {
@@ -301,6 +316,9 @@
       // Assigned, not added: this runs again on the same buttons after every refresh, and a
       // listener would stack (Codex).
       btn.onclick = function () { settleWindow(btn); };
+    });
+    document.querySelectorAll("[data-step-checked]").forEach(function (btn) {
+      btn.onclick = function () { checkedStep(btn); };
     });
     buildDeployManifest();
   }

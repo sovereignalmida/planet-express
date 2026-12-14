@@ -278,6 +278,16 @@ def _typed_canary(stack_dir: Path, service: str, tg: TelegramClient | None, comm
         commands.record_event("canary.ineligible", stack=stack_name, service=service,
                               reason=why_not, requested_via="zoidberg")
         return base | {"status": "skipped", "reason": why_not}
+    # The canary ends in `compose up`, which starts a stopped container: the weekly pass would undo an operator's stop
+    # (4.13.1; the remote pass already took running containers only). A person's /update or UPDATE still may. A reading
+    # that fails skips it too: the pass never acts on a container whose state it does not know.
+    binding = runbook.steps[0].binding
+    reading = actions.read_health(binding.get("container_id") or binding.get("container") or "")
+    if reading.error is not None or reading.status != "running":
+        why = (f"not running ({reading.status}): the weekly pass does not start a stopped service"
+               if reading.error is None else f"cannot read its state: {reading.error}")
+        log.info(f"{stack_name}/{service}: {why}")
+        return base | {"status": "skipped", "reason": why}
     result = commands.run_automatic(runbook, origin="zoidberg",
                                     target_key=f"{stack_name}/{service}")
     step = (result.steps or [None])[0]
@@ -336,6 +346,11 @@ def canary_update_service(
         return _typed_canary(stack_dir, service, tg, commands)
 
     stack_name = stack_dir.name
+    # As the real pass (4.13.1): a stopped service is not one it would update.
+    container = actions.service_container(stack_dir, service)
+    if container is None or actions.read_health(container).status != "running":
+        return {"stack": stack_name, "service": service, "status": "skipped",
+                "reason": "not running: the weekly pass does not start a stopped service"}
     # The rollback target is what's actually RUNNING right now — not what the tag happens to
     # resolve to (those can differ, see local_image_id's docstring).
     old_id = service_image_id(stack_dir, service)

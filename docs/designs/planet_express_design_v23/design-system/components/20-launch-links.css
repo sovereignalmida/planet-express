@@ -84,6 +84,18 @@
 .pe-act-live[data-level="warn"] { color: var(--pe-warn-ink); }
 .pe-act-live[data-level="crit"] { color: var(--pe-crit-ink); }
 .pe-drawer-foot { padding: 12px 18px; border-top: 1px solid var(--pe-border-dash); font: 600 12px/1.5 var(--pe-font-mono); color: var(--pe-ink); overflow-wrap: anywhere; }
+/* NEEDS YOU, OUTCOME UNKNOWN (4.13.1): a change on another host PE could not read back. Big and bright, like the drawer's status
+   (operator, 4.12.2 live): what it was and where on one line, why on the next, what happens now under that. */
+.pe-unknown-step { padding: 12px 0; border-top: 1px solid var(--pe-border-dash); }
+.pe-unknown-step:first-of-type { border-top: 0; }
+.pe-unknown-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pe-unknown-what { font: 700 14px var(--pe-font-mono); color: var(--pe-ink); }
+.pe-unknown-what > .pe-stack-host { margin-left: 6px; }
+.pe-unknown-kind { font: 600 12px var(--pe-font-mono); color: var(--pe-warn-ink); }
+.pe-unknown-run { font: 600 12px var(--pe-font-mono); color: var(--pe-accent-ink); }
+.pe-unknown-head > .pe-btn { margin-left: auto; }
+.pe-unknown-why { margin: 6px 0 0; font: 600 13px/1.5 var(--pe-font-mono); color: var(--pe-ink); overflow-wrap: anywhere; }
+.pe-unknown-state { margin: 4px 0 0; font: 600 12px/1.5 var(--pe-font-mono); color: var(--pe-warn-ink); }
 
 /* Network pills: the pill IS the link. Calm at rest; cyan and ↗ on hover or focus. */
 a.net-pill { text-decoration: none; }

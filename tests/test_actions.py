@@ -437,6 +437,8 @@ def _owners(rows, ids=None):
     got.pop("containers")
     # These cases are about router and service claims; the icon label has its own tests below.
     got.pop("icons")
+    if not got["unresolved"]:
+        got.pop("unresolved")
     return got
 
 
@@ -584,18 +586,57 @@ def test_a_namespace_owner_still_makes_a_shared_name_ambiguous():
     assert "web" not in got["routers"]
 
 
-def test_a_sharer_naming_an_owner_that_no_longer_exists_fails_the_read():
+def test_a_sharer_naming_an_owner_that_no_longer_exists_costs_only_its_project_links():
     """gluetun recreated alone: qbit still names the old id, and the NEW gluetun -- carrying
-    qbit's labels -- cannot be told apart from an ordinary container. Refused, not trusted."""
-    with pytest.raises(ValueError):
-        _owners([_row("CASA_GLUETUN", _ID_A, {"traefik.http.routers.qbit.rule": "Host(`q`)"}),
-                 _row("CASA_QBIT", _ID_B, {}, mode="container:" + "f" * 64)])
+    qbit's labels -- cannot be told apart from an ordinary container. Neither is trusted, nor is anything else in
+    their compose project; every other container keeps its links (4.13.1: before, the whole host lost them)."""
+    got = _owners([_row("CASA_GLUETUN", _ID_A, _compose("gluetun", "vpn", **{
+                       "traefik.http.routers.qbit.rule": "Host(`q`)"})),
+                   _row("CASA_QBIT", _ID_B, _compose("qbit", "vpn", **{
+                       "traefik.http.routers.own.rule": "Host(`o`)"}), mode="container:" + "f" * 64),
+                   _row("CASA_WEB", _ID_C, _compose("web", "site"))])
+    assert got["unresolved"] == ["CASA_QBIT"]
+    assert got["routers"] == {"web-site": "CASA_WEB"}
+    assert got["services"] == {"web-site": "CASA_WEB"}
 
 
-def test_a_sharer_naming_its_owner_by_name_fails_the_read():
-    """Docker resolves a name only at start; after a rename it can name another container."""
-    with pytest.raises(ValueError):
-        _owners([_row("vpn", _ID_A, {}), _row("CASA_QBIT", _ID_B, {}, mode="container:vpn")])
+def test_an_unresolved_sharer_outside_compose_distrusts_only_itself():
+    got = _owners([_row("CASA_WEB", _ID_A, {"traefik.http.routers.web.rule": "Host(`w`)"}),
+                   _row("CASA_QBIT", _ID_B, {"traefik.http.routers.qbit.rule": "Host(`q`)"},
+                        mode="container:" + "f" * 64)])
+    assert got["unresolved"] == ["CASA_QBIT"]
+    assert got["routers"]["web"] == "CASA_WEB" and "CASA_QBIT" not in got["routers"].values()
+
+
+def test_an_unresolved_sharer_still_makes_a_shared_name_ambiguous():
+    got = _owners([_row("CASA_WEB", _ID_A, {"traefik.http.routers.web.rule": "Host(`w`)"}),
+                   _row("CASA_QBIT", _ID_B, {"traefik.http.routers.web.rule": "Host(`q`)"},
+                        mode="container:" + "f" * 64)])
+    assert "web" not in got["routers"]
+
+
+def test_a_sharer_naming_its_owner_by_name_distrusts_that_name():
+    """Docker resolves a name only at start; after a rename it can name another container. The container that has
+    the name now is the likely owner, carrying the sharer's labels: it owns nothing either."""
+    got = _owners([_row("vpn", _ID_A, {"traefik.http.routers.qbit.rule": "Host(`q`)"}),
+                   _row("CASA_QBIT", _ID_B, {}, mode="container:vpn"),
+                   _row("CASA_WEB", _ID_C, {"traefik.http.routers.web.rule": "Host(`w`)"})])
+    assert got["unresolved"] == ["CASA_QBIT"]
+    assert got["routers"]["web"] == "CASA_WEB" and "qbit" not in got["routers"]
+    assert not {"vpn", "CASA_QBIT"} & set(got["routers"].values())
+
+
+def test_an_unresolved_sharer_is_warned_about_once_per_change(caplog):
+    rows = [_row("CASA_QBIT", _ID_B, {}, mode="container:" + "f" * 64)]
+    actions._warned_unresolved[0] = None
+    with caplog.at_level("WARNING"):
+        _owners(rows)
+        _owners(rows)
+    assert sum("Launch links withheld for CASA_QBIT" in r.message for r in caplog.records) == 1
+    _owners([_row("CASA_WEB", _ID_A, {})])          # resolved: the next stale sharer warns again
+    with caplog.at_level("WARNING"):
+        _owners(rows)
+    assert sum("Launch links withheld for CASA_QBIT" in r.message for r in caplog.records) == 2
 
 
 @pytest.mark.parametrize("kind", ["weighted.services[0].name", "mirroring.service",
@@ -623,10 +664,21 @@ def test_a_stopped_container_declares_nothing_and_blocks_nothing():
     assert got["routers"] == {"app": "CASA_APP"}
 
 
-def test_an_ambiguous_namespace_owner_prefix_fails_the_read():
-    with pytest.raises(ValueError):
-        _owners([_row("A", "ab" + "0" * 62, {}), _row("B", "ab" + "1" * 62, {}),
-                 _row("Q", _ID_Q_ALT, {}, mode="container:ab")])
+def test_an_ambiguous_namespace_owner_prefix_is_unresolved():
+    """`ab` is too short to be an id prefix, so it names nothing: unresolved, and the rest still read."""
+    got = _owners([_row("A", "ab" + "0" * 62, {"traefik.http.routers.a.rule": "Host(`a`)"}),
+                   _row("B", "ab" + "1" * 62, {}),
+                   _row("Q", _ID_Q_ALT, {}, mode="container:ab")])
+    assert got["unresolved"] == ["Q"] and got["routers"]["a"] == "A"
+
+
+def test_an_id_prefix_two_containers_share_distrusts_both():
+    prefix = "ab" + "0" * 10
+    got = _owners([_row("A", prefix + "0" * 52, {"traefik.http.routers.a.rule": "Host(`a`)"}),
+                   _row("B", prefix + "1" * 52, {"traefik.http.routers.b.rule": "Host(`b`)"}),
+                   _row("C", _ID_C, {"traefik.http.routers.c.rule": "Host(`c`)"}),
+                   _row("Q", _ID_Q_ALT, {}, mode=f"container:{prefix}")])
+    assert got["unresolved"] == ["Q"] and set(got["routers"]) == {"c"}
 
 
 def test_a_name_two_containers_declare_belongs_to_neither():
@@ -730,7 +782,7 @@ def test_read_router_owners_is_one_inspect_limited_to_containers(monkeypatch):
     calls = _docker(monkeypatch, (0, _row("CASA_X", _ID_A, {"traefik.http.routers.x.rule": "H"}), ""))
     assert actions.read_router_owners([_ID_A], timeout=4) == {
         "ok": True, "routers": {"x": "CASA_X"}, "services": {"CASA-X": "CASA_X"},
-        "containers": [[_ID_A, "CASA_X", "running"]], "icons": {}}
+        "containers": [[_ID_A, "CASA_X", "running"]], "unresolved": [], "icons": {}}
     assert calls[0][0] == ["docker", "inspect", "--type", "container",
                            "--format", actions.ROUTERS_FORMAT, _ID_A]
 
@@ -744,10 +796,6 @@ def test_read_router_owners_is_one_inspect_limited_to_containers(monkeypatch):
     ([_ID_A], (1, "", "permission denied while trying to connect"), {"error": "unavailable"}),
     ([_ID_A], (0, "junk", ""), {"error": "unavailable"}),
     (["--format=x"], None, {"error": "unavailable"}),
-    # An owner that cannot be identified will not be identified by reading again.
-    ([_ID_A, _ID_B], (0, _row("vpn", _ID_A, {}) + "\n" +
-                      _row("Q", _ID_B, {}, mode="container:vpn"), ""),
-     {"error": "unavailable", "final": True}),
 ])
 def test_read_router_owners_failures_are_typed(monkeypatch, ids, answer, expected):
     _docker(monkeypatch, answer)
@@ -765,18 +813,19 @@ def test_undecodable_docker_output_is_a_typed_failure(monkeypatch):
 def test_a_short_hex_ref_is_never_taken_as_an_id_prefix():
     """`container:db` after `docker rename db postgres`: no container is named db any more,
     and an unrelated id that starts `db` must not be taken for the owner."""
-    with pytest.raises(ValueError):
-        _owners([_row("postgres", "2" * 64, {"traefik.http.routers.app.rule": "Host(`a`)"}),
-                 _row("other", "db" + "1" * 62, {}),
-                 _row("app", _ID_C, {}, mode="container:db")])
+    got = _owners([_row("postgres", "2" * 64, {}),
+                   _row("other", "db" + "1" * 62, {"traefik.http.routers.o.rule": "Host(`o`)"}),
+                   _row("app", _ID_C, {}, mode="container:db")])
+    assert got["unresolved"] == ["app"] and got["routers"]["o"] == "other" and "app" not in got["routers"].values()
 
 
 def test_a_hex_looking_name_resolves_as_a_name_first():
     """Docker resolves `container:db` to the container NAMED db before any id prefix."""
-    with pytest.raises(ValueError):
-        _owners([_row("db", "2" * 64, {"traefik.http.routers.qbit.rule": "Host(`q`)"}),
-                 _row("other", "db" + "1" * 62, {}),
-                 _row("sharer", _ID_C, {}, mode="container:db")])
+    got = _owners([_row("db", "2" * 64, {"traefik.http.routers.qbit.rule": "Host(`q`)"}),
+                   _row("other", "db" + "1" * 62, {"traefik.http.routers.o.rule": "Host(`o`)"}),
+                   _row("sharer", _ID_C, {}, mode="container:db")])
+    assert got["unresolved"] == ["sharer"] and got["routers"]["o"] == "other"
+    assert "qbit" not in got["routers"] and "db" not in got["routers"].values()
 
 
 @pytest.mark.parametrize("status", ["paused", "restarting"])
@@ -790,7 +839,7 @@ def test_a_paused_or_restarting_replica_keeps_a_shared_name_ambiguous(status):
 def test_no_containers_or_no_budget_runs_nothing(monkeypatch):
     calls = _docker(monkeypatch, None)
     assert actions.read_router_owners([], timeout=4) == {
-        "ok": True, "routers": {}, "services": {}, "containers": []}
+        "ok": True, "routers": {}, "services": {}, "containers": [], "unresolved": []}
     assert actions.read_router_owners([_ID_A], timeout=0) == {"ok": False, "error": "timeout"}
     assert actions.list_containers(timeout=0) == {"ok": False, "error": "timeout"}
     assert calls == []

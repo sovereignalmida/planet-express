@@ -826,8 +826,8 @@ _ID_PREFIX_RE = re.compile(r"[0-9a-f]{12,64}")
 _CLAIMING_STATUSES = {"running", "paused", "restarting"}
 
 
-class UnresolvableNamespace(ValueError):
-    """A sharer's network owner cannot be identified. Retrying the same read will not help."""
+# The unresolvable sharers last warned about, so a host that keeps one warns once per change, not once per read.
+_warned_unresolved: list = [None]
 
 
 # Traefik's label parser matches the path case-insensitively and keeps the name's own case.
@@ -892,7 +892,7 @@ def _declared(name: str, labels: dict) -> tuple[set[str], set[str], set[str]]:
 
 def parse_router_owners(out: str, ids: list[str]) -> dict:
     """{"routers": {router: container}, "services": {service: container}, "containers":
-    [[id, name, status], ...]} for every name exactly one running container declares.
+    [[id, name, status], ...], "unresolved": [sharer, ...]} for every name exactly one running container declares.
 
     `ids` is every container, running or not: only running ones declare anything (Traefik
     ignores the rest), but a stopped one can still be sharing another's network namespace.
@@ -903,6 +903,11 @@ def parse_router_owners(out: str, ids: list[str]) -> dict:
     in `network_mode: service:gluetun`) declares nothing here. Its labels are commonly the
     sharers' routers -- qbit's labels have to live on gluetun -- so a router on it could be
     any of theirs, and its row is the wrong place for qbit's button. `links:` places those.
+
+    A sharer whose owner cannot be identified (4.13.1) costs only its own links, not the host's: it is listed in
+    "unresolved", it and every container that could be its owner are distrusted (they still make a shared name
+    ambiguous, and own nothing), and everything else is read as usual. Before 4.13.1 one such sharer failed the whole
+    read, and a sidecar left behind when its owner was recreated alone took every launch link on the host for a week.
     """
     rows = []
     # Split on "\n" only: str.splitlines() also breaks on U+0085 and friends, which Go's JSON
@@ -932,7 +937,9 @@ def parse_router_owners(out: str, ids: list[str]) -> dict:
 
     by_id = {row[1]: row[0] for row in rows}
     names = set(by_id.values())
+    project_of = {row[0]: str(row[5].get(_COMPOSE_PROJECT) or "") for row in rows}
     shared = set()
+    unresolved = []
     for sharer, _, _, _, network_mode, _, _ in rows:
         if not network_mode.startswith("container:"):
             continue
@@ -946,18 +953,27 @@ def parse_router_owners(out: str, ids: list[str]) -> dict:
                     if ref not in names and _ID_PREFIX_RE.fullmatch(ref) else [])
         if len(prefixed) == 1:
             shared.add(prefixed[0])
-        else:
-            # Every container is listed, so an id that matches none means its owner was
-            # recreated alone -- and the new owner, carrying the sharer's labels, cannot be told
-            # apart. A name is worse: Docker resolves it only at start, so after a rename it can
-            # name a different container than the one whose namespace this is. Either way,
-            # refuse the read rather than trust it -- and say which container, because until it
-            # is recreated or removed there are no derived links on this host.
-            log.warning("Launch links withheld: %s shares the network of %r, which cannot be "
-                        "identified. Remove %s, or recreate it through compose "
-                        "(network_mode: service:...), which records the owner by id",
-                        sharer, ref, sharer)
-            raise UnresolvableNamespace("unresolvable network namespace owner")
+            continue
+        # Every container is listed, so an id that matches none means its owner was recreated
+        # alone -- and the new owner, carrying the sharer's labels, cannot be told apart. A name is
+        # worse: Docker resolves it only at start, so after a rename it can name a different
+        # container than the one whose namespace this is. Neither is trusted: the sharer, and
+        # every container that could be its owner -- the one it names, the ids it prefixes, and
+        # its compose project's other containers (a sidecar's owner is almost always one) -- are
+        # read as namespace owners: they own nothing, and still make a shared name ambiguous.
+        unresolved.append(sharer)
+        shared.add(sharer)
+        shared.update(n for cid, n in by_id.items()
+                      if n == ref or (_ID_PREFIX_RE.fullmatch(ref) and cid.startswith(ref)))
+        if project_of[sharer]:
+            shared.update(n for n, p in project_of.items() if p == project_of[sharer])
+    unresolved.sort()
+    if unresolved and _warned_unresolved[0] != unresolved:
+        log.warning("Launch links withheld for %s, and for any container that could own its network (the one it "
+                    "names, its compose project): the owner of the network it shares cannot be identified. Recreate "
+                    "it through compose (network_mode: service:...), which records the owner by id, or remove it",
+                    ", ".join(unresolved))
+    _warned_unresolved[0] = unresolved or None
 
     router_claims: dict[str, set] = {}
     service_claims: dict[str, set] = {}
@@ -984,6 +1000,7 @@ def parse_router_owners(out: str, ids: list[str]) -> dict:
     return {"routers": {r: n.pop() for r, n in router_claims.items() if len(n) == 1 and None not in n},
             "services": {s: n.pop() for s, n in service_claims.items() if len(n) == 1 and None not in n},
             "containers": sorted([row[1], row[0], row[6]] for row in rows),
+            "unresolved": unresolved,
             # The app-icon override, from the labels this read already parsed. Here rather
             # than from `docker ps --format` because {{json .Config.Labels}} survives a label
             # value containing a quote or a tab; a per-label format string does not, and a
@@ -1033,12 +1050,12 @@ def read_router_owners(ids: list[str], *, timeout) -> dict:
 
     A container *removed* between the listing and this read fails the inspect; that is tagged
     "race", as is ordinary churn the caller detects by comparing "containers". A sharer whose
-    network owner cannot be identified is tagged "final": reading again will not change it.
+    network owner cannot be identified is not a failure: it is listed in "unresolved".
     """
     if not all(isinstance(i, str) and _CONTAINER_ID_RE.fullmatch(i) for i in ids):
         return {"ok": False, "error": "unavailable"}
     if not ids:
-        return {"ok": True, "routers": {}, "services": {}, "containers": []}
+        return {"ok": True, "routers": {}, "services": {}, "containers": [], "unresolved": []}
     if timeout <= 0:
         return {"ok": False, "error": "timeout"}
     try:
@@ -1055,8 +1072,6 @@ def read_router_owners(ids: list[str], *, timeout) -> dict:
         return {"ok": False, "error": "unavailable", **({"race": True} if "No such" in _err else {})}
     try:
         return {"ok": True, **parse_router_owners(out, ids)}
-    except UnresolvableNamespace:
-        return {"ok": False, "error": "unavailable", "final": True}
     except (ValueError, TypeError, RecursionError):
         return {"ok": False, "error": "unavailable"}
 

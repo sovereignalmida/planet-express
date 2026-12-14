@@ -23,6 +23,14 @@ OTHER_HEX = "9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0"
 STACK = Path("/home/casaroot/stacks/healthy")
 
 
+@pytest.fixture(autouse=True)
+def running(monkeypatch):
+    """The dry run skips a stopped service as the real pass does (4.13.1); these cases are about image ids."""
+    monkeypatch.setattr(zoidberg.actions, "service_container", lambda stack_dir, service: "media-web-1")
+    monkeypatch.setattr(zoidberg.actions, "read_health", lambda container: zoidberg.actions.HealthReading(
+        error=None, status="running", restart_count=0, health="none"))
+
+
 @pytest.mark.parametrize("raw", [HEX, f"sha256:{HEX}", f"  sha256:{HEX}\n"])
 def test_normalize_image_id_strips_prefix_and_whitespace(raw):
     assert zoidberg._normalize_image_id(raw) == HEX

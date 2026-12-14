@@ -788,13 +788,62 @@ def build_core_handlers(
         if params["operator"] == "?":
             raise RpcError("Invalid operator", "bad_request")
         if store.settle_rollback_candidate(execution_id, step_n, params["operator"]):
+            # A held window on another host belongs to a step whose outcome is unknown: settling it is the operator saying
+            # they checked, so that step leaves NEEDS YOU too (4.13.1), rather than asking twice.
+            store.acknowledge_unknown_step(execution_id, step_n, params["operator"])
+            needs_cache["out"] = None
             return {"outcome": "settled",
                     "message": "Window closed. Its old image can now be pruned."}
         return {"outcome": "refused",
                 "message": "That window is not held open, so it is not settled by hand."}
 
-    # ([[id, name, status], ...], answer -- or None for a final failure) from the last read, in
-    # one slot so a reader never pairs one read's containers with another's answer.
+    def unknown_remote_steps(params):
+        """Steps on other hosts whose outcome is still unknown and that no operator has marked checked (4.13.1, multi-host level
+        3 §8): NEEDS YOU lists them. `checked` says whether PE has read the host since (then only a person can tell)."""
+        _params(params, {})
+        held = {(row["execution_id"], row["step_n"]) for row in store.open_rollback_candidates(time.time())
+                if window_held(row)}
+        out = []
+        for step in store.open_unknown_remote_steps():
+            params_, pre = step.get("params") or {}, step.get("pre_state") or {}
+            out.append({"execution_id": step["execution_id"], "step_n": step["n"], "type": step["type"],
+                        "host": params_.get("host"),
+                        "stack": params_.get("stack") or params_.get("project") or params_.get("container") or step["type"],
+                        "target": params_.get("service") or "",
+                        "reason": step.get("reason") or "",
+                        "finished_at": _iso(step["finished_at"]) if step.get("finished_at") else None,
+                        "checked": bool(pre.get("reconciled_at")),
+                        "checked_at": _iso(pre["reconciled_at"]) if pre.get("reconciled_at") else None,
+                        "window_held": (step["execution_id"], step["n"]) in held})
+        return out
+
+    def unknown_remote_acknowledge(params):
+        """An operator marks an unknown remote step checked by hand (4.13.1). The effect stays unknown; the step leaves NEEDS
+        YOU, and a rollback window held for it is closed with it (one decision, one button)."""
+        if not isinstance(params, dict) or set(params) != {"execution_id", "step_n", "operator"}:
+            raise RpcError("Invalid params", "bad_request")
+        execution_id, step_n = params["execution_id"], params["step_n"]
+        if not isinstance(execution_id, str) or re.fullmatch(r"[0-9a-f]{12}", execution_id) is None:
+            raise RpcError("Invalid execution id", "bad_request")
+        if type(step_n) is not int or not 0 <= step_n <= 10_000:
+            raise RpcError("Invalid step", "bad_request")
+        auth_params({"operator": params["operator"]})
+        if params["operator"] == "?":
+            raise RpcError("Invalid operator", "bad_request")
+        if (execution_id, step_n) not in store.open_unknown_remote_step_keys():
+            return {"outcome": "refused", "message": "That step is not an open unknown outcome on another host."}
+        # The window first: if the second write fails, the step is still listed (now without a held window) and CHECKED
+        # can be pressed again; the other order would drop the step with its window still held.
+        settled = store.settle_rollback_candidate(execution_id, step_n, params["operator"])
+        acknowledged = store.acknowledge_unknown_step(execution_id, step_n, params["operator"])
+        needs_cache["out"] = None
+        if not acknowledged:
+            return {"outcome": "refused", "message": "That step is not an open unknown outcome on another host."}
+        return {"outcome": "acknowledged",
+                "message": "Marked checked." + (" Its rollback window is closed too." if settled else "")}
+
+    # ([[id, name, status], ...], answer) from the last good read, in one slot so a reader never pairs one read's
+    # containers with another's answer.
     routers_cache = [None]
     # Monotonic time of the last failed read -- a hung or refusing docker daemon, or a read
     # that keeps failing -- so it costs one page load rather than every load an RPC worker.
@@ -861,10 +910,6 @@ def build_core_handlers(
             cached = routers_cache[0]
             if cached is not None and cached[0] == running["containers"]:
                 routers_races[0] = 0
-                if cached[1] is None:
-                    # A final failure for exactly these containers: the same read would fail the
-                    # same way, and log the same warning, until one of them changes.
-                    raise RpcError("container routers unavailable", "unavailable")
                 return cached[1]
             result = actions.read_router_owners([c[0] for c in running["containers"]],
                                                 timeout=deadline - time.monotonic())
@@ -879,8 +924,6 @@ def build_core_handlers(
         if not result["ok"]:
             # Any failed read backs off, not just a failed listing: a hung inspect or a
             # parse that keeps failing would otherwise cost every page load the full budget.
-            if result.get("final"):
-                routers_cache[0] = (running["containers"], None)
             # A race that simply ran out of retries is not a sick daemon -- once.
             routers_races[0] = routers_races[0] + 1 if result.get("race") else 0
             if not result.get("race") or routers_races[0] >= 2:
@@ -890,7 +933,10 @@ def build_core_handlers(
             raise RpcError("container routers unavailable", "unavailable")
         routers_backoff[0] = None
         routers_races[0] = 0
-        answer = {"routers": result["routers"], "services": result["services"]}
+        # "unresolved": the sharers whose network owner cannot be identified (4.13.1). Their links, and their compose
+        # project's, are withheld; the rest of the host's are not. Core's log names them (once per change).
+        answer = {"routers": result["routers"], "services": result["services"],
+                  "unresolved": list(result.get("unresolved") or [])}
         routers_cache[0] = (running["containers"], answer)
         return answer
 
@@ -1016,16 +1062,25 @@ def build_core_handlers(
         for a human, and missions and Console conversations waiting on the operator. The NEEDS YOU badge, its page and the Overview
         all read this; the Console's rail groups by the same grouping. `count` is None when a part could not be read: unknown,
         never zero."""
-        out: dict[str, Any] = {"plans": None, "held_windows": None, "missions": [], "missions_readable": True,
+        out: dict[str, Any] = {"plans": None, "held_windows": None, "unknown_steps": 0, "missions": [], "missions_readable": True,
                                "truncated": False}
         try:
             out["plans"] = len(store.list_pending())
         except Exception:  # one unreadable part leaves the others standing
             log.warning("NEEDS YOU: pending plans unreadable", exc_info=True)
+        held = set()
         try:
-            out["held_windows"] = sum(1 for row in store.open_rollback_candidates(time.time()) if window_held(row))
+            held = {(row["execution_id"], row["step_n"]) for row in store.open_rollback_candidates(time.time())
+                    if window_held(row)}
+            out["held_windows"] = len(held)
         except Exception:
             log.warning("NEEDS YOU: rollback windows unreadable", exc_info=True)
+        try:
+            # A step whose window is held is already counted by its window: one decision, counted once (4.13.1).
+            out["unknown_steps"] = len(store.open_unknown_remote_step_keys() - held)
+        except Exception:
+            out["unknown_steps"] = None
+            log.warning("NEEDS YOU: unknown remote steps unreadable", exc_info=True)
         if missions is not None and missions.enabled():
             try:
                 waiting = missions.needs_missions()
@@ -1034,7 +1089,7 @@ def build_core_handlers(
                 log.warning("NEEDS YOU: missions unreadable", exc_info=True)
                 out["missions_readable"] = False
         # Missions that could not be read leave out only themselves (the page says so); unknown plans or windows make the count unknown.
-        parts = (out["plans"], out["held_windows"])
+        parts = (out["plans"], out["held_windows"], out["unknown_steps"])
         out["count"] = None if None in parts else sum(parts) + len(out["missions"])
         return out
 
@@ -1085,6 +1140,7 @@ def build_core_handlers(
             "auth.record_success": auth_success, "auth.consume_totp_step": consume_step,
             "auth.device_epoch": device_epoch, "auth.notify_locked": notify_locked,
             "canary.candidates": canary_candidates, "canary.settle": canary_settle,
+            "execution.unknown_remote": unknown_remote_steps, "execution.acknowledge_unknown": unknown_remote_acknowledge,
             "containers.routers": container_routers, "config.enforced": config_enforced,
             "query.widget_target": widget_target}
 

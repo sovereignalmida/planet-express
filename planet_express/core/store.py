@@ -1581,6 +1581,54 @@ class Store:
                 result.append(item)
         return result
 
+    def open_unknown_remote_steps(self, limit: int = 50) -> list[dict]:
+        """Finished steps on other hosts whose outcome is still `unknown` and that no operator has marked checked (4.13.1): what
+        NEEDS YOU lists. Both kinds: not yet checked (the host's next good read settles them) and checked but still unknown
+        (§8: "it goes on NEEDS YOU and is never guessed"). Newest first; the host is matched on the parsed params."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                # Checked steps keep effect='unknown', so they are filtered here, before the limit: otherwise enough of them
+                # would push an older open one out of the window for good (Codex, 4.13.1).
+                "SELECT * FROM execution_steps WHERE effect='unknown' AND status IN ('passed','failed') "
+                "AND json_type(params_json, '$.host') = 'text' AND json_extract(params_json, '$.host') != '' "
+                "AND json_extract(pre_state_json, '$.acknowledged_at') IS NULL "
+                "ORDER BY finished_at DESC LIMIT ?", (limit,),
+            ).fetchall()
+        return [self._step_row(row) for row in rows]
+
+    def acknowledge_unknown_step(self, execution_id: str, n: int, operator: str) -> bool:
+        """An operator says they checked an unknown remote step by hand (4.13.1). Its effect stays `unknown` (PE never guesses,
+        and a later good read may still settle it); it only leaves NEEDS YOU. False when the step is not an open unknown remote
+        step."""
+        with self._write() as conn:
+            row = conn.execute(
+                "SELECT params_json, pre_state_json FROM execution_steps WHERE execution_id=? AND n=? AND effect='unknown' "
+                "AND status IN ('passed','failed')", (execution_id, n),
+            ).fetchone()
+            if row is None:
+                return False
+            params = json.loads(row["params_json"]) if row["params_json"] else {}
+            pre = json.loads(row["pre_state_json"]) if row["pre_state_json"] else {}
+            if not isinstance(params, dict) or not params.get("host") or pre.get("acknowledged_at"):
+                return False
+            pre = pre | {"acknowledged_at": self._clock(), "acknowledged_by": operator}
+            conn.execute(
+                "UPDATE execution_steps SET pre_state_json=? WHERE execution_id=? AND n=? AND effect='unknown'",
+                (json.dumps(pre, sort_keys=True, separators=(",", ":")), execution_id, n),
+            )
+            self._event(conn, "execution.unknown_acknowledged", execution_id=execution_id, step_n=n, operator=operator)
+        return True
+
+    def open_unknown_remote_step_keys(self) -> set[tuple[str, int]]:
+        """Every (execution, step) `open_unknown_remote_steps` would list, uncapped: what NEEDS YOU counts."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT execution_id, n FROM execution_steps WHERE effect='unknown' AND status IN ('passed','failed') "
+                "AND json_type(params_json, '$.host') = 'text' AND json_extract(params_json, '$.host') != '' "
+                "AND json_extract(pre_state_json, '$.acknowledged_at') IS NULL"
+            ).fetchall()
+        return {(row["execution_id"], row["n"]) for row in rows}
+
     def last_remote_compose_files(self, alias: str, project: str) -> tuple[list[str], str] | None:
         """The compose files and project directory of the latest step PE ran on `project` on `alias` (multi-host level 3):
         after a stack.down no container is left to learn them from, so a later stack.up is bound from this record, checked

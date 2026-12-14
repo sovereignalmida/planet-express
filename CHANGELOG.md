@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.13.1] - 2026-12-14
+
+Follow-ups from the 3B live acceptance.
+
+### Fixed
+- **One stale network sharer no longer takes out every launch link.** A container in `network_mode: container:<ref>` whose
+  owner cannot be identified (the owner was recreated alone, or the ref is a name) used to fail the whole router read, so
+  the host had no derived launch links at all. Live, CASA_TUBEHAUS_BGUTIL did this from 2026-12-07 to 2026-12-14. Now that
+  sharer and any container that could own its network (the one it names, the ids it prefixes, its compose project) get no
+  derived link; every other container keeps its own. Core warns once per change and names the sharer. The dashboard says
+  why a router read failed, once per reason, instead of "Could not read container routers from core" on every page load.
+- **The weekly update pass no longer starts a service you stopped.** The canary ends in `compose up`, which starts a
+  stopped container. This host's pass now skips a container that is not running, or whose state it cannot read (the pass
+  on other hosts already took running containers only). UPDATE and `/update` still act on it: you asked.
+
+### Added
+- **OUTCOME UNKNOWN on NEEDS YOU.** A change on another host whose outcome PE could not read back is listed with its
+  host, its reason and what happens next: PE checks it on the host's next good read, or it already did and only you can
+  tell. **CHECKED** (passphrase, like SETTLE) takes it off the list; the outcome stays unknown, never guessed. A rollback
+  window held for it is closed with it, and settling that window marks the step checked too: one decision, counted once.
+
 ## [4.13.0] - 2026-12-13
 
 Multi-host level 3B: updates on other hosts. Spec: `docs/designs/multi-host-level-3b.md`.

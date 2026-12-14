@@ -63,7 +63,7 @@ class Core:
             "memory.review_due": {"cards": [card("due-one", "confirmed")], "total": 1, "limit": 50, "offset": 0},
             "memory.confirm": card("cand-one", "confirmed"),
             "memory.deprecate": card("conf-one", "deprecated"),
-            "canary.candidates": [], "proposal.list_pending": [],
+            "canary.candidates": [], "execution.unknown_remote": [], "proposal.list_pending": [],
             "mission.provider_usage": {"source": "none", "available": False, "state": "off"},
             "record.list": self.record_page,
             "needs.list": self.needs_page,

@@ -238,3 +238,20 @@ no answer to the recreate (unknown, then settled), a digest pin and a mismatched
 blocked, startup reconcile, AdGuard (card and preface, never weekly or direct), the one automatic rule, the config check,
 the weekly pass (slot, report) and a busy host, migration 6 to 7. Routes and the drawer render in
 `tests/test_scruffy_routes.py`; UPDATE in `tests/js/stacks.test.js`.
+
+## Live acceptance (2026-12-14, 4.13.0)
+
+1. **UPDATE, CASALAB arr4k/radarr4k:** passed. `51a9ac2a9eb4` to `07d984c203ea`, healthy; the hold tag
+   `pe-hold/arr4k-radarr4k:<run>` was there during the window and removed 6 s after it ended.
+2. **The inverse, `pe-canary-test`** (Alpine 3.19 tagged locally as `alpine:latest`, a command that exits on any other
+   version): passed. The watch failed (`status=exited`), the inverse brought back 3.19; failed/`not_applied`, the hold
+   tag removed on the next read.
+3. **The hold tag removed by hand during the watch:** passed. No inverse; failed/`unknown` with "the old image is gone
+   from casalab … roll back by hand", window held.
+4. **Telegram `/update @casalab pe-canary-test canary`:** passed. The same card, origin telegram; ran as step 2.
+5. **AdGuard:** skipped by the operator.
+6. **Weekly for one Sunday:** not yet run.
+
+Found on the way, fixed in 4.13.1: step 3's unknown step showed only in the drawer (now OUTCOME UNKNOWN on NEEDS YOU,
+with CHECKED); the local weekly pass could start a stopped service; and, outside 3B, one stale network sharer
+(CASA_TUBEHAUS_BGUTIL) had withheld every launch link on this host for a week.

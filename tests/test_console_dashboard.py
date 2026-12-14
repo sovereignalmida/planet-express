@@ -33,7 +33,7 @@ class Core:
             "console.archive": {"archiving": True}, "console.scrap_plan": {"scrapped": True},
             "console.confirm_prepare": {"execution_id": 4, "grant_hash": "a" * 64}, "console.confirm_authorise": {"authorised": True},
             "console.confirm_withdraw": {"withdrawn": True}, "console.lesson": {"decided": "keep"}, "console.execution_action": {"done": "pause", "status": "Paused by you"},
-            "canary.candidates": [], "proposal.list_pending": []}
+            "canary.candidates": [], "execution.unknown_remote": [], "proposal.list_pending": []}
 
     def __call__(self, method, params):
         self.calls.append((method, params))

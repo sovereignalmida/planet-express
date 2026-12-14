@@ -47,6 +47,9 @@ def host(monkeypatch, tmp_path):
                         lambda stack, service, **_: actions.Target(stack, service, "media-web-1"))
     monkeypatch.setattr(zoidberg, "service_image_ref", lambda stack_dir, service: reference[0])
     reference[0] = "nginx:1.27-alpine"
+    monkeypatch.setattr(actions, "read_health", lambda container: readings[container])
+    readings.clear()
+    readings["0123456789ab"] = actions.HealthReading(error=None, status="running", restart_count=0, health="none")
     monkeypatch.setattr(zoidberg, "_log_update_history", lambda entry: history.append(entry))
     monkeypatch.setattr(zoidberg, "_report_failed_update",
                         lambda *args, **kwargs: reported.append(args[3:]))
@@ -56,6 +59,7 @@ def host(monkeypatch, tmp_path):
 
 history: list = []
 reported: list = []
+readings: dict = {}
 reference: list = ["nginx:1.27-alpine"]
 
 
@@ -144,3 +148,25 @@ def test_a_refused_run_reports_why_and_touches_nothing():
 def test_a_real_pass_without_the_command_service_is_a_programming_error():
     with pytest.raises(ValueError, match="command service"):
         zoidberg.canary_update_service(STACK, "web", tg=None)
+
+
+@pytest.mark.parametrize("reading", [
+    actions.HealthReading(error=None, status="exited", restart_count=0, health="none"),
+    actions.HealthReading(error=None, status="created", restart_count=0, health="none"),
+    actions.HealthReading(error="No such container", status="", restart_count=0, health=""),
+])
+def test_the_weekly_pass_never_starts_a_stopped_service(reading):
+    """4.13.1: the canary ends in `compose up`, which would start a container the operator stopped. Skipped, not run;
+    a state it cannot read is skipped too."""
+    readings["0123456789ab"] = reading
+    commands, outcome = run(AutomaticResult("passed", "ok", "e1",
+                                            [step("passed", "applied", "updated", OUTPUT)]))
+    assert commands.runbooks == []
+    assert outcome["status"] == "skipped"
+    assert ("not running" in outcome["reason"]) if reading.error is None else ("cannot read" in outcome["reason"])
+
+
+def test_the_dry_run_skips_a_stopped_service_too(monkeypatch):
+    monkeypatch.setattr(actions, "service_container", lambda stack_dir, service: None)     # `compose ps -q`: not running
+    outcome = zoidberg.canary_update_service(STACK, "web", tg=None, dry_run=True)
+    assert outcome["status"] == "skipped" and "not running" in outcome["reason"]

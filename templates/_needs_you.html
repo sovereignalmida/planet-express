@@ -1,7 +1,7 @@
 {# NEEDS YOU: the old dashboard Actions tab, now a sub-tab of Missions (rc14.7.3). Left is what wants a
    decision from you (a plan to authorise, an open rollback window); right is what is wrong (reconciled
    incidents, then the hull findings the Overview HULL tile points at). Needs ctx.findings and
-   ctx.rollback_candidates. #}
+   ctx.rollback_candidates and ctx.unknown_steps. #}
   <div class="actions-dock">
     <div class="actions-split">
 
@@ -40,6 +40,37 @@
             <p id="approval-message" role="status">Loading approvals…</p>
             <div id="approval-cards" class="approval-cards" aria-live="polite"></div>
           </section>
+        </div>
+
+        {# 4.13.1: a change on another host whose outcome PE could not read (multi-host level 3 §8). It never guesses: the host's next
+           good read settles what it can, and what it cannot waits here for a person. #}
+        <div id="unknown-steps-panel">
+          {% if ctx.unknown_steps %}
+          <section class="panel" aria-label="Outcome unknown on another host">
+            <div class="panel-head-row">
+              <h2>OUTCOME UNKNOWN</h2>
+              <span class="panel-head-note">{{ ctx.unknown_steps | length }} · a change on another host PE could not read back</span>
+            </div>
+            {% for u in ctx.unknown_steps %}
+            <div class="pe-unknown-step">
+              <div class="pe-unknown-head">
+                <span class="pe-unknown-what">{{ u.stack }}{% if u.target %} / {{ u.target }}{% endif %} <span class="pe-stack-host">on {{ u.host }}</span></span>
+                <span class="pe-unknown-kind">{{ u.type }}</span>
+                <a class="pe-unknown-run" href="/executions/{{ u.execution_id }}">run {{ u.execution_id }}</a>
+                <button type="button" class="pe-btn" data-step-checked
+                        data-execution="{{ u.execution_id }}" data-step="{{ u.step_n }}" data-window-held="{{ '1' if u.window_held else '0' }}"
+                        data-label="{{ u.stack }}{{ ' / ' ~ u.target if u.target }} on {{ u.host }}">CHECKED</button>
+              </div>
+              <p class="pe-unknown-why">{{ u.reason }}</p>
+              <p class="pe-unknown-state">{% if u.checked %}PE read {{ u.host }} at {{ u.checked_at }} and still cannot tell: check it there, then mark it checked.{% else %}PE checks it on {{ u.host }}'s next good read.{% endif %}{% if u.window_held %} Its rollback window is held below; CHECKED closes it too.{% endif %}</p>
+            </div>
+            {% endfor %}
+          </section>
+          {% elif ctx.unknown_steps is none %}
+          <section class="panel" aria-label="Outcome unknown on another host">
+            <p class="muted-body">Could not read the unknown outcomes on other hosts from Core.</p>
+          </section>
+          {% endif %}
         </div>
 
         <div id="rollback-candidates-panel">

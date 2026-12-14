@@ -37,7 +37,7 @@ FORBIDDEN_PREFIXES = ("approval.", "execution.", "config.", "canary.", "auth.", 
                       "incident.", "proposal.", "action.", "scan.", "chat.", "containers.")
 OPERATOR_ONLY = (
     "approval.decide", "approval.get", "approval.list_recent", "execution.abort", "execution.rollback", "config.get",
-    "config.apply", "config.validate", "canary.settle", "auth.record_success", "checkpoint.restore", "checkpoint.create",
+    "config.apply", "config.validate", "canary.settle", "execution.acknowledge_unknown", "execution.unknown_remote", "auth.record_success", "checkpoint.restore", "checkpoint.create",
     "checkpoint.capture_post", "restore.apply", "standing.create", "standing.supersede", "standing.revoke", "standing.list",
     "mission.approve", "mission.deny", "mission.rollback", "mission.approval_card",
     "mission.propose_repair", "mission.create", "mission.cancel", "mission.list", "mission.get", "mission.events",

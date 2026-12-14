@@ -1119,7 +1119,7 @@ def test_actions_splits_what_wants_you_from_what_is_wrong(tmp_path, monkeypatch)
     columns = re.findall(r'<div class="actions-col">(.*?)\n      </div>', dock, re.DOTALL)
     assert len(columns) == 2
     assert re.findall(r'id="([a-z-]+-panel|rollback-candidates-panel)"', columns[0]) == [
-        "waiting-missions-panel", "approval-panel", "rollback-candidates-panel"]
+        "waiting-missions-panel", "approval-panel", "unknown-steps-panel", "rollback-candidates-panel"]
     assert re.findall(r'id="([a-z-]+-panel)"', columns[1]) == [
         "incident-panel", "hull-diagnostics-panel"]
     assert 'id="manifest-panel"' not in html
@@ -1484,6 +1484,45 @@ def test_canary_settle_needs_csrf_a_valid_id_and_an_elevated_session(chat_client
                                                "operator": "alice"})  # the session's, not the form's
 
 
+def test_needs_you_lists_unknown_outcomes_on_other_hosts(tmp_path, monkeypatch):
+    """4.13.1: a change on another host PE could not read back waits on NEEDS YOU, with CHECKED (multi-host level 3 §8)."""
+    client, rpc, now = make_client()
+    assert login(client, now).status_code == 302
+    rpc.results["execution.unknown_remote"] = [[
+        {"execution_id": "b" * 12, "step_n": 1, "type": "update.canary", "host": "casalab", "stack": "pe-canary-test",
+         "target": "canary", "reason": "the old image is gone from casalab: roll back by hand",
+         "finished_at": "2026-12-14T15:11:00+00:00", "checked": True, "checked_at": "2026-12-14T15:12:00+00:00",
+         "window_held": True},
+    ]]
+    page = client.get("/missions/needs-you").get_data(as_text=True)
+    assert "OUTCOME UNKNOWN" in page and "pe-canary-test / canary" in page and "on casalab" in page
+    assert "old image is gone from casalab" in page and "still cannot tell" in page
+    assert 'data-step-checked' in page and 'data-window-held="1"' in page and 'href="/executions/bbbbbbbbbbbb"' in page
+
+
+def test_needs_you_says_when_it_cannot_read_unknown_outcomes(tmp_path, monkeypatch):
+    client, rpc, now = make_client()
+    assert login(client, now).status_code == 302
+    rpc.results["execution.unknown_remote"] = OSError("core is down")
+    page = client.get("/missions/needs-you").get_data(as_text=True)
+    assert "Could not read the unknown outcomes on other hosts" in page
+
+
+def test_marking_an_unknown_outcome_checked_needs_csrf_a_valid_id_and_an_elevated_session(chat_client):
+    client, rpc, _, _ = chat_client
+    rpc.results["execution.acknowledge_unknown"] = {"outcome": "acknowledged", "message": "Marked checked."}
+    token = csrf(client)
+    rpc.calls.clear()
+    assert client.post("/api/executions/aaaaaaaaaaaa/1/checked").status_code == 400
+    assert client.post("/api/executions/not-an-id/1/checked", data={"csrf_token": token}).status_code == 400
+    unelevated = client.post("/api/executions/aaaaaaaaaaaa/1/checked", data={"csrf_token": token})
+    assert unelevated.status_code == 403 and not rpc.calls
+    assert _elevate(client).status_code == 200
+    response = client.post("/api/executions/aaaaaaaaaaaa/1/checked", data={"csrf_token": token, "operator": "x"})
+    assert response.status_code == 200 and response.get_json()["outcome"] == "acknowledged"
+    assert rpc.calls[-1] == ("execution.acknowledge_unknown", {"execution_id": "a" * 12, "step_n": 1, "operator": "alice"})
+
+
 def test_canary_settle_answers_json_when_signed_out():
     client, _rpc, _now = make_client()
     response = client.post("/api/canary/aaaaaaaaaaaa/1/settle")
@@ -1590,6 +1629,22 @@ def test_index_uses_core_s_enforced_links(monkeypatch):
     assert ("config.enforced", {}) in rpc.calls
     assert captured["declared"] == [{"name": "CASA_JELLYFIN", "href": "https://jellyfin.casalan.com",
                                      "zone": "lan"}]
+
+
+def test_a_failed_router_read_is_logged_once_with_its_reason(monkeypatch, caplog):
+    """4.13.1: it was logged on every page load (175 times in three hours) and never said why."""
+    client, rpc, _seen = _launch_link_client(monkeypatch)
+    casa_scruffy._routers_failed[0] = None
+    rpc.results["containers.routers"] = OSError("core is down")
+    with caplog.at_level("INFO"):
+        for _ in range(3):
+            assert client.get("/").status_code == 200
+    warned = [r.getMessage() for r in caplog.records if "Could not read container routers" in r.getMessage()]
+    assert len(warned) == 1 and "core is down" in warned[0]
+    rpc.results["containers.routers"] = {"routers": {}, "services": {}, "unresolved": []}
+    with caplog.at_level("INFO"):
+        client.get("/")
+    assert any("read from core again" in r.getMessage() for r in caplog.records)
 
 
 def test_index_falls_back_to_its_own_import_when_core_cannot_say(monkeypatch):

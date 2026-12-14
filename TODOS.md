@@ -22,9 +22,10 @@ it there". Zoidberg's updates, Bender's repairs and the planner change only this
 - a host that vanishes mid-change leaves the change `unknown`, and it is re-scanned when the host returns.
 
 Design: `docs/designs/multi-host-level-3.md`. **3A built 2026-12-13** (restart/start/stop/up/down and
-`container.restart` on another host). Left: 3B (remote canary updates, per-host weekly opt-in), remote steps still unknown
-shown on NEEDS YOU, and the live acceptance run. It gets the second-review gate
-(execution scope).
+`container.restart` on another host), live acceptance passed. **3B built 2026-12-13** (4.13.0: remote canary updates,
+per-host weekly opt-in; `docs/designs/multi-host-level-3b.md`), live acceptance steps 1 to 4 passed 2026-12-14 (AdGuard
+skipped by the operator). Remote unknown steps are on NEEDS YOU since 4.13.1. Left: the weekly pass on another host, for
+one Sunday (spec §13 step 6). It gets the second-review gate (execution scope).
 
 **Effort:** L (design first)
 **Priority:** P1

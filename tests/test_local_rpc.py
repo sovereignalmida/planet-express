@@ -323,7 +323,7 @@ def test_core_handlers():
         "target_json": '{"stack":"media","service":"sonarr"}', "message_id": 5,
     }]
     handlers = build_core_handlers(commands, store)
-    assert set(handlers) == {"logs.tail", "approval.get", "approval.list_recent", "record.list", "needs.list", "action.request", "action.remote", "update.propose", "query.container", "proposal.create", "proposal.list_pending", "approval.decide", "execution.get_status", "execution.abort", "execution.rollback",
+    assert set(handlers) == {"logs.tail", "approval.get", "approval.list_recent", "record.list", "needs.list", "action.request", "action.remote", "update.propose", "query.container", "proposal.create", "proposal.list_pending", "approval.decide", "execution.get_status", "execution.abort", "execution.rollback", "execution.unknown_remote", "execution.acknowledge_unknown",
                              "auth.status", "auth.record_failure", "auth.record_success",
                              "auth.consume_totp_step", "auth.device_epoch", "auth.notify_locked",
                              "incident.list", "incident.get", "incident.propose", "incident.dismiss",
@@ -1337,7 +1337,7 @@ def test_every_action_summarises_without_raising(action):
 _R_A, _R_B = ["a" * 64, "CASA_A", True], ["b" * 64, "CASA_B", True]
 _R_OK = {"ok": True, "routers": {"actual": "CASA_A"}, "services": {"actual": "CASA_A"},
          "containers": [_R_A]}
-_R_ANSWER = {"routers": {"actual": "CASA_A"}, "services": {"actual": "CASA_A"}}
+_R_ANSWER = {"routers": {"actual": "CASA_A"}, "services": {"actual": "CASA_A"}, "unresolved": []}
 
 
 def _routers_handler(monkeypatch, running, reads):
@@ -1413,7 +1413,7 @@ def test_a_failed_listing_backs_off_so_a_sick_daemon_costs_one_load(monkeypatch,
     monkeypatch.setattr(rpc_module.actions, "read_router_owners",
                         lambda ids, *, timeout: {"ok": True, "routers": {}, "services": {},
                                                  "containers": []})
-    assert handler({}) == {"routers": {}, "services": {}}
+    assert handler({}) == {"routers": {}, "services": {}, "unresolved": []}
 
 
 @pytest.mark.parametrize("failure", [{"ok": False, "error": "timeout"},
@@ -1484,7 +1484,7 @@ def test_a_concurrent_call_that_waits_out_the_first_gets_the_answer(monkeypatch)
     first = threading.Thread(target=handler, args=({},))
     first.start()
     assert started.wait(5)
-    assert handler({}) == {"routers": {}, "services": {}}
+    assert handler({}) == {"routers": {}, "services": {}, "unresolved": []}
     first.join(5)
 
 
@@ -1528,20 +1528,14 @@ def test_races_on_consecutive_reads_back_off(monkeypatch):
     assert len(inspected) == done
 
 
-def test_an_unresolvable_namespace_owner_is_not_reread_until_a_container_changes(monkeypatch):
-    """Same containers, same answer, same warning: read once, then only the cheap listing."""
-    final = {"ok": False, "error": "unavailable", "final": True}
-    handler, inspected, clock = _routers_handler(
-        monkeypatch, running=[_listed(_R_A), _listed(_R_A), _listed(_R_B)],
-        reads=[dict(final), {**_R_OK, "containers": [_R_B]}])
-    with pytest.raises(RpcError):
-        handler({})
-    assert len(inspected) == 1
-    clock[0] += rpc_module.CONTAINER_ROUTERS_BACKOFF_SECONDS
-    with pytest.raises(RpcError) as raised:
-        handler({})
-    assert raised.value.code == "unavailable" and len(inspected) == 1
-    assert handler({}) == _R_ANSWER                   # a container changed: read again
+def test_an_unresolved_sharer_is_an_answer_not_a_failure(monkeypatch):
+    """4.13.1: a sharer whose network owner is gone costs its own links, not the host's, and the answer says which."""
+    handler, inspected, _clock = _routers_handler(
+        monkeypatch, running=[_listed(_R_A), _listed(_R_A)],
+        reads=[{**_R_OK, "unresolved": ["CASA_SIDECAR"]}])
+    assert handler({}) == {**_R_ANSWER, "unresolved": ["CASA_SIDECAR"]}
+    assert handler({}) == {**_R_ANSWER, "unresolved": ["CASA_SIDECAR"]}
+    assert len(inspected) == 1                        # cached like any good read
 
 
 def test_a_cache_hit_between_two_races_means_they_were_not_consecutive(monkeypatch):
