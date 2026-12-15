@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("CASA_CONFIG", str(ROOT / "config.example.yaml"))
 
-import state_models
+from planet_express.core import state_models
 from planet_express.core.incidents import scan_id
-from state_models import (
+from planet_express.core.state_models import (
     BackupJob,
     CertError,
     CertNote,
@@ -237,9 +237,9 @@ SECTIONS = [
     (ImageCandidate, {"repo": "jellyfin/jellyfin", "tag": "latest", "created": "2 months ago", "id": "abc", "stale_days": 60}),
     (CertRow, {"domain": "*.example.com", "sans": ["*.example.com", "example.com"], "resolver": "internal",
                "issuer": "Example CA", "expires": "Mar 21 12:00:00 2028 GMT", "days_left": 542, "tier": "valid",
-               "life_pct": 100, "days_remaining": 542, "status": "valid"}),
+               "life_pct": 100}),
     (CertRow, {"domain": "x.example.com", "sans": [], "resolver": "x", "issuer": "?", "expires": "?", "days_left": None,
-               "tier": "valid", "life_pct": 0, "days_remaining": None, "status": "valid"}),
+               "tier": "valid", "life_pct": 0}),
     (CertError, {"error": "x.crt: declared in Traefik's dynamic config but missing on disk", "resolver": "x", "kind": "error"}),
     (CertError, {"error": "a pre-redesign error row"}),
     (CertNote, {"note": "No TLS certificates declared in Traefik's file provider (~/apps/network/proxy/dynamic/*.yml)."}),
@@ -352,16 +352,27 @@ def test_the_new_sections_load_their_old_partial_shapes():
                         disk=[{"mount": "/", "used_pct": 40}])
     assert m.system.recent_error_count == 0 and m.mounts.unarmed_automounts == [] and m.disk[0].alert is None
     job = m.backups["weekly"].model_dump(mode="json")
-    assert "next_run" not in job and "cadence_hours" not in job          # the dashboard's "pre-upgrade scan" test still works
+    assert "next_run" not in job and "cadence_hours" not in job          # an unset field is still saved as absent
 
 
-def test_a_pre_1r_cert_keeps_its_expiry_for_readers_that_fall_back_between_names():
-    """Codex review, 4.5: saving a missing days_left as null hid days_remaining from c.get("days_left", c.get("days_remaining"))."""
+def test_a_cert_saved_before_5_0_reads_and_saves_with_the_new_names_only():
+    """Until 5.0 Leela wrote days_remaining/status beside days_left/tier. Such a row (a saved scan, a mission checkpoint)
+    still reads, and is saved without the old names."""
+    both = {"domain": "d", "resolver": "r", "days_left": 9, "tier": "renew_soon", "life_pct": 2, "days_remaining": 9,
+            "status": "renew_soon"}
+    assert CertRow.model_validate(both).model_dump(mode="json") == {"domain": "d", "resolver": "r", "days_left": 9,
+                                                                    "tier": "renew_soon", "life_pct": 2}
+
+
+def test_a_pre_1r_cert_with_only_the_old_names_keeps_its_expiry():
+    """Codex review, 4.5: a pre-1r row has only days_remaining/status; its expiry must not be lost."""
     old = CertRow.model_validate({"domain": "d", "days_remaining": 3, "status": "expiring"}).model_dump(mode="json")
-    assert old.get("days_left", old.get("days_remaining")) == 3 and (old.get("tier") or old.get("status")) == "expiring"
-    assert (old["days_left"], old["tier"]) == (3, "expiring")
-    new_only = CertRow.model_validate({"domain": "d", "days_left": 9, "tier": "renew_soon"}).model_dump(mode="json")
-    assert (new_only["days_remaining"], new_only["status"]) == (9, "renew_soon")
+    assert old == {"domain": "d", "days_left": 3, "tier": "expiring"}
+
+
+def test_the_new_name_wins_when_a_row_has_both_and_they_differ():
+    row = CertRow.model_validate({"domain": "d", "days_left": 9, "days_remaining": 3, "tier": "valid", "status": "expired"})
+    assert (row.days_left, row.tier) == (9, "valid")
 
 
 def test_an_old_cert_gains_no_keys_that_would_hide_the_templates_fallbacks():
@@ -371,7 +382,8 @@ def test_an_old_cert_gains_no_keys_that_would_hide_the_templates_fallbacks():
            "status": "valid"}
     dumped = CertRow.model_validate(old).model_dump(mode="json")
     assert "life_pct" not in dumped and "resolver" not in dumped
-    assert dumped == {**old, "days_left": 200, "tier": "valid"}
+    assert dumped == {"domain": "d", "sans": ["d"], "issuer": "CA", "expires": "Jan 1 00:00:00 2030 GMT", "days_left": 200,
+                      "tier": "valid"}
 
 
 def test_a_null_gluetun_port_is_saved_as_written():

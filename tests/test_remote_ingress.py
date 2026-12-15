@@ -16,8 +16,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from config_io import validate_config_text
 from planet_express.application import remote_ingress as ri
+from planet_express.core.config_io import validate_config_text
 
 API = "http://127.0.0.1:8079"
 # Unraid's `homepage` container, as read live on 2026-11-13.
@@ -280,8 +280,8 @@ def test_ingress_is_off_by_default_needs_a_directory_and_talks_to_loopback_only(
 def test_the_hosts_page_shows_each_hosts_routes_and_what_was_not_routed(tmp_path):
     from test_fleet_ssh import _hosts_page, _record
 
-    from config_schema import HostEntry, MultiHostConfig
     from planet_express.application.multi_host import Fleet
+    from planet_express.core.config_schema import HostEntry, MultiHostConfig
     (tmp_path / "hosts.json").write_text(json.dumps({"hosts": [{**_record(990.0), "ssh": "unraid", "name": "UNRAID"}]}))
     (tmp_path / "remote_routes.json").write_text(json.dumps({
         "routes": [{"host": "unraid", "container": "homepage", "router": "pe-unraid--homepage--app", "hosts": ["app.casaalmida.com"],
@@ -461,7 +461,7 @@ def test_every_page_of_traefiks_api_is_read(monkeypatch):
 
 
 def test_the_overview_line_does_not_say_of_these_when_this_hosts_count_is_not_shown():
-    import dashboard_data
+    from planet_express.web import dashboard_data
     remote = {"hosts": 3, "unknown": 0, "containers": 15, "problems": 0, "cells": []}
     assert dashboard_data.remote_hosts_line(remote, summed=False) == "15 on 3 other hosts"
 
@@ -479,8 +479,8 @@ def test_removing_the_file_is_retried_while_the_host_is_busy(tmp_path):
 def test_the_retire_runs_when_ingress_is_off_or_no_docker_host_is_left():
     import inspect
 
-    import casa_farnsworth
-    src = inspect.getsource(casa_farnsworth)
+    from planet_express.agents import farnsworth
+    src = inspect.getsource(farnsworth)
     assert "ingress_runs = config.MULTI_HOST.ingress.enabled and any(e.ssh and e.docker" in src
     assert "if config.MULTI_HOST.ingress.directory and not ingress_runs:" in src and "retire_until_done" in src
 
@@ -520,14 +520,14 @@ def test_compose_and_other_non_traefik_labels_are_not_reported_as_unforwarded():
 
 
 def test_the_network_tab_shows_pes_routes_as_the_app_on_its_host():
-    import casa_scruffy_net
-    zones = casa_scruffy_net.group_routers([
+    from planet_express.web import scruffy_net
+    zones = scruffy_net.group_routers([
         {"name": "pe-casalab--CASA4K_RADARR--radarr4k@file", "rule": "Host(`radarr4k.casalan.com`)", "status": "enabled"},
         {"name": "pe-casalab--CASA4K_SABNZBD--sabnzbd4k@file", "rule": "Host(`sabnzbd4k.casalan.com`)", "status": "disabled"},
         {"name": "solar@file", "rule": "Host(`solar.casalan.com`)", "status": "enabled"}])
     remote = {"pe-casalab--CASA4K_RADARR--radarr4k": {"host": "casalab", "container": "CASA4K_RADARR", "label": "radarr4k"},
               "pe-casalab--CASA4K_SABNZBD--sabnzbd4k": {"host": "casalab", "container": "CASA4K_SABNZBD", "label": "sabnzbd4k"}}
-    casa_scruffy_net.name_remote_pills(zones, remote, {"casalab": "CASALAB"}, hosts_href="/hosts")
+    scruffy_net.name_remote_pills(zones, remote, {"casalab": "CASALAB"}, hosts_href="/hosts")
     pills = {p["raw"]: p for z in zones["zones"] for p in z["items"]}
     radarr = pills["pe-casalab--CASA4K_RADARR--radarr4k@file"]
     assert (radarr["name"], radarr["tag"]) == ("radarr4k", "CASALAB") and "casa4k_radarr" in radarr["filter_text"]
@@ -537,12 +537,12 @@ def test_the_network_tab_shows_pes_routes_as_the_app_on_its_host():
 
 
 def test_a_route_record_that_is_not_an_object_is_ignored_not_a_crash(tmp_path, monkeypatch):
-    import casa_scruffy
-    import config
     from planet_express.application.multi_host import load_routes_file
+    from planet_express.core import config
+    from planet_express.web import scruffy
     for text in ("[]", "null", "5"):
         (tmp_path / "remote_routes.json").write_text(text)
         assert load_routes_file(tmp_path / "remote_routes.json") == {}
         monkeypatch.setattr(config, "STATE_DIR", tmp_path)
         monkeypatch.setattr(config.MULTI_HOST.ingress, "enabled", True)
-        assert casa_scruffy._remote_routes() == {}
+        assert scruffy._remote_routes() == {}

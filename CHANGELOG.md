@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-15
+
+5.0 removes the compatibility names 4.7 to 4.9 kept alive (docs/designs/v5.0-remove-the-compatibility-names.md). Nothing a
+4.9-or-later install runs changes; anything that still imports or runs an old top-level name stops working.
+
+### Removed
+- **The 20 top-level compatibility files.** Import or run each by its package name:
+
+  | removed | use |
+  |---|---|
+  | `casa_amy`, `casa_bender`, `casa_boot`, `casa_farnsworth`, `casa_fry`, `casa_hermes`, `casa_leela`, `casa_stackctl`, `casa_zoidberg` | `planet_express.agents.<name>` (`amy`, `bender`, …); run the agents as `venv/bin/pe-<name>` or `python -m planet_express <name>` |
+  | `casa_scruffy`, `casa_scruffy_net`, `dashboard_data` | `planet_express.web.scruffy`, `.scruffy_net`, `.dashboard_data`; gunicorn `planet_express.web.scruffy:create_app()` |
+  | `casa_llm`, `notifier`, `telegram_client` | `planet_express.integrations.llm`, `.notifier`, `.telegram_client` |
+  | `config`, `config_io`, `config_schema`, `state_models` | `planet_express.core.<name>` |
+  | `web_auth` | `planet_express.application.web_auth` |
+
+  A unit rendered before 4.9 runs one of these files and fails the next time it starts; see Added.
+- **`requirements.txt`.** `requirements.lock` replaced it in 4.14 (`scripts/install_deps.sh venv/bin/python`).
+- **The old cert field names.** Leela writes `days_left` and `tier` only, not `days_remaining` and `status` as well. A scan
+  saved before 5.0 still reads: the old names map to the new ones on load (the new name wins when a row has both), and the
+  row saves with the new names only. The incident detail key `days_remaining` is unchanged.
+- **Two branches nothing reaches any more:** the exemption that let a mission baseline saved before 4.6 ignore every fresh
+  cert error, and the dashboard's "unknown (pre-upgrade scan)" timer state for a backup job scanned before its timer was
+  recorded (a job with no next run is now simply not armed, and shows stale).
+
+### Added
+- **The units check.** `python -m planet_express units` reads the casa-planetexpress, casa-dashboard and casa-stacks units,
+  their drop-ins and the MOS init scripts, names any line that still runs a removed file, and exits 1. Core runs the same
+  check at start-up: it logs an error and sends one Telegram alert, and never refuses to start. casa-stacks runs only at
+  boot, so without this a stale unit would show only as stacks not starting after the next reboot.
+- A guard test: no tracked script, unit template, test or doc command imports or runs a removed name (history excepted).
+
+### Upgrading
+- Before checking out 5.0, check that no open mission was created before 2026-12-09 and no plan is waiting for approval
+  (both would carry state from before the names changed). After the checkout, run `venv/bin/python -m planet_express units`
+  and fix anything it names before restarting. Rolling back to 4.14.0 needs nothing extra: 4.14 reads both cert names.
+
 ## [4.14.0] - 2026-12-15
 
 A locked, hashed install: every dependency change is now a PE release (docs/designs/v4.14-locked-install.md).

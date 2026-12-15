@@ -12,9 +12,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_bender as bender
-import config
+from planet_express.agents import bender
 from planet_express.application.command_service import CommandService
+from planet_express.core import config
 from planet_express.core.store import Store
 from planet_express.execution import actions, engine, runbook as runbooks
 from tests.binding_fakes import FakeBinder
@@ -536,8 +536,8 @@ def test_container_only_steps_inspect_the_container_once(svc):
 def test_a_non_operator_run_is_refused_at_reservation_when_the_target_is_cooling_down(svc, monkeypatch):
     """Two different plans can each hold a card for the same target, so the limits are re-checked
     atomically where the attempts are reserved (Codex, T41)."""
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=3))
     first = execution(svc)
@@ -552,8 +552,8 @@ def test_a_non_operator_run_is_refused_at_reservation_when_the_target_is_cooling
 
 
 def test_an_operator_run_still_reserves_without_a_cap(svc, monkeypatch):
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=1))
     for _ in range(3):
@@ -563,8 +563,8 @@ def test_an_operator_run_still_reserves_without_a_cap(svc, monkeypatch):
 
 
 def test_a_reservation_refusal_blames_the_step_whose_target_is_at_its_limit(svc, monkeypatch):
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=3))
     first = execution(svc)

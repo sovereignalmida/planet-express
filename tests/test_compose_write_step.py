@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import config
+from planet_express.core import config
 from planet_express.core.store import Store
 from planet_express.execution import compose_files as cf, engine, runbook as runbooks
 
@@ -190,8 +190,8 @@ def test_a_compose_write_is_not_counted_by_the_attempt_limits(host, svc, monkeyp
     """T24's cooldown damps an agent repeating a mutation; a compare-and-swap write is neither
     repeatable (its expectation no longer holds) nor automatic, and counting it only blocked a
     second legitimate edit of the same stack (found in the T43 VM rehearsal)."""
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=1))
     stack_file(host)

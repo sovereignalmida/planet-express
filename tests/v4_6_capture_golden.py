@@ -17,7 +17,7 @@ os.environ.setdefault("CASA_CONFIG", str(HERE.parent / "config.example.yaml"))
 
 from v4_6_scans import outputs, scans
 
-from state_models import MonitorSnapshot
+from planet_express.core.state_models import MonitorSnapshot
 
 
 def main() -> None:

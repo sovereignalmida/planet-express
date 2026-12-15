@@ -1,5 +1,5 @@
 """
-casa_bender.py — Bender: Action Executor
+planet_express/agents/bender.py — Bender: Action Executor
 "I'm Bender, baby! Please insert girder. ...I mean, please insert command."
 
 Executes approved plans from Farnsworth, step by step.
@@ -7,8 +7,8 @@ Streams per-step status to Telegram. Stops immediately on failure.
 Never executes unapproved commands. Never runs in parallel.
 
 Usage:
-    python casa_bender.py <plan.json>     # execute a plan JSON file
-    python casa_bender.py --rollback <plan.json>  # run rollback steps
+    pe-bender <plan.json>               # execute a plan JSON file
+    pe-bender --rollback <plan.json>    # run rollback steps
 """
 
 import argparse
@@ -361,7 +361,7 @@ def _log_step(plan_id: str, step: dict, exit_code: int, stdout: str, stderr: str
 
 
 # ── Read-only diagnostics (pre-planning) ──────────────────────────────────────
-# Called by Farnsworth's diagnostic tool loop (casa_farnsworth.py) *before* a plan
+# Called by Farnsworth's diagnostic tool loop (farnsworth.py) *before* a plan
 # is written, so plans can be based on real state (e.g. "is gluetun's forward
 # actually dead, or just out of sync") instead of a worst-case guess. Fail closed
 # on an allowlist of read-only command prefixes -- the inverse of _safety_check's
@@ -667,7 +667,7 @@ def read_service_block(stack_name: str, service_key: str) -> tuple[str, str] | N
 
 # ── CLI entry point ───────────────────────────────────────────────────────────
 def main() -> None:
-    """The command-line entry point (moved here from the `__main__` block in 4.8). The top-level `casa_bender.py` runs it."""
+    """The command-line entry point (moved here from the `__main__` block in 4.8). The `pe-bender` console script runs it."""
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 
     parser = argparse.ArgumentParser(description="Bender — Planet Express executor")

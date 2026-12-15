@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))  # run alone, too
 
-import config
+from planet_express.core import config
 from planet_express.core.redact import MAX_REDACT_CHARS, REDACTED, redact
 
 

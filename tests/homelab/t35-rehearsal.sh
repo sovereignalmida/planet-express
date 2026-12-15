@@ -44,7 +44,7 @@ trap cleanup EXIT
 cd "$REPO"
 "$PY" - <<'PY'
 from scripts import dashboard_operators as ops
-import web_auth
+from planet_express.application import web_auth
 text = ops._read_env()
 values = ops.parse_env(text)
 for name in list(ops.list_operators(values)):
@@ -66,7 +66,7 @@ login() {
     # Always start in a fresh step: an earlier run may have used this one for operator t35.
     step=$(( $(date +%s) / 30 ))
     until [[ $(( $(date +%s) / 30 )) -gt $step ]]; do sleep 1; done
-    code=$("$PY" -c 'import time,web_auth; print(web_auth.totp_at(open("/tmp/t35/secret").read(), int(time.time() // 30)))')
+    code=$("$PY" -c 'import time; from planet_express.application import web_auth; print(web_auth.totp_at(open("/tmp/t35/secret").read(), int(time.time() // 30)))')
     status=$(curl -sS -o /dev/null -w '%{http_code}' -b "$T/cookies" -c "$T/cookies" \
         --data-urlencode "csrf_token=$csrf" --data-urlencode "passphrase=$PASS" \
         --data-urlencode "code=$code" --data-urlencode 'trust=on' "$BASE/login")
@@ -168,7 +168,8 @@ curl -fsS -b "$T/cookies" "$BASE/api/config" -o /dev/null && echo "  dashboard s
 getfacl -p "$CONFIG" 2>/dev/null | grep -q '^user:planetexpress-web:r' && echo "  dashboard read ACL survived the atomic replace"
 stat -c '  %U:%G %a %n' "$CONFIG"
 sudo env CASA_CONFIG="$CONFIG" PYTHONPATH="$REPO" "$PY" - <<'PY'
-import sqlite3, config, json
+import sqlite3, json
+from planet_express.core import config
 c = sqlite3.connect(f"file:{config.ACTIONS_DB}?mode=ro", uri=True)
 for kind, payload in c.execute("select kind, payload from events where kind like 'config.%' order by ts desc limit 6"):
     print("  event", kind, json.loads(payload).get("status", ""), json.loads(payload).get("changed_fields"))

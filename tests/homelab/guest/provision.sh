@@ -3,7 +3,7 @@
 #
 # Shapes the guest like the live host so a 1.x install behaves the way it does there:
 #   - fixture compose stacks under /home/casaroot/stacks
-#   - host-shaped stubs at the exact paths casa_leela.py reads (gluetun .env, Traefik
+#   - host-shaped stubs at the exact paths leela.py reads (gluetun .env, Traefik
 #     dynamic config + certs, one of them expiring soon)
 #   - daily/weekly borg oneshot services + timers with the live unit names
 #   - a casa-mounts readiness gate (wired into casa-stacks by post-deploy.sh)
@@ -34,11 +34,11 @@ for stack in "$HOMELAB"/stacks/*/; do
     install -m 644 -o $OPS -g $OPS "$stack/docker-compose.yml" "$HOME_DIR/stacks/$name/docker-compose.yml"
 done
 
-step "gluetun env stub (casa_leela.py GLUETUN_ENV_FILE)"
+step "gluetun env stub (leela.py GLUETUN_ENV_FILE)"
 install -d -o $OPS -g $OPS "$HOME_DIR/stacks/network"
 install -m 600 -o $OPS -g $OPS "$STUBS/stacks/network/.env" "$HOME_DIR/stacks/network/.env"
 
-step "Traefik file-provider stubs (casa_leela.py _TRAEFIK_DYNAMIC_DIR / _TRAEFIK_CERTS_HOST_DIR)"
+step "Traefik file-provider stubs (leela.py _TRAEFIK_DYNAMIC_DIR / _TRAEFIK_CERTS_HOST_DIR)"
 PROXY=$HOME_DIR/apps/network/proxy
 install -d -o $OPS -g $OPS "$PROXY/dynamic" "$PROXY/certs"
 install -m 644 -o $OPS -g $OPS "$STUBS/apps/network/proxy/dynamic/certs.yml" "$PROXY/dynamic/certs.yml"

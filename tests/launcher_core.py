@@ -150,10 +150,10 @@ class CoreOps:
         import time
         from pathlib import Path as P
 
-        from config_schema import MissionConsoleConfig
         from planet_express.console.runtime import ConsoleRuntime
         from planet_express.console.service import ConsoleService
         from planet_express.console.store import ConsoleStore
+        from planet_express.core.config_schema import MissionConsoleConfig
         from planet_express.core.store import Store
         from planet_express.missions.grants import build_session_env
         from planet_express.missions.model_broker import BrokerLimits, ModelBroker

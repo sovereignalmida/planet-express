@@ -1,5 +1,5 @@
 """
-casa_stackctl.py — manual stack up/down/mount control.
+planet_express/agents/stackctl.py — manual stack up/down/mount control.
 
 Library functions used both by this file's CLI and by Farnsworth's Telegram
 /up, /down, /stacks, /mounts commands — one code path, not two copies of the
@@ -8,7 +8,7 @@ same docker compose logic.
 Uses provider-based stack orchestration (SystemdStackOrchestrator for systemd
 systems, MosStackOrchestrator for MOS/sysvinit). Same UX, different backends.
 
-Companion to casa_boot.py, which only ever brings everything up once at boot
+Companion to boot.py, which only ever brings everything up once at boot
 time, gated on mount readiness. This is for ad-hoc operator use: bring one
 stack down for maintenance, bring it back up, or take everything down (e.g.
 a NAS outage) without cd-ing into each stacks/<name>/ directory by hand.
@@ -21,10 +21,10 @@ manual `docker compose up`, a stale process), which is exactly what happened
 2026-07-07 with the `ai` stack.
 
 CLI usage:
-    python casa_stackctl.py list
-    python casa_stackctl.py up <stack>|--all
-    python casa_stackctl.py down <stack>|--all
-    python casa_stackctl.py mounts
+    pe-stackctl list
+    pe-stackctl up <stack>|--all
+    pe-stackctl down <stack>|--all
+    pe-stackctl mounts
 """
 
 import argparse

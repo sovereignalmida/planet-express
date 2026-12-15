@@ -98,6 +98,6 @@ def test_one_live_session_index_exists(tmp_path):
 
 
 def test_missions_disabled_by_default():
-    from config_schema import MissionsConfig, PlanetExpressConfig
+    from planet_express.core.config_schema import MissionsConfig, PlanetExpressConfig
     assert MissionsConfig().enabled is False
     assert PlanetExpressConfig(stacks_root="/srv/stacks").missions.enabled is False

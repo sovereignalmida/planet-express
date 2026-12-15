@@ -442,7 +442,7 @@ class Rig:
         import threading
         from types import SimpleNamespace
 
-        from config_schema import MissionsConfig
+        from planet_express.core.config_schema import MissionsConfig
         from planet_express.core.store import Store, write_snapshot_marker
         from planet_express.missions.adapters.command import CommandRuntime
         from planet_express.missions.approval_flow import ApprovalFlow

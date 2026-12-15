@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import web_auth
+from planet_express.application import web_auth
 from scripts import dashboard_operators as operators
 
 SECRET = web_auth.new_totp_secret()

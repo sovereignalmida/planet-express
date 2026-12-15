@@ -21,8 +21,6 @@ from test_fleet_ssh import (
     _record,
 )
 
-import dashboard_data
-from config_schema import HostEntry, MultiHostConfig
 from planet_express.application import fleet_collector as fc
 from planet_express.application.multi_host import (
     Fleet,
@@ -30,7 +28,9 @@ from planet_express.application.multi_host import (
     remote_stacks,
     ssh_card,
 )
+from planet_express.core.config_schema import HostEntry, MultiHostConfig
 from planet_express.integrations import ssh_hosts
+from planet_express.web import dashboard_data
 
 
 def test_a_host_without_docker_says_what_it_is_from_the_metrics_read():

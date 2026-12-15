@@ -14,7 +14,7 @@ from missions_helpers import make_store
 from scan_helpers import as_scan
 from verify_fakes import snapshot
 
-from config_schema import MissionsConfig
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.missions.assembly import (
     RepairWiring,
     build_approval_flow,
@@ -157,7 +157,7 @@ def test_the_brokered_write_gate_opens_only_for_an_executing_approved_repair_mis
 
 
 def test_the_daemon_helper_builds_the_wiring_only_when_missions_are_enabled(monkeypatch, tmp_path):
-    import casa_farnsworth as farnsworth
+    from planet_express.agents import farnsworth
     monkeypatch.setattr(farnsworth.config, "MISSIONS_ENABLED", False)
     assert farnsworth._repair_wiring() is None
     monkeypatch.setattr(farnsworth.config, "MISSIONS_ENABLED", True)

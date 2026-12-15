@@ -23,11 +23,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import config
-from notifier import FakeNotifier
 from planet_express.application.command_service import CommandService
+from planet_express.core import config
 from planet_express.core.store import Store
 from planet_express.execution import actions, engine, runbook as runbooks
+from planet_express.integrations.notifier import FakeNotifier
 
 
 class State:  # stands in for PipelineState: this process is the only mutator while core is stopped

@@ -22,13 +22,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import casa_farnsworth as fw
-import config
-from notifier import FakeNotifier
+from planet_express.agents import farnsworth as fw
 from planet_express.application import planner
 from planet_express.application.command_service import CommandService
+from planet_express.core import config
 from planet_express.core.store import Store
 from planet_express.execution import engine
+from planet_express.integrations.notifier import FakeNotifier
 
 FINDINGS = {"findings": [{"id": "f1", "severity": "HIGH", "resource": "fixture-unhealthy",
                           "description": "unhealthy/web has been unhealthy for 20 minutes"}]}

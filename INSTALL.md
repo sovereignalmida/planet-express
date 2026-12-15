@@ -108,7 +108,7 @@ bash deploy.sh
    agent) and `systemd/casa-stacks.service.template` (boot-time `docker compose up -d` for
    every discovered stack) with your install path/user/config location, installs them under
    `/etc/systemd/system/`. Also prompts for a dashboard port and, if you opt in, renders
-   `systemd/casa-dashboard.service.template` (the read-only web dashboard, `casa_scruffy.py`)
+   `systemd/casa-dashboard.service.template` (the read-only web dashboard, `planet_express/web/scruffy.py`)
    the same way.
 7. **Smoke test** — runs Leela (the monitor) once in status mode against your new config, so
    you see real container counts before anything is enabled.
@@ -512,8 +512,12 @@ start-up, as a warning when the venv does not match.
 **Dependencies change only in a release (4.14).** `pyproject.toml` says what PE can work with; `requirements.lock` says what
 it runs with, and every host, CI and the dev box install that lock. Upgrading a dependency means a new PE release
 (`scripts/lock.sh --upgrade` or `--upgrade-package NAME`, the full suite, a CHANGELOG entry listing the changes). From 4.9 the units run the venv's `pe-*` commands
-(`ExecStart=.../venv/bin/pe-farnsworth`); units rendered before 4.9 run the old `casa_*.py` names, which keep working
-until v5. Rerun `deploy.sh` to move them to the new commands.
+(`ExecStart=.../venv/bin/pe-farnsworth`). Units rendered before 4.9 run the old `casa_*.py` names, and **5.0 removed
+those files**: such a unit fails the next time it starts (casa-stacks, which runs `casa_boot.py`, at the next boot). Before
+moving to 5.0, run `venv/bin/python -m planet_express units` on the 5.0 checkout: it names any unit, drop-in or init script
+that still runs a removed file and exits 1. Rerun `deploy.sh` and answer y when it asks to overwrite casa-stacks (it warns
+if you keep a stale one), or edit the `ExecStart` line to the `pe-*` command (`systemctl edit` with an `ExecStart=` reset
+works too) and `sudo systemctl daemon-reload`. Core runs the same check at start-up, logs an error and sends one Telegram alert.
 
 **After an OS upgrade that changes Python** (Ubuntu 24.04 to 26.04 replaces 3.12 with 3.14), the venv still points at the
 old interpreter and stops working. Rebuild it as the core user, with both units stopped, before the reboot if you can:

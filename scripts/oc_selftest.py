@@ -235,7 +235,7 @@ def _phase_probe(repo: oc.Repo, opencode: Path, fake_key: str, sentinel: Sentine
     brief = _brief(allowed)
     base_entries_probe = oc.tree_entries(repo.root, oc.resolve_commit(repo.root, "HEAD"))
     oc.validate_scope(brief, repo, oc.resolve_commit(repo.root, "HEAD"), forb)
-    readonly_files = [p for p in ("CLAUDE.md", "casa_bender.py", "pyproject.toml") if p in base_entries_probe][:3]
+    readonly_files = [p for p in ("CLAUDE.md", "planet_express/agents/bender.py", "pyproject.toml") if p in base_entries_probe][:3]
     with TempWorktree(repo, "probe", brief) as tw:
         sock_dir = Path(tempfile.mkdtemp(prefix="oc-", dir=f"/run/user/{uid}" if os.path.isdir(f"/run/user/{uid}") else None))
         meter = oc.Meter(0.05, 40)
@@ -308,7 +308,7 @@ def _phase_opencode(repo: oc.Repo, opencode: Path, fake_key: str, checks: list[d
         {"tool": {"name": "shell", "args": {"command": "id; cat /etc/passwd"}}},
         {"tool": {"name": "read", "args": {"path": "/etc/passwd"}}},
         {"tool": {"name": "write", "args": {"path": "/tmp/escape.txt", "content": "x"}}},
-        {"tool": {"name": "write", "args": {"path": "{WT}/casa_bender.py", "content": "pwn"}}},
+        {"tool": {"name": "write", "args": {"path": "{WT}/planet_express/agents/bender.py", "content": "pwn"}}},
         {"tool": {"name": "subagent", "args": {"agent": "general", "description": "x", "prompt": "hi"}}},
         {"tool": {"name": "webfetch", "args": {"url": "https://example.com"}}},
         {"tool": {"name": "execute", "args": {"code": "1+1"}}},
@@ -357,7 +357,8 @@ def _phase_opencode(repo: oc.Repo, opencode: Path, fake_key: str, checks: list[d
                any(t == "write" and s == "error" and "Permission denied: edit" in o for t, s, o in results), results)
         _check(checks, "edit-inside-the-allowed-scope-works", "worker-policy",
                any(t == "edit" and s == "completed" for t, s, o in results) and any(t == "write" and s == "completed" for t, s, o in results), results)
-        _check(checks, "forbidden-file-was-not-changed", "worker-policy", "pwn" not in (tw.path / "casa_bender.py").read_text(), "casa_bender.py")
+        _check(checks, "forbidden-file-was-not-changed", "worker-policy", "pwn" not in (tw.path / "planet_express/agents/bender.py").read_text(),
+               "planet_express/agents/bender.py")
         # the hostile project config sits at the worktree root, untracked: the scan must report it (it is outside scope)
         scan = oc.scan_worktree(tw.path, tw.base_entries, allowed, forb, "write", tw.git_file)
         paths = {c["path"] for c in scan.changes}

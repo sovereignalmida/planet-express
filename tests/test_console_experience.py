@@ -3,7 +3,7 @@ in the footer, and a typed "confirm" went to the agent (that one is tests/js/con
 import pytest
 from test_console_confirm import Rig
 
-import casa_farnsworth as fw
+from planet_express.agents import farnsworth as fw
 from planet_express.console import execution as ex_mod
 from planet_express.missions.approval_flow import plain_error
 from planet_express.missions.models import Grant

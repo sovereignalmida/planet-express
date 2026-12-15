@@ -1,5 +1,8 @@
 # Phase 4: Planet Express on MOS — Complete Deployment Guide
 
+> **v3 history.** This records how a v3 deployment was done. Its commands name the top-level `casa_*.py` and `config`
+> modules that 5.0 removed; they do not work on a current checkout. Install with [INSTALL.md](../INSTALL.md) instead.
+
 **Status:** ✅ Successfully deployed and validated on MOS VM (2026-10-06)
 
 This guide documents the exact steps to deploy v3 Planet Express on a MOS/Devuan (sysvinit) system. All steps have been validated on a real MOS test VM.

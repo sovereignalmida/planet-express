@@ -33,7 +33,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from config_schema import PlanetExpressConfig, SudoAllowlist
+from planet_express.core.config_schema import PlanetExpressConfig, SudoAllowlist
 
 
 def _path_completer(text: str, state: int):
@@ -109,7 +109,7 @@ def _sudoers_escape(text: str) -> str:
 
 def _sudoers_command(provider: str, action: str, unit: str) -> str:
     """The two command families a grant can render as -- argument order reverses between
-    them, this isn't a renamed copy. "systemd" matches casa_bender.py's
+    them, this isn't a renamed copy. "systemd" matches bender.py's
     _SUDO_SYSTEMCTL_RE (`sudo systemctl <action> <unit>`); "mos" matches
     _SUDO_SERVICE_RE (`sudo service <unit> <action>`), for a Devuan/sysvinit MOS host."""
     if provider == "mos":
@@ -121,7 +121,7 @@ def generate_sudoers_snippet(
     run_user: str, allowlist: SudoAllowlist, discovered_units: list[str] = (), provider: str = "systemd"
 ) -> str:
     """Render a sudoers.d NOPASSWD grant matching a SudoAllowlist -- as closely as
-    sudoers syntax allows -- to what casa_bender.py's _check_sudo_allowlist() actually
+    sudoers syntax allows -- to what bender.py's _check_sudo_allowlist() actually
     enforces for this install's configured `host_control_provider` ("systemd" or "mos").
 
     Glob grants are deliberately NOT written into sudoers as a literal wildcard (e.g.
@@ -132,7 +132,7 @@ def generate_sudoers_snippet(
     "*.mount". Instead, each glob is expanded here against discovered_units (real unit
     names -- systemd units, or /etc/init.d/* script names under "mos" -- found on the
     host at generation time) into one exact-unit rule per match -- narrower than the
-    code-level allowlist (which still uses fnmatch safely, since casa_bender.py's regex
+    code-level allowlist (which still uses fnmatch safely, since bender.py's regex
     guarantees the unit name it checks against a glob can never contain whitespace), but
     that asymmetry is the safe direction: re-run the wizard if a new unit should be
     covered, rather than have the OS grant silently cover more than what was declared.
@@ -142,7 +142,7 @@ def generate_sudoers_snippet(
     warning) rather than escaped and emitted -- `_sudoers_escape()` only escapes sudoers
     metacharacters (',', ':', '=', '\\'), not whitespace, and a space in a rendered
     `/usr/sbin/service <unit> <action>` command shifts argument positions rather than
-    being a safely-quoted literal. `casa_bender.py`'s own `_SUDO_SERVICE_RE` would never
+    being a safely-quoted literal. `bender.py`'s own `_SUDO_SERVICE_RE` would never
     match such a unit anyway (an independent Codex review flagged this: a hand-edited
     config.yaml, or a stray executable file under /etc/init.d/, could otherwise produce a
     sudoers rule that grants something other than what was declared)."""
@@ -328,7 +328,7 @@ def _mount_where(unit: str) -> str:
 
 VALID_ACTIONS = ("start", "stop", "restart")
 
-# Same character class casa_bender.py's _SUDO_SYSTEMCTL_RE enforces for a unit name --
+# Same character class bender.py's _SUDO_SYSTEMCTL_RE enforces for a unit name --
 # single source of truth for "what's a safe unit name to interpolate into a sudo
 # command." An independent Codex review found the unit-name prompt had *no* validation
 # at all: the raw string went straight into a sudoers NOPASSWD rule, so entering
@@ -339,7 +339,7 @@ VALID_ACTIONS = ("start", "stop", "restart")
 _UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9_.@:-]+$")
 
 # The narrower charset real /etc/init.d/* script names actually use (no '.', '@', ':' --
-# those are systemd-unit conventions) -- matches casa_bender.py's _SUDO_SERVICE_RE.
+# those are systemd-unit conventions) -- matches bender.py's _SUDO_SERVICE_RE.
 _MOS_UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # Requires at least two labels (rejects a bare TLD like "com", which would make every
@@ -357,7 +357,7 @@ _DOMAIN_RE = re.compile(
 def _prompt_domain(text: str, default: str) -> str:
     while True:
         value = _prompt(text, default).strip().lower()
-        # casa_farnsworth.py's /install command checks the FULL requested hostname
+        # farnsworth.py's /install command checks the FULL requested hostname
         # (shortest case: a 1-char label + "." + this domain) against a 253-char cap, not
         # this domain alone -- capping at 251 here (253 minus "x.") guarantees at least
         # one single-char label always fits, rather than accepting a value up to 253 that
@@ -394,7 +394,7 @@ def _prompt_unit_name(text: str, provider: str = "systemd") -> str:
         if not unit or pattern.match(unit):
             return unit
         print(f"  Invalid unit name {unit!r} -- must match {pattern.pattern} "
-              f"(same character set casa_bender.py itself enforces for a sudo target). "
+              f"(same character set bender.py itself enforces for a sudo target). "
               f"Try again.")
 
 
@@ -453,7 +453,7 @@ def _collect_mounts() -> dict:
             if not path:
                 break
             # An independent Codex review found this stored '~/...' input literally:
-            # casa_leela.py's mount check calls os.listdir() directly on this string,
+            # leela.py's mount check calls os.listdir() directly on this string,
             # and unlike a shell, os.listdir() never expands '~' -- a real, working
             # mount typed as "~/nas" would be reported unreachable (false positive).
             expanded = os.path.expanduser(path)

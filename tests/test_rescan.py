@@ -9,9 +9,9 @@ from scan_helpers import as_scan
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_farnsworth as fw
-from notifier import FakeNotifier
-from state_models import DiskRow
+from planet_express.agents import farnsworth as fw
+from planet_express.core.state_models import DiskRow
+from planet_express.integrations.notifier import FakeNotifier
 
 
 @pytest.fixture(autouse=True)

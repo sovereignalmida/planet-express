@@ -258,8 +258,8 @@ def test_a_gate_that_returns_someone_elses_authorization_is_not_trusted(served):
 
 
 def test_t24_limits_still_count_a_mission_step(served, monkeypatch):
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY", AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=3))
     env = served
     first = env.service.run_mission_runbook(healthy_restart(env), mission_id=env.mission.id, session_id=env.session, gate=env.gate)

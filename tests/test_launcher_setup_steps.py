@@ -571,7 +571,7 @@ def test_a_helper_path_with_sudoers_metacharacters_blocks_the_sudoers_step(tmp_p
 def test_the_helper_and_core_copies_of_the_conf_path_agree_and_sit_in_a_directory_of_their_own():
     assert load_helper().CONF_PATH == CONF_PATH == "/etc/planetexpress-launch/launch.conf"
     assert os.path.dirname(CONF_PATH) != "/etc/planetexpress" and os.path.dirname(CONF_PATH) != "/etc"
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     assert MissionsConfig().launch_conf == CONF_PATH
 
 

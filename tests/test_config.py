@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import config_io
-from config_io import (
+from planet_express.core import config_io
+from planet_express.core.config_io import (
     ConfigError,
     load_config_file,
     validate_config_text,
@@ -104,7 +104,7 @@ def test_load_errors(tmp_path, content):
     (None, 'Config file not found:'), ('[]', 'Invalid config at'),
 ])
 def test_runtime_load_errors(tmp_path, monkeypatch, content, message):
-    import config
+    from planet_express.core import config
     path = tmp_path / 'config.yaml'
     if content is not None:
         path.write_text(content)
@@ -116,8 +116,9 @@ def test_runtime_load_errors(tmp_path, monkeypatch, content, message):
 def test_import_without_config(tmp_path):
     result = subprocess.run(
         [sys.executable, '-c',
-         ('import sys, config_io; assert "config" not in sys.modules; '
-         'assert config_io.validate_config_text("stacks_root: /srv")[1] == []')],
+         ('import sys; from planet_express.core import config_io; '
+          'assert "planet_express.core.config" not in sys.modules; '
+          'assert config_io.validate_config_text("stacks_root: /srv")[1] == []')],
         cwd=ROOT, env={**os.environ, 'CASA_CONFIG': str(tmp_path / 'missing')},
         capture_output=True, text=True, check=False,
     )
@@ -173,7 +174,7 @@ def test_failure_to_copy_an_existing_acl_leaves_the_config_intact(tmp_path, monk
 
 
 def test_autonomy_defaults():
-    from config_schema import PlanetExpressConfig
+    from planet_express.core.config_schema import PlanetExpressConfig
 
     autonomy = PlanetExpressConfig(stacks_root='/srv').autonomy
     assert autonomy.model_dump() == {
@@ -189,7 +190,7 @@ def test_autonomy_defaults():
     assert autonomy.direct_risks_for('dashboard-direct') == ['R1', 'R2', 'R3']
     assert autonomy.direct_risks_for('telegram-direct') == ['R1']
     # The shared list governs the surfaces with no default of their own -- Telegram today.
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
     assert AutonomyConfig(direct_request_risks=[]).direct_risks_for('telegram-direct') == []
     # Changing what the dashboard may reach is written down per origin, so a config diff can
     # see it. See test_two_configs_that_dump_alike_grant_alike for why that matters.
@@ -208,14 +209,14 @@ def test_autonomy_defaults():
 def test_invalid_autonomy(settings):
     from pydantic import ValidationError
 
-    from config_schema import PlanetExpressConfig
+    from planet_express.core.config_schema import PlanetExpressConfig
 
     with pytest.raises(ValidationError):
         PlanetExpressConfig(stacks_root='/srv', autonomy=settings)
 
 
 def test_backup_jobs_defaults():
-    from config_schema import PlanetExpressConfig
+    from planet_express.core.config_schema import PlanetExpressConfig
 
     assert PlanetExpressConfig(stacks_root='/srv').backup_jobs == ['daily', 'weekly']
 
@@ -237,7 +238,7 @@ def test_config_sha256_is_the_loaded_bytes(tmp_path, monkeypatch):
     # T35: the running process reports which config it loaded; the file may be newer.
     import hashlib
 
-    import config
+    from planet_express.core import config
     path = tmp_path / 'config.yaml'
     path.write_text('# a comment counts too\nstacks_root: /srv/stacks\n')
     monkeypatch.setattr(config, 'CONFIG_FILE', path)
@@ -312,7 +313,7 @@ def test_a_forbidden_risk_never_arrives_through_the_default_ceiling():
     a free pass -- otherwise forbidding R3 would forbid it everywhere except the one place
     nobody had to type.
     """
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
 
     strict = AutonomyConfig(forbidden_risks=["R3", "R4"])
     assert strict.direct_risks_for("dashboard-direct") == ["R1", "R2"]
@@ -333,7 +334,7 @@ def test_two_configs_that_dump_alike_grant_alike():
     """
     import yaml
 
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
 
     written = AutonomyConfig(**yaml.safe_load("direct_request_risks: [R1]"))
     defaulted = AutonomyConfig()
@@ -345,7 +346,7 @@ def test_two_configs_that_dump_alike_grant_alike():
 def test_lowering_the_dashboard_is_something_you_write_down():
     """The escape hatch, and it is value-visible: a config diff sees it, so it is lockable and
     needs the passphrase like any other autonomy change."""
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
 
     clamped = AutonomyConfig(direct_request_risks_by_origin={"dashboard-direct": ["R1"]})
     assert clamped.direct_risks_for("dashboard-direct") == ["R1"]
@@ -532,7 +533,7 @@ def test_multi_host_meaning_is_in_the_values_not_in_which_keys_exist():
     """
     import yaml
 
-    from config_schema import MultiHostConfig, PlanetExpressConfig
+    from planet_express.core.config_schema import MultiHostConfig, PlanetExpressConfig
 
     spelt_out = (
         'stacks_root: /srv\n'
@@ -587,7 +588,11 @@ def test_no_credential_is_a_multi_host_config_field():
     returns its full text over RPC. The other hosts are reached with SSH keys in Core's own
     ~/.ssh, never named here.
     """
-    from config_schema import HostEntry, MultiHostConfig, PlanetExpressConfig
+    from planet_express.core.config_schema import (
+        HostEntry,
+        MultiHostConfig,
+        PlanetExpressConfig,
+    )
 
     for model in (PlanetExpressConfig, MultiHostConfig, HostEntry):
         names = ' '.join(model.model_fields).lower()

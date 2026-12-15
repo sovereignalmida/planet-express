@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # vm.sh — run the Planet Express test homelab: a KVM guest shaped like the live host
-# (Ubuntu 24.04, user casaroot, the /home/casaroot paths casa_leela.py reads, borg timers,
+# (Ubuntu 24.04, user casaroot, the /home/casaroot paths leela.py reads, borg timers,
 # a casa-mounts gate). Plain qemu + user-mode networking: no libvirt, no bridge, no root.
 #
 #   ./vm.sh up          fetch + verify image (if needed), create disk, boot, wait for cloud-init

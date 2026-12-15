@@ -191,8 +191,8 @@ class SystemInfo(_Row):
 
 
 class BackupJob(_Row):
-    """One Borg job (casa_leela.check_backups), in systemd's own words. next_run and cadence_hours are absent from a scan
-    written before Leela recorded them, and the dashboard tells that apart, so they are saved only when set."""
+    """One Borg job (leela.check_backups), in systemd's own words. next_run and cadence_hours are saved only when set, so a
+    saved job keeps exactly the keys it was written with."""
     _OMIT_WHEN_DEFAULT = frozenset({"next_run", "cadence_hours"})
 
     state: str = "unknown"
@@ -217,11 +217,9 @@ CertTier = Literal["valid", "renew_soon", "expiring", "expired"]
 
 
 class CertRow(_Row):
-    """A cert Traefik serves (casa_leela._parse_cert_file). days_remaining and status are the pre-1r names of days_left and
-    tier, still written for older readers. Leela writes every key; a row from an older scan keeps only the keys it had, so the
-    template's own fallbacks (resolver "?", life_pct computed from days_left) still apply to it."""
-    _OMIT_WHEN_UNSET = frozenset({"sans", "resolver", "issuer", "expires", "days_left", "tier", "life_pct", "days_remaining",
-                                  "status"})
+    """A cert Traefik serves (leela._parse_cert_file). Leela writes every key; a row from an older scan keeps only the keys it
+    had, so the template's own fallbacks (resolver "?", life_pct computed from days_left) still apply to it."""
+    _OMIT_WHEN_UNSET = frozenset({"sans", "resolver", "issuer", "expires", "days_left", "tier", "life_pct"})
 
     domain: str
     sans: list[str] = []
@@ -231,21 +229,19 @@ class CertRow(_Row):
     days_left: int | None = None
     tier: CertTier | None = None
     life_pct: int = 0
-    days_remaining: int | None = None
-    status: CertTier | None = None
 
     @model_validator(mode="before")
     @classmethod
-    def _fill_one_name_from_the_other(cls, data):
-        """A row written before 1r has only days_remaining/status. Readers fall back from one name to the other with
-        .get(new, .get(old)), and a missing key saved as null would defeat that, so a missing name takes its partner's value
-        (Codex review, 4.5). Leela always writes both, so a current row is unchanged."""
-        if isinstance(data, dict):
+    def _read_the_old_names(cls, data):
+        """days_remaining and status are the pre-1r names of days_left and tier. Until 5.0 Leela wrote both; a saved scan or
+        a mission checkpoint from then still has them. Read one as the new name when the new one is missing, then drop it:
+        a row is never written with the old names again (5.0)."""
+        if isinstance(data, dict) and ("days_remaining" in data or "status" in data):
+            data = dict(data)
             for new_name, old_name in (("days_left", "days_remaining"), ("tier", "status")):
-                if new_name not in data and old_name in data:
-                    data = {**data, new_name: data[old_name]}
-                elif old_name not in data and new_name in data:
-                    data = {**data, old_name: data[new_name]}
+                if old_name in data:
+                    old_value = data.pop(old_name)
+                    data.setdefault(new_name, old_value)
         return data
 
 

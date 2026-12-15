@@ -45,8 +45,8 @@ manual pre-release check against a real host.
 ## Making a change
 
 - Keep specs small and independent rather than bundling unrelated changes into one PR.
-- If your change touches `casa_bender.py`'s safety checks, sudo/execution scope, or
-  `casa_farnsworth.py`'s planning/approval logic, read the second-review gate in `CLAUDE.md` first
+- If your change touches `planet_express/agents/bender.py`'s safety checks, sudo/execution scope, or
+  `planet_express/agents/farnsworth.py`'s planning/approval logic, read the second-review gate in `CLAUDE.md` first
   — it applies to contributions too, not just the maintainer's own work.
 - Add or update tests for any pure-logic change. If a change can only be verified against a real
   Docker/sudo environment, say so explicitly in the PR description rather than leaving it implied.

@@ -10,7 +10,7 @@ from test_setup_plan import KEY, PASS, TOKEN, systemd_report
 from test_setup_server import Clock, call, login, post
 from test_setup_stages import REPO, put
 
-import web_auth
+from planet_express.application import web_auth
 from planet_express.setup import checks
 from planet_express.setup.checks import Found
 from planet_express.setup.plan import plan

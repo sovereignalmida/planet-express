@@ -65,7 +65,7 @@ def test_the_wait_is_bounded_at_fifteen_minutes_of_uptime():
 
 
 def test_the_dashboard_banner_shows_only_while_settling(monkeypatch):
-    import dashboard_data
+    from planet_express.web import dashboard_data
     monkeypatch.setattr(dashboard_data, "_SETTLING_TTL_SECONDS", 0)
     monkeypatch.setattr(dashboard_data.boot_settle, "settling_reason", lambda: "the stacks are still starting")
     assert dashboard_data.summarize_pipeline_status()["settling"] == "the stacks are still starting"

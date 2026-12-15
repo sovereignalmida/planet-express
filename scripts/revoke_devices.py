@@ -5,8 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from planet_express.application.web_auth import OPERATOR_PATTERN
 from planet_express.core.store import SchemaTooNewError, Store
-from web_auth import OPERATOR_PATTERN
 
 
 def revoke(operator: str, store_factory=Store) -> int:
@@ -16,7 +16,7 @@ def revoke(operator: str, store_factory=Store) -> int:
     signs the old devices out by itself. It stays a command of its own because revoking
     devices without changing anyone's passphrase is a thing you want to be able to do.
     """
-    import config
+    from planet_express.core import config
 
     store = store_factory(config.ACTIONS_DB)
     store.init()

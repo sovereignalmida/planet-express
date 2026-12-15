@@ -43,10 +43,9 @@ exclude_services: []
 #   - stack: media          # Elasticsearch rewrites its data on upgrade; update it by hand, with a snapshot
 #     service: archivist-es
 
-# Sudo actions Bender is allowed to run, enforced in code (casa_bender.py's
-# _safety_check()) independent of whatever a plan's LLM-generated commands claim to
-# need -- a plan proposing sudo for anything not declared here is rejected outright,
-# before it ever reaches the shell. Empty by default: a fresh install grants NO sudo
+# Sudo actions Bender is allowed to run, enforced in code (bender.py's
+# _check_sudo_allowlist()) independent of whatever a plan claims to need -- a step
+# needing sudo for anything not declared here is rejected outright, before it runs. Empty by default: a fresh install grants NO sudo
 # actions until you explicitly declare them here AND grant them at the OS level (see
 # INSTALL docs / the setup wizard) -- these two must match, declaring one without the
 # other either does nothing (no OS grant) or leaves an OS grant this allowlist never

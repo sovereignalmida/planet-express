@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_zoidberg as zoidberg
+from planet_express.agents import zoidberg
 
 # The guard that makes `docker inspect` work at all on containers without a healthcheck.
 # Without it the whole inspect call errors, and every such container fails verification.

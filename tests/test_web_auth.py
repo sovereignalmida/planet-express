@@ -8,8 +8,8 @@ from itsdangerous import URLSafeSerializer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import web_auth
-from web_auth import (
+from planet_express.application import web_auth
+from planet_express.application.web_auth import (
     hash_passphrase,
     load_operators,
     make_device_token,

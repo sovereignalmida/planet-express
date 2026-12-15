@@ -86,8 +86,8 @@ def test_everything_above_r1_still_needs_the_passphrase():
 
 
 def test_configurable_policy(monkeypatch):
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     autonomy = AutonomyConfig(direct_request_risks=['R2'], forbidden_risks=['R3', 'R4'])
     monkeypatch.setattr(config, 'AUTONOMY', autonomy)
@@ -113,7 +113,7 @@ def test_configurable_policy(monkeypatch):
 
 
 def test_limit_boundaries():
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
 
     now = 100_000
     settings = AutonomyConfig()
@@ -131,7 +131,7 @@ def test_limit_boundaries():
 
 
 def test_limit_lookback_covers_the_longer_of_cooldown_and_a_day():
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
 
     assert policy.limit_lookback_seconds(autonomy=AutonomyConfig()) == 86400
     assert policy.limit_lookback_seconds(autonomy=AutonomyConfig(cooldown_seconds=48 * 3600)) == 48 * 3600
@@ -178,7 +178,7 @@ def test_runbook_policy_automatic_exception_is_exact():
 
 
 def test_runbook_policy_forbidden_risk_and_unknown_origin():
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
 
     forbidden = policy.decide_runbook(
         _runbook("service.restart"), "planner",
@@ -205,7 +205,7 @@ def test_runbook_policy_refuses_unknown_registry_risk(monkeypatch):
 # ── per-origin direct-request ceilings (T47) ─────────────────────────────────────
 
 def _autonomy(**kwargs):
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
     return AutonomyConfig(**kwargs)
 
 

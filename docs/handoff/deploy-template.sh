@@ -134,6 +134,8 @@ ok "code: $(git log --oneline -1)  ($(git describe --tags))"
 info "installing requirements.lock"
 scripts/install_deps.sh venv/bin/python
 venv/bin/python -m planet_express deps || { bad "the venv does not match requirements.lock"; false; }
+# 5.0: a unit still running a removed top-level file fails at its next start (casa-stacks: the next boot).
+venv/bin/python -m planet_express units || { bad "a unit still runs a file 5.0 removed (see above)"; false; }
 
 info "starting casa-planetexpress and casa-dashboard"
 sudo systemctl start casa-planetexpress casa-dashboard
@@ -212,7 +214,7 @@ info "checking the dashboard can still reach core over RPC (its user cannot open
 # script went on to print the green "deployed" line.
 sudo -u planetexpress-web env CASA_CONFIG="$PWD/config.yaml" PYTHONPATH="$PWD" venv/bin/python -c '
 import sys
-import config
+from planet_express.core import config
 from planet_express.integrations.rpc import call
 print("  canary.candidates ->", call(config.RPC_SOCKET, "canary.candidates", {})["result"] or "none open")
 r = call(config.RPC_SOCKET, "config.get", {})["result"]

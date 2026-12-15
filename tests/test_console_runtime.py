@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from missions_helpers import make_store
 
-from config_schema import MissionConsoleConfig
 from planet_express.console import plan as plan_mod
 from planet_express.console.runtime import MAX_ARG_PROMPT, ConsoleRuntime, TurnRefused
 from planet_express.console.store import ConsoleStore
+from planet_express.core.config_schema import MissionConsoleConfig
 from planet_express.missions.containment import FakeContainment
 from planet_express.missions.launcher.spec import LaunchSpec
 from planet_express.missions.models import Grant

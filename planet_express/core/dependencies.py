@@ -9,8 +9,8 @@ not redesigning the graph.
 The namespace-reference detector exists because of a real, already-happened incident: CASA_GSP
 and CASA_QBIT both ran with `network_mode: container:CASA_GLUETON` (CASA_GSP in
 `stacks/network/docker-compose.yml`, CASA_QBIT in `stacks/media/docker-compose.yml` -- two
-different compose projects). That coupling was invisible to `casa_boot.py` and existed only as
-prose in `casa_farnsworth.py`'s LLM planning prompt, reachable only after something had already
+different compose projects). That coupling was invisible to `boot.py` and existed only as
+prose in `farnsworth.py`'s LLM planning prompt, reachable only after something had already
 broken. See `docs/designs/phase-1-state-model.md` SS2 for the evidence trail.
 
 The rule this module exists to enforce: **a detector either emits a `Dependency` or declines.**
@@ -42,7 +42,7 @@ class ComposeParseError(Exception):
 @dataclass(frozen=True)
 class ComposeStack:
     """One compose project, already parsed to a dict by `yaml.safe_load` -- pure data, no
-    filesystem, no docker. A caller (eventually `casa_boot.py` or its successor) reads the file
+    filesystem, no docker. A caller (eventually `boot.py` or its successor) reads the file
     and hands the result in; nothing in this module touches a path or a socket."""
 
     name: str
@@ -111,7 +111,7 @@ class DependencyGraph:
 
     def for_service(self, stack: str, service: str) -> tuple[Dependency, ...]:
         """Every edge naming `<stack>/<service>` as source, any kind. A caller that wants "what
-        must be healthy before this starts" (the hook `casa_boot.py`'s successor would call)
+        must be healthy before this starts" (the hook `boot.py`'s successor would call)
         filters this to `kind in ("depends_on", "namespace")` -- see `Dependency`'s docstring on
         why `shared_mount` is not an ordering edge."""
         key = f"{stack}/{service}"

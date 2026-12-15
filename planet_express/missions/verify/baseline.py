@@ -199,16 +199,8 @@ def host_wide(finding: Finding, scope_ids: Iterable[str], *, stacks_root: str | 
     return not any(contains(s, rid, stacks_root=stacks_root) for s in scope)
 
 
-# The one key every cert error had before 4.6 (identity ""). v5: remove with the other compatibility shims.
-_PRE_4_6_CERT_ERROR_KEY = ("cert_error", UNSCOPED, _key("cert_error", UNSCOPED, ""))
-
-
 def new_findings(baseline: Iterable[Finding], fresh: Iterable[Finding]) -> list[Finding]:
-    """Findings in `fresh` that the baseline did not have.
-
-    A baseline saved before 4.6 holds every cert error under one key, so it cannot say which cert was broken. Against such
-    a baseline every fresh cert error counts as already there, which is exactly how 4.5 compared them. Without this, a
-    mission checkpointed before the upgrade and verified after it would fail on a cert error it found already broken."""
+    """Findings in `fresh` that the baseline did not have. (Before 5.0 a baseline saved before 4.6, which held every cert
+    error under one key, exempted every fresh cert error; no such baseline is left.)"""
     seen = {f.key for f in baseline}
-    legacy_cert_errors = _PRE_4_6_CERT_ERROR_KEY in seen
-    return [f for f in fresh if f.key not in seen and not (legacy_cert_errors and f.kind == "cert_error")]
+    return [f for f in fresh if f.key not in seen]

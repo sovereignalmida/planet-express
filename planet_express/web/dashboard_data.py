@@ -1,5 +1,5 @@
 """
-dashboard_data.py — read-only summarization layer for the web dashboard (casa_scruffy.py).
+planet_express/web/dashboard_data.py — read-only summarization layer for the web dashboard (scruffy.py).
 
 Pure logic, zero Flask import. Every load_*() reads its config.STATE_* path at call
 time (matching how every other module in this repo reads these paths inline) and
@@ -467,7 +467,7 @@ def summarize_disk() -> dict:
     }
 
 
-# Real casa_zoidberg.py status vocabulary, not the "stable"/"success" values the
+# Real zoidberg.py status vocabulary, not the "stable"/"success" values the
 # first draft template guessed at (which don't actually occur) -- an independent Codex
 # review caught that this meant every real successful update ("updated") rendered with
 # the red alert-row styling. Decided here in Python, not string-compared ad hoc in the
@@ -659,7 +659,7 @@ def _format_backup_window(cadence_hours: int) -> str:
 
 
 # Freshness tiers -- "worst job wins the tab verdict". A oneshot service's own
-# ActiveState is always "inactive" between runs (see casa_hermes.py's system prompt),
+# ActiveState is always "inactive" between runs (see hermes.py's system prompt),
 # so it's deliberately not a factor here: freshness comes from age vs. cadence and the
 # service's own Result, matching the design handoff's explicit "silent staleness is
 # exactly how backups fail" rationale.
@@ -672,11 +672,9 @@ _FRESHNESS_OVERDUE_MULT = 3.0
 _BACKUP_CADENCE_FALLBACK = {"daily": 24, "weekly": 168}
 
 
-def _job_freshness(age_hours: float | None, cadence_hours: int, result: str, timer_armed: bool | None) -> str:
-    """timer_armed is tri-state: True/False from a snapshot new enough to carry "next_run"
-    at all, or None for a snapshot from before that field existed -- unknown legacy timer
-    state degrades to "judge on age alone", not "assume disarmed", or every otherwise-healthy
-    job in an existing install would read as a false DATA AGING warning until the next scan."""
+def _job_freshness(age_hours: float | None, cadence_hours: int, result: str, timer_armed: bool) -> str:
+    """A disarmed timer makes an otherwise fresh job stale: nothing will run it again. (Until 5.0 timer_armed could also be
+    None, for a scan from before Leela recorded next_run; every scan since carries it.)"""
     if result != "success":
         return "failed"
     if age_hours is None:
@@ -715,8 +713,8 @@ def _backup_verdict(backups: dict, cert_list: list) -> dict:
     for c in cert_list:
         if c.get("note"):
             continue  # "no certs declared on this host at all" placeholder, not a real cert
-        if c.get("tier") or c.get("status"):
-            cert_tiers.append(c.get("tier") or c["status"])
+        if c.get("tier"):
+            cert_tiers.append(c["tier"])
         elif c.get("kind") == "error" or c.get("error"):
             cert_tiers.append("error")
         else:
@@ -731,7 +729,7 @@ def _backup_verdict(backups: dict, cert_list: list) -> dict:
 
     fresh_count = sum(1 for t in job_tiers if t == "fresh")
     armed_count = sum(1 for b in backups.values() if b["timer_armed"])
-    live_certs = [c for c in cert_list if c.get("tier") or c.get("status")]
+    live_certs = [c for c in cert_list if c.get("tier")]
 
     job_crit = worst_job in ("overdue", "failed")
     cert_crit = worst_cert in ("expiring", "expired", "error")
@@ -757,9 +755,9 @@ def _backup_verdict(backups: dict, cert_list: list) -> dict:
         if newest:
             clauses.append(f"Newest snapshot {newest} ago.")
         known_days = [
-            c.get("days_left", c.get("days_remaining"))
+            c.get("days_left")
             for c in live_certs
-            if c.get("days_left", c.get("days_remaining")) is not None
+            if c.get("days_left") is not None
         ]
         if known_days:
             clauses.append(f"{len(live_certs)} cert(s) live, soonest expiry in {min(known_days)}d.")
@@ -795,36 +793,26 @@ def summarize_system_and_backups(enforced: dict | None = None) -> dict:
     backups = {}
     for name, job in monitor.backups.items():
         b = job.model_dump(mode="json")
-        # "last_run" (systemd's InactiveEnterTimestamp, see casa_leela.check_backups()) is
+        # "last_run" (systemd's InactiveEnterTimestamp, see leela.check_backups()) is
         # when the job last *finished* -- while a run is currently in progress
         # (state == "activating"), this still correctly holds the previous completed run's
         # time, since InactiveEnterTimestamp only updates on the *next* completion. No
         # special-casing needed here for that case.
         last_run_dt = _parse_systemd_local_time(b.get("last_run"))
-        # "next_run" is absent entirely (not even "n/a") only for a snapshot from before
-        # check_backups() started emitting it -- keep that as a real "unknown" distinct from
-        # "we asked systemd and it reported nothing", or a legacy install would read every
-        # otherwise-healthy job as a confirmed-disarmed timer until the next full scan.
-        next_run_known = "next_run" in b
         next_run_dt = _parse_systemd_local_time(b.get("next_run"))
         cadence_hours = b.get("cadence_hours") or _BACKUP_CADENCE_FALLBACK.get(name, 24)
         b["cadence_hours"] = cadence_hours  # write the resolved fallback back for the template
         age_hours = (now - last_run_dt).total_seconds() / 3600 if last_run_dt else None
         b["age_hours"] = age_hours
         b["age_human"] = _format_age_human(age_hours) if age_hours is not None else "never"
-        # Tri-state: True/False once a snapshot is new enough to carry "next_run" at all
-        # (next_run's own absence of a value, e.g. "n/a", is a real "not armed" signal --
-        # systemd's NextElapseUSecRealtime is always forward-looking *as of scan time*, so a
-        # parsed value reading as "in the past" by render time just means the snapshot is a
-        # few hours stale, not that the real timer disarmed -- presence alone is the right
-        # signal there); None ("unknown") only for a legacy snapshot with no "next_run" key
-        # at all -- never display or score that as a confirmed-disarmed timer.
-        timer_armed = (next_run_dt is not None) if next_run_known else None
+        # next_run's absence of a value (e.g. "n/a") is a real "not armed" signal: systemd's NextElapseUSecRealtime is
+        # always forward-looking *as of scan time*, so a parsed value reading as "in the past" by render time just means the
+        # snapshot is a few hours stale, not that the real timer disarmed -- presence alone is the right signal. (Until 5.0 a
+        # scan with no next_run key at all, from before Leela recorded it, read as "unknown"; every scan since carries it.)
+        timer_armed = next_run_dt is not None
         b["timer_armed"] = timer_armed
         if next_run_dt:
             b["next_human"] = _format_countdown_human(next_run_dt, now)
-        elif timer_armed is None:
-            b["next_human"] = "unknown (pre-upgrade scan)"
         else:
             b["next_human"] = "timer not armed"
         b["window_pct"] = min(round(age_hours / cadence_hours * 100), 100) if age_hours is not None else 0
@@ -899,7 +887,7 @@ def _cert_tier_level(cert: dict) -> str:
     certificate we could not read, which is a crit, not a shrug."""
     if cert.get("kind") == "error" or cert.get("error"):
         return "crit"
-    return _CERT_TIER_LEVEL.get(cert.get("tier") or cert.get("status"), "warn")
+    return _CERT_TIER_LEVEL.get(cert.get("tier"), "warn")
 
 
 def _overview_worst(*levels: str) -> str:
@@ -1016,8 +1004,8 @@ def summarize_overview_tiles(ctx: dict, routers: dict, adguard: dict) -> dict:
     live_certs = [c for c in certs.get("list", []) if not c.get("note")] if certs.get("available") else []
     cert_levels = [_cert_tier_level(cert) for cert in live_certs]
     known_days = [
-        c.get("days_left", c.get("days_remaining")) for c in live_certs
-        if c.get("days_left", c.get("days_remaining")) is not None
+        c.get("days_left") for c in live_certs
+        if c.get("days_left") is not None
     ]
     soonest = min(known_days) if known_days else None
     if newest is None:
@@ -1122,7 +1110,7 @@ def build_professor_lines(ctx: dict) -> dict:
     """"Ship's Computer" sidebar copy -- one line per tab, plus overrides for the
     scanning and plan-approved states, all generated from the real ctx dict rather
     than the design mockup's hardcoded flavor text. Takes the fully-merged ctx
-    (after casa_scruffy.py has added "traefik"/"adguard") since the Network tab's
+    (after scruffy.py has added "traefik"/"adguard") since the Network tab's
     line needs live data build_dashboard_context() itself never fetches."""
     containers = ctx["containers"]
     findings = ctx["findings"]

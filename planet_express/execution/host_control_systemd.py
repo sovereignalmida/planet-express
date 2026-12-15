@@ -6,7 +6,7 @@ mos-host-control-provider.md`), proven against a real Devuan/sysvinit host.
 A faithful extraction, not new behavior: `is_service_running`/`start_service`/`stop_service`/
 `restart_service` reproduce exactly what `engine.py`'s `unit_active()`/`_unit_action()` already
 do (same `systemctl` invocations, same sudo-allowlist gate, same before/after active-state
-verification); `get_uptime_seconds`/`get_metrics` reproduce what `casa_leela.py`'s
+verification); `get_uptime_seconds`/`get_metrics` reproduce what `leela.py`'s
 `check_system()` already collects (`free -h`, `uptime`). The parsing regexes are duplicated
 from `dashboard_data.py` rather than imported from it -- `execution/` must not depend on the
 application layer, and the parsing itself is small enough that duplication is cheaper than a
@@ -44,9 +44,9 @@ def _clip(text: str) -> str:
     return redact((text or "").strip())[:REASON_LIMIT]
 
 # get_host_logs/get_uptime_seconds/get_metrics are a different family (monitoring, not the
-# typed-action engine) -- matches casa_leela.py's own _run()'s default timeout, since that's
+# typed-action engine) -- matches leela.py's own _run()'s default timeout, since that's
 # what check_system() actually runs these commands with today. No shared constant exists to
-# import for this one; casa_leela.py's default is a bare literal in its own signature.
+# import for this one; leela.py's default is a bare literal in its own signature.
 MONITORING_READ_TIMEOUT_SECONDS = 30
 
 # Reproduced from dashboard_data.py's _MEM_SIZE_RE/_UPTIME_RE (not imported -- see module

@@ -305,8 +305,8 @@ def test_legacy_and_runbook_pending_requests_never_deduplicate_or_adopt(tmp_path
 
 
 def test_v5_cutover_updates_telegram_cards_best_effort():
-    from casa_farnsworth import _update_v5_cutover_cards
-    from notifier import FakeNotifier
+    from planet_express.agents.farnsworth import _update_v5_cutover_cards
+    from planet_express.integrations.notifier import FakeNotifier
 
     notifier = FakeNotifier()
     _update_v5_cutover_cards({

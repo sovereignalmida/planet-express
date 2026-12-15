@@ -12,8 +12,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_farnsworth as fw
-from notifier import FakeNotifier
+from planet_express.agents import farnsworth as fw
+from planet_express.integrations.notifier import FakeNotifier
 
 
 def _state():
@@ -23,8 +23,8 @@ def _state():
 # ── Landing 1b: typed-action callbacks, decided_by, update_request ──────────────
 import logging
 
-from notifier import TelegramNotifier
-from telegram_client import TelegramClient
+from planet_express.integrations.notifier import TelegramNotifier
+from planet_express.integrations.telegram_client import TelegramClient
 
 
 class _FakeTelegram:

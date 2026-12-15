@@ -15,7 +15,7 @@ os.environ.setdefault("CASA_CONFIG", str(ROOT / "config.example.yaml"))
 
 from pydantic import BaseModel
 
-from state_models import MonitorSnapshot
+from planet_express.core.state_models import MonitorSnapshot
 
 
 def as_scan(sections=None, **more) -> MonitorSnapshot:
@@ -35,3 +35,20 @@ def saved(value):
     if isinstance(value, dict):
         return {key: saved(item) for key, item in value.items()}
     return value
+
+
+def without_pre_5_cert_names(scan):
+    """A saved scan as 5.0 saves it: a cert row's days_remaining/status (the pre-1r names Leela wrote beside days_left/tier
+    until 5.0) read as the new names when those are missing, then dropped (state_models.CertRow)."""
+    out = dict(scan)
+    rows = []
+    for row in out.get("certs") or []:
+        if isinstance(row, dict) and ("days_remaining" in row or "status" in row):
+            row = dict(row)
+            for new, old in (("days_left", "days_remaining"), ("tier", "status")):
+                if old in row:
+                    row.setdefault(new, row.pop(old))
+        rows.append(row)
+    if "certs" in out:
+        out["certs"] = rows
+    return out

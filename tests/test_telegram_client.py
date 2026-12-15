@@ -3,7 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from telegram_client import TelegramClient
+from planet_express.integrations.telegram_client import TelegramClient
 
 
 def test_confirm_zero_offset(monkeypatch):

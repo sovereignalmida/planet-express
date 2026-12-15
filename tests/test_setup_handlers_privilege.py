@@ -105,7 +105,7 @@ def test_an_existing_grant_is_kept_and_a_changed_one_is_not_overwritten(tmp_path
 
 from fake_host import Crash, FaultyHost
 
-import web_auth
+from planet_express.application import web_auth
 from scripts import dashboard_operators as ops
 
 ENV = "/etc/pe/dashboard.env"
@@ -376,9 +376,10 @@ def test_on_mos_there_are_no_acls_and_only_the_code_the_venv_and_a_traversable_h
     # The strongest statement of "nothing private is made readable": the only things that GAIN read access are
     # the allowlisted code, state and the venv. Everything else in the checkout LOSES its "other" bits.
     gained = {c[-1] for c in host.commands if c[0] == "chmod" and "a+rX" in c}
-    assert gained == {f"{install}/{e}" for e in ("planet_express", "templates", "static", "venv", "state", "casa_scruffy.py")} \
+    # 5.0: a top-level .py file is no longer code the dashboard runs (the shims went), so it is not granted either.
+    assert gained == {f"{install}/{e}" for e in ("planet_express", "templates", "static", "venv", "state")} \
         | {"/mnt/data/pe/venv"}
-    for private in ("data", "logs", ".env.local"):
+    for private in ("data", "logs", ".env.local", "casa_scruffy.py"):
         assert ["chmod", "-R", "o-rwx", f"{install}/{private}"] in host.commands
         assert host.nodes[f"{install}/{private}"].mode & 0o007 == 0
     assert not any(a in ("/mnt/data/pe/config.yaml", "/mnt/data/pe/planetexpress.env") for c in host.commands for a in c)

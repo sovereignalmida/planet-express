@@ -346,7 +346,7 @@ def test_the_session_end_always_captures_post_after_it_is_provably_dead(stack):
 def test_missions_disabled_constructs_and_starts_nothing(tmp_path):
     from missions_helpers import make_store
 
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     from planet_express.missions.runner import build_mission_runner
     store, _ = make_store(tmp_path)
     assert build_mission_runner(store, MissionsConfig(enabled=False, runtime={"argv": ["/usr/bin/agent"]}),

@@ -14,14 +14,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import web_auth
+from planet_express.application import web_auth
 from scripts import revoke_devices
 
 
 def _host_control_provider() -> str:
     """Imported on use, not at import: setup (planet_express.setup) reuses this module's pure functions before
     any Planet Express config exists, and `config` refuses to load without one."""
-    import config
+    from planet_express.core import config
     return config.HOST_CONTROL_PROVIDER
 
 

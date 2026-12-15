@@ -2,9 +2,9 @@
 `docs/designs/mos-host-control-provider.md`), proving the Protocol against a real non-systemd
 host (Devuan/sysvinit, via MOS) for the first time.
 
-`start_service`/`stop_service`/`restart_service` gate through `casa_bender._check_sudo_allowlist()`
+`start_service`/`stop_service`/`restart_service` gate through `bender._check_sudo_allowlist()`
 exactly like `SystemdHostControlProvider` does -- the gate itself now exists
-(`docs/designs/mos-sudo-gate-scoping.md`): `casa_bender.py`'s `_SUDO_SERVICE_RE` plus
+(`docs/designs/mos-sudo-gate-scoping.md`): `bender.py`'s `_SUDO_SERVICE_RE` plus
 `config.HOST_CONTROL_PROVIDER == "mos"` branching, and `scripts/setup_wizard.py` renders the
 matching `/etc/sudoers.d/planetexpress` grant as `sudo service <unit> <action>` instead of
 `sudo systemctl <action> <unit>` -- note the unit and action swap position between the two, this
@@ -106,7 +106,7 @@ class MosHostControlProvider:
         semantics exactly -- same two early-refusal points (`not_applied`: sudo-allowlist, or an
         unreadable before-state), same "only a genuinely uncertain outcome is `unknown`" rule,
         same unconditional-after-read requirement for `restart`. The sudo command is built as
-        `sudo service <unit> <action>` -- unit before action -- matching `casa_bender.py`'s
+        `sudo service <unit> <action>` -- unit before action -- matching `bender.py`'s
         `_SUDO_SERVICE_RE`; building it the other way round would silently fail every allowlist
         check regardless of what's declared in config.yaml. The allowlist gate is the same whether
         or not sudo is then used to run it -- see `_service_argv()`."""

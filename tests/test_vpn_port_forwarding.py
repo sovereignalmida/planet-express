@@ -23,7 +23,7 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 from docker_fakes import ps_line
 from scan_helpers import as_scan, saved
 
-import casa_leela as leela
+from planet_express.agents import leela
 from planet_express.core.incidents import observations_from_snapshot
 
 HOUR = 3600
@@ -289,7 +289,7 @@ def test_a_genuinely_healthy_check_is_healthy():
 def test_hermes_is_only_told_about_a_confirmed_fault():
     """Hermes forwards this block only when `alert` is set, and the planner proposes from
     Hermes's findings -- so the grace is also what stops the no-op plan being proposed."""
-    import casa_hermes as hermes
+    from planet_express.agents import hermes
 
     within = hermes._slim_snapshot(as_scan(vpn_port_forwarding={
         "reachable": True, "gluetun_port": 0, "within_renewal_grace": True}))

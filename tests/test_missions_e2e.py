@@ -10,8 +10,8 @@ import pytest
 from missions_helpers import make_store
 from supervisor_fakes import FakeRuntime, tool_event, update
 
-from config_schema import MissionsConfig
 from planet_express.application.mission_service import MissionService
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.integrations.rpc import call
 from planet_express.missions.adapters.command import EchoRuntime
 from planet_express.missions.containment import FakeContainment
@@ -210,7 +210,7 @@ def test_worker_socket_serves_only_the_live_session_of_the_right_cgroup(tmp_path
 
 @pytest.fixture(autouse=True)
 def cgroup2_mount(tmp_path, monkeypatch):
-    import config_schema
+    from planet_express.core import config_schema
     path = tmp_path / "mountinfo"
     path.write_text("25 1 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw\n")
     monkeypatch.setattr(config_schema, "MOUNTINFO_PATH", str(path))

@@ -2,8 +2,8 @@
 import pytest
 from missions_helpers import make_store
 
-from config_schema import MissionBudgetsConfig
 from planet_express.application.mission_service import MissionService
+from planet_express.core.config_schema import MissionBudgetsConfig
 from planet_express.missions.models import Budgets
 from planet_express.missions.store import MissionStore
 
@@ -63,7 +63,6 @@ def test_without_configured_budgets_the_model_defaults_stand(tmp_path):
 def test_the_daemon_passes_the_configured_budgets_to_the_service():
     import pathlib
     root = pathlib.Path(__file__).resolve().parents[1]
-    assert "sys.modules[__name__] = _module" in (root / "casa_farnsworth.py").read_text()   # the old path is only the shim (4.8)
     text = (root / "planet_express" / "agents" / "farnsworth.py").read_text()
     assert "budgets=lambda: config.MISSIONS.budgets" in text
 

@@ -28,7 +28,8 @@ def usage() -> str:
              "commands (each is also a console script in the venv):"]
     lines += [f"  {name:<11} pe-{name}" for name in COMMANDS]
     lines += ["", "python -m planet_express <command> --help shows a command's own options.",
-              "python -m planet_express deps says whether this venv matches requirements.lock."]
+              "python -m planet_express deps says whether this venv matches requirements.lock.",
+              "python -m planet_express units says whether a unit still runs a file 5.0 removed."]
     return "\n".join(lines)
 
 
@@ -40,6 +41,17 @@ def main(argv: list[str] | None = None) -> int:
     if args[0] == "--version":
         print(f"planet-express {__version__}")
         return 0
+    if args[0] == "units":
+        # Not a console script: whether a unit or init script still runs a file 5.0 removed (5.0).
+        if args[1:] in (["-h"], ["--help"]):
+            print("usage: python -m planet_express units\n\nSays whether casa-planetexpress, casa-dashboard or "
+                  "casa-stacks (or a MOS init script) still runs a file 5.0 removed; exits 1 when one does.")
+            return 0
+        if args[1:]:
+            print("planet_express units: takes no arguments", file=sys.stderr)
+            return 2
+        from planet_express import units
+        return units.main()
     if args[0] == "deps":
         # Not a console script: a check of this venv against the checkout's requirements.lock (4.14).
         if args[1:] in (["-h"], ["--help"]):

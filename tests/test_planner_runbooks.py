@@ -146,8 +146,8 @@ def test_a_unit_step_outside_the_sudo_allowlist_never_becomes_a_plan():
 
 
 def test_an_allowlisted_unit_step_still_builds(monkeypatch):
-    import casa_bender as bender
-    from config_schema import SudoAllowlist, SudoUnitGrant
+    from planet_express.agents import bender
+    from planet_express.core.config_schema import SudoAllowlist, SudoUnitGrant
     monkeypatch.setattr(bender, "SUDO_ALLOWLIST", SudoAllowlist(
         units=[SudoUnitGrant(unit="casa-stacks.service", actions=["start", "stop", "restart"])]))
     plan = builder().build({"title": "Restart the stacks unit", "steps": [
@@ -179,7 +179,7 @@ def test_malformed_discriminators_and_finding_ids_are_refusals():
 
 
 def test_the_planner_may_not_move_forbidden_or_ingress_stacks(monkeypatch):
-    import config as config_module
+    from planet_express.core import config as config_module
     from planet_express.execution import actions as actions_module
     monkeypatch.setattr(config_module, "FORBIDDEN_STACKS", ["ai", "clawbot"])
     monkeypatch.setattr(actions_module, "is_ingress_stack", lambda stack: stack == "network")

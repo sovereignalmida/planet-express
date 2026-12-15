@@ -9,8 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from test_model_broker import MODEL, REAL, FakeStore, Upstream
 
-import casa_llm
-import config
+from planet_express.core import config
+from planet_express.integrations import llm
 from planet_express.missions import model_broker as mb_mod
 from planet_express.missions.model_broker import BrokerLimits, ModelBroker
 
@@ -203,7 +203,7 @@ def vendor_broker(core, monkeypatch):
 
 def test_casa_llm_on_the_broker_reads_the_text_past_a_thinking_block(vendor_broker):
     vendor, store = vendor_broker()
-    assert casa_llm.complete("system", "user", 512, purpose="farnsworth") == '{"ok": true}'
+    assert llm.complete("system", "user", 512, purpose="farnsworth") == '{"ok": true}'
     (body,) = vendor.bodies
     assert body["model"] == MODEL and body["output_config"] == {"effort": "low"}
     assert store.store.events[-1][1]["purpose"] == "farnsworth"
@@ -211,8 +211,8 @@ def test_casa_llm_on_the_broker_reads_the_text_past_a_thinking_block(vendor_brok
 
 def test_a_research_call_keeps_its_web_tools_through_the_broker(vendor_broker):
     vendor, _store = vendor_broker()
-    client = casa_llm.broker_client("amy")
-    message, researched = casa_llm.ask_with_web_tools(client, MODEL, "s", "u", 4000, max_search_uses=4, max_fetch_uses=4,
+    client = llm.broker_client("amy")
+    message, researched = llm.ask_with_web_tools(client, MODEL, "s", "u", 4000, max_search_uses=4, max_fetch_uses=4,
                                                       tools_optional=True)
     assert next(b.text for b in message.content if b.type == "text") == '{"ok": true}' and researched
     assert [t["type"] for t in vendor.bodies[0]["tools"]] == ["web_search_20260209", "web_fetch_20260209"]
@@ -220,8 +220,8 @@ def test_a_research_call_keeps_its_web_tools_through_the_broker(vendor_broker):
 
 def test_a_gateway_that_refuses_the_web_tools_gets_the_question_again_without_them(vendor_broker):
     vendor, _store = vendor_broker(refuse_tools=True)
-    client = casa_llm.broker_client("fry")
-    message, researched = casa_llm.ask_with_web_tools(client, MODEL, "s", "u", 4000, max_search_uses=4, max_fetch_uses=4,
+    client = llm.broker_client("fry")
+    message, researched = llm.ask_with_web_tools(client, MODEL, "s", "u", 4000, max_search_uses=4, max_fetch_uses=4,
                                                       tools_optional=True)
     assert next(b.text for b in message.content if b.type == "text") == '{"ok": true}' and researched is False
     assert "tools" in vendor.bodies[0] and "tools" not in vendor.bodies[-1]
@@ -231,7 +231,7 @@ def test_a_gateway_that_refuses_the_web_tools_gets_the_question_again_without_th
 def test_without_the_core_channel_the_broker_provider_says_why():
     mb_mod._CORE = None
     with pytest.raises(RuntimeError, match="Core channel is not running"):
-        casa_llm.broker_client("hermes")
+        llm.broker_client("hermes")
 
 
 def test_the_broker_provider_uses_the_brokers_own_small_and_large_models(monkeypatch):
@@ -255,13 +255,12 @@ def test_the_core_channels_code_is_a_secret_no_session_may_hold(core):
 
 def test_amy_and_fry_mark_an_unresearched_answer_whatever_the_model_claims(vendor_broker):
     """Review, rc14.8: the model's own say-so is not enough; the callers enforce it."""
-    import casa_amy
-    import casa_fry
+    from planet_express.agents import amy, fry
     claims = '{"researched": true, "sources": ["https://x"], "sufficient_context": true, "category": "config_error"}'
     vendor_broker(text=claims, refuse_tools=True)
-    diagnosis = casa_amy.diagnose("media", "web", "web", "crash loop", "logs")
+    diagnosis = amy.diagnose("media", "web", "web", "crash loop", "logs")
     assert diagnosis["researched"] is False and diagnosis["sources"] == []
-    requirements = casa_fry.onboard("https://example.org/project", "proj", "proj.example.org")
+    requirements = fry.onboard("https://example.org/project", "proj", "proj.example.org")
     assert requirements["sufficient_context"] is False and requirements["sources"] == []
     assert requirements["notes"].startswith("PE could not research this project")
 
@@ -297,7 +296,7 @@ def test_a_small_model_that_takes_no_effort_setting_is_asked_again_without_it(co
         broker.start_core()
         monkeypatch.setattr(config, "LLM_PROVIDER", "broker")
         monkeypatch.setattr(config, "model_for", lambda tier, provider=None: MODEL)
-        assert casa_llm.complete("s", "u", 256, purpose="hermes") == '{"ok": true}'
+        assert llm.complete("s", "u", 256, purpose="hermes") == '{"ok": true}'
         assert "output_config" in vendor.bodies[0] and "output_config" not in vendor.bodies[-1]
     finally:
         vendor.close()
@@ -308,12 +307,12 @@ def test_v3_uses_the_broker_by_itself_whenever_it_runs_and_its_direct_provider_o
     _upstream, _store, build = core
     monkeypatch.setattr(config, "LLM_PROVIDER", "openai")
     mb_mod._CORE = None
-    assert casa_llm.provider() == "openai"
+    assert llm.provider() == "openai"
     broker = build()
     broker.start_core()
-    assert casa_llm.provider() == "broker"
+    assert llm.provider() == "broker"
     broker.shutdown()
-    assert casa_llm.provider() == "openai"
+    assert llm.provider() == "openai"
 
 
 def test_with_no_tier_named_research_gets_a_sonnet_or_opus_never_the_smallest(monkeypatch):
@@ -328,9 +327,9 @@ def test_a_refusal_that_is_not_about_the_tools_is_not_hidden_behind_a_retry(vend
     """Review, rc14.8: a refused model or an oversized request must surface, not come back as "researched=False"."""
     import anthropic
     vendor, _store = vendor_broker()
-    client = casa_llm.broker_client("amy")
+    client = llm.broker_client("amy")
     with pytest.raises(anthropic.BadRequestError):
-        casa_llm.ask_with_web_tools(client, "not-allowed-model", "s", "u", 4000, max_search_uses=4, max_fetch_uses=4,
+        llm.ask_with_web_tools(client, "not-allowed-model", "s", "u", 4000, max_search_uses=4, max_fetch_uses=4,
                                     tools_optional=True)
     assert vendor.bodies == []                                  # the broker refused it; nothing was asked again
 
@@ -349,11 +348,11 @@ def test_a_second_core_start_replaces_the_first_and_another_brokers_shutdown_lea
 
 def test_farnsworths_diagnostic_pre_check_goes_through_the_broker_too(vendor_broker):
     """Codex, rc14.8: the pre-planning diagnostics and the chat investigation still called the vendor directly."""
-    import casa_farnsworth
+    from planet_express.agents import farnsworth
     vendor, store = vendor_broker(text="Done.")
-    assert casa_farnsworth._gather_diagnostics('{"findings": []}') == []
+    assert farnsworth._gather_diagnostics('{"findings": []}') == []
     body = vendor.bodies[0]
-    assert body["tools"][0]["name"] == casa_farnsworth.DIAGNOSTIC_TOOL_SCHEMA["name"]
+    assert body["tools"][0]["name"] == farnsworth.DIAGNOSTIC_TOOL_SCHEMA["name"]
     assert store.store.events[-1][1]["purpose"] == "farnsworth"
 
 
@@ -382,7 +381,7 @@ def test_a_research_model_that_takes_no_adaptive_thinking_is_asked_again_without
     vendor.server.RequestHandlerClass.do_POST = do_post
     try:
         build(upstream_port=vendor.port).start_core()
-        message, researched = casa_llm.ask_with_web_tools(casa_llm.broker_client("amy"), MODEL, "s", "u", 4000, max_search_uses=4,
+        message, researched = llm.ask_with_web_tools(llm.broker_client("amy"), MODEL, "s", "u", 4000, max_search_uses=4,
                                                           max_fetch_uses=4, tools_optional=True)
         assert researched and next(b.text for b in message.content if b.type == "text") == '{"ok": true}'
         assert "thinking" in vendor.bodies[0] and "thinking" not in vendor.bodies[-1] and "tools" in vendor.bodies[-1]
@@ -422,7 +421,7 @@ def test_the_broker_client_ignores_an_outbound_proxy_for_its_loopback_hop(vendor
     monkeypatch.setenv("ALL_PROXY", "http://192.0.2.1:9")
     monkeypatch.delenv("NO_PROXY", raising=False)
     _vendor, _store = vendor_broker()
-    assert casa_llm.complete("s", "u", 256, purpose="hermes") == '{"ok": true}'
+    assert llm.complete("s", "u", 256, purpose="hermes") == '{"ok": true}'
 
 
 def test_the_transport_comes_from_the_http_library_the_installed_sdk_uses(monkeypatch):
@@ -435,7 +434,7 @@ def test_the_transport_comes_from_the_http_library_the_installed_sdk_uses(monkey
     for root in ("httpx", "httpx2"):                   # anthropic 0.x is built on httpx, 1.x and later on httpx2
         base = type("Client", (), {"__module__": f"{root}._client"})
         monkeypatch.setattr(anthropic, "DefaultHttpxClient", type("DefaultHttpxClient", (base,), {"__module__": "anthropic._base_client"}))
-        assert casa_llm._sdk_http().__name__ == root
+        assert llm._sdk_http().__name__ == root
 
 
 def test_a_researched_answer_is_the_text_after_the_last_search_not_the_first_text_block():
@@ -446,6 +445,6 @@ def test_a_researched_answer_is_the_text_after_the_last_search_not_the_first_tex
     blocks = [B(type="thinking", thinking="."), B(type="server_tool_use"), B(type="text", text=""),
               B(type="server_tool_use"), B(type="web_search_tool_result"), B(type="text", text='{"a": '),
               B(type="text", text='1}'), B(type="thinking", thinking="."), B(type="text", text="\n")]
-    assert casa_llm.answer_text(B(content=blocks)) == '{"a": 1}'
-    assert casa_llm.answer_text(B(content=[B(type="text", text="interim"), B(type="server_tool_use")])) == ""
-    assert casa_llm.answer_text(B(content=[B(type="thinking", thinking="."), B(type="text", text=" ok ")])) == "ok"
+    assert llm.answer_text(B(content=blocks)) == '{"a": 1}'
+    assert llm.answer_text(B(content=[B(type="text", text="interim"), B(type="server_tool_use")])) == ""
+    assert llm.answer_text(B(content=[B(type="thinking", thinking="."), B(type="text", text=" ok ")])) == "ok"

@@ -18,12 +18,12 @@ from scan_helpers import as_scan
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_scruffy_routes import _hosts_page
 
-import dashboard_data
-from config_io import validate_config_text
-from config_schema import HostEntry, MultiHostConfig
 from planet_express.application import fleet_collector as fc
 from planet_express.application.multi_host import Fleet, remote_summary, ssh_card
+from planet_express.core.config_io import validate_config_text
+from planet_express.core.config_schema import HostEntry, MultiHostConfig
 from planet_express.integrations import ssh_hosts
+from planet_express.web import dashboard_data
 
 LINUX_METRICS = """os Linux
 load 1.61 1.78 1.87
@@ -385,7 +385,7 @@ def test_an_oversized_answer_is_refused_not_cut_short_into_a_partial_list():
 # ── release B: the other hosts in the health picture, never in a plan ─────────────────────────────────────────────────────────
 from planet_express.application import remote_health
 from planet_express.core.incidents import observations_from_snapshot
-from state_models import OtherHost
+from planet_express.core.state_models import OtherHost
 
 
 def _health_file(tmp_path, containers, read_at=990.0, alias="casalab", name="CASALAB"):
@@ -396,9 +396,9 @@ def _health_file(tmp_path, containers, read_at=990.0, alias="casalab", name="CAS
 
 
 def test_the_remote_rules_are_leelas_rules_in_dockers_words():
-    import casa_leela
-    assert remote_health.CRASH_LOOP_RESTARTS == casa_leela.CRASH_LOOP_RESTART_THRESHOLD
-    assert remote_health.crash_loop_reason is casa_leela.crash_loop_reason       # one rule, not two copies
+    from planet_express.agents import leela
+    assert remote_health.CRASH_LOOP_RESTARTS == leela.CRASH_LOOP_RESTART_THRESHOLD
+    assert remote_health.crash_loop_reason is leela.crash_loop_reason       # one rule, not two copies
     now = 1_800_000_000.0
     started = lambda secs: datetime.fromtimestamp(now - secs, tz=timezone.utc).isoformat()
     issue = lambda **kw: remote_health.container_issue(
@@ -437,9 +437,9 @@ def test_assess_judges_a_fresh_reading_only_and_names_the_host(tmp_path):
 
 
 def test_leela_never_fails_a_scan_because_of_another_host(monkeypatch):
-    import casa_leela
+    from planet_express.agents import leela
     monkeypatch.setattr(remote_health, "assess", lambda *a, **k: 1 / 0)
-    assert casa_leela.check_other_hosts() == []
+    assert leela.check_other_hosts() == []
 
 
 def test_incidents_for_other_hosts_have_their_own_kinds_never_container_health(tmp_path):
@@ -459,26 +459,26 @@ def test_incidents_for_other_hosts_have_their_own_kinds_never_container_health(t
 
 
 def test_hermes_and_so_the_planner_never_see_the_other_hosts():
-    import casa_hermes
-    slim = casa_hermes._slim_snapshot(as_scan({"containers": [], "other_hosts": [
+    from planet_express.agents import hermes
+    slim = hermes._slim_snapshot(as_scan({"containers": [], "other_hosts": [
         {"host": "CASALAB", "ssh": "casalab", "reading": True, "problems": [{"name": "radarr", "issue": "not running"}]}]}))
     assert "other_hosts" not in slim and "radarr" not in json.dumps(slim) and "CASALAB" not in json.dumps(slim)
 
 
 def test_the_scan_report_says_other_hosts_problems_itself_and_a_quiet_rescan_does_not(monkeypatch):
-    import casa_farnsworth
+    from planet_express.agents import farnsworth
     sent = []
     notifier = SimpleNamespace(notify=sent.append)
     snap = as_scan({"other_hosts": [{"host": "CASALAB <x>", "ssh": "casalab", "reading": True, "problems": [
         {"name": "radarr", "issue": "healthcheck failing"}]},
         {"host": "UNRAID", "ssh": "unraid", "reading": False, "reason": "no SSH contact"}]})
-    casa_farnsworth._report_other_hosts(notifier, snap, quiet=True)
+    farnsworth._report_other_hosts(notifier, snap, quiet=True)
     assert sent == []
-    casa_farnsworth._report_other_hosts(notifier, snap, quiet=False)
+    farnsworth._report_other_hosts(notifier, snap, quiet=False)
     assert "CASALAB &lt;x&gt; · radarr: healthcheck failing" in sent[0] and "UNRAID: not reading (no SSH contact)" in sent[0]
     assert "<b>Other hosts</b>" in sent[0]
     sent.clear()
-    casa_farnsworth._report_other_hosts(notifier, as_scan(other_hosts=[{"host": "A", "ssh": "a", "reading": True, "problems": []}]),
+    farnsworth._report_other_hosts(notifier, as_scan(other_hosts=[{"host": "A", "ssh": "a", "reading": True, "problems": []}]),
                                         quiet=False)
     assert sent == []
 

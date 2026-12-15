@@ -1,6 +1,6 @@
 """v3 Phase 1 dry-run: log what the dependency graph sees at boot, without changing what boots.
 
-`casa_boot.py` calls `summarize()` once, after it has already decided stack order, and only
+`planet_express.agents.boot` calls `summarize()` once, after it has already decided stack order, and only
 prints the lines this returns -- nothing here can change a return code or a stack's order.
 That's deliberate: wiring the graph into actual ordering is a separate, later change, reviewed
 once this has run against the real fleet (`docs/designs/phase-1-state-model.md`, non-goals).
@@ -19,7 +19,7 @@ def summarize(stacks: Sequence[Path]) -> list[str]:
     read (including invalid encoding) or parsed becomes a line, not an exception -- this runs
     inside the boot path and must not be able to break it. Not provably exception-free for every
     pathological input the detectors in `core/dependencies.py` might someday meet, which is why
-    `casa_boot.py` also wraps the call itself rather than relying on this docstring alone."""
+    `boot.py` also wraps the call itself rather than relying on this docstring alone."""
     stack_order = {stack_dir.name: i for i, stack_dir in enumerate(stacks)}
     parsed: list[deps.ComposeStack] = []
     lines: list[str] = []

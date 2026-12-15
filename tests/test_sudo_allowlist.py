@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest
 
-import casa_bender as bender
-from config import SudoAllowlist, SudoGlobGrant, SudoUnitGrant
+from planet_express.agents import bender
+from planet_express.core.config import SudoAllowlist, SudoGlobGrant, SudoUnitGrant
 
 
 @pytest.fixture

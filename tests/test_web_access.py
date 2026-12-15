@@ -46,7 +46,7 @@ def test_fresh_host_exact_plan():
         ["setfacl", "-m", f"u:{WEB}:rx", "/home/chris/pe"],
         ["setfacl", "-m", f"u:{WEB}:---", "/home/chris/pe/.git"],
         ["setfacl", "-m", f"u:{WEB}:---", "/home/chris/pe/.mcp.json"],
-        ["setfacl", "-R", "-m", f"u:{WEB}:rX", "/home/chris/pe/casa_scruffy.py"],
+        ["setfacl", "-m", f"u:{WEB}:---", "/home/chris/pe/casa_scruffy.py"],     # 5.0: a leftover top-level module is denied
         ["setfacl", "-m", f"u:{WEB}:---", "/home/chris/pe/data"],
         ["setfacl", "-m", f"u:{WEB}:---", "/home/chris/pe/logs"],
         ["setfacl", "-R", "-m", f"u:{WEB}:rX", "/home/chris/pe/planet_express"],
@@ -76,9 +76,9 @@ def test_only_allowlisted_entries_are_readable():
                "__pycache__", "docs", "tests", "README.md", "requirements.txt", ".venv"]
     commands = plan(entries=entries)
     readable = {Path(p).name for p in _grants(commands)} - {"state"}
-    assert readable == {"casa_scruffy.py", "config.py", "planet_express", "templates", "static",
-                        "venv", "__pycache__"}
-    assert {Path(p).name for p in _denies(commands)} == {"docs", "tests", "README.md",
+    assert readable == {"planet_express", "templates", "static", "venv", "__pycache__"}
+    # 5.0: a top-level module left behind by an old checkout (or anything else) is not the dashboard's to read.
+    assert {Path(p).name for p in _denies(commands)} == {"casa_scruffy.py", "config.py", "docs", "tests", "README.md",
                                                          "requirements.txt", ".venv"}
 
 

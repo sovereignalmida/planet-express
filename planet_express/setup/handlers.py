@@ -708,7 +708,7 @@ class AccessProvision:
         commands.append(["chmod", "a+rx", install])
         for entry in sorted(host.listdir(install)):
             path = f"{install}/{entry}"
-            if entry == STATE_DIR or entry in READABLE_DIRS or entry.endswith(".py"):
+            if entry == STATE_DIR or entry in READABLE_DIRS:
                 commands.append(["chmod", "-R", "a+rX", path])
             else:
                 commands.append(["chmod", "-R", "o-rwx", path])

@@ -1,14 +1,14 @@
 """
-casa_hermes.py — Hermes: Issue Analyzer
+planet_express/agents/hermes.py — Hermes: Issue Analyzer
 "Sweet three-toed sloth of Ice Planet 2! That's a lot of findings to file."
 
 Receives Leela's raw JSON snapshot, calls Claude to produce a prioritized,
 structured findings list. Returns pure JSON — no prose, no padding.
 
 Usage:
-    python casa_hermes.py                        # reads STATE_MONITOR, writes STATE_FINDINGS
-    python casa_hermes.py < monitor.json         # pipe mode
-    cat monitor.json | python casa_hermes.py -   # explicit stdin
+    pe-hermes                                    # reads STATE_MONITOR, writes STATE_FINDINGS
+    pe-hermes < monitor.json                     # pipe mode
+    cat monitor.json | pe-hermes -               # explicit stdin
 """
 
 import json
@@ -225,7 +225,7 @@ def load_snapshot(source: str = "state") -> MonitorSnapshot:
     if not config.STATE_MONITOR.exists():
         raise FileNotFoundError(
             f"No monitor snapshot found at {config.STATE_MONITOR}. "
-            "Run casa_leela.py first."
+            "Run pe-leela first."
         )
     return MonitorSnapshot.model_validate_json(config.STATE_MONITOR.read_text())
 
@@ -237,7 +237,7 @@ def save_findings(findings: dict) -> None:
 
 
 def main() -> None:
-    """The command-line entry point (moved here from the `__main__` block in 4.8). The top-level `casa_hermes.py` runs it."""
+    """The command-line entry point (moved here from the `__main__` block in 4.8). The `pe-hermes` console script runs it."""
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 
     source = sys.argv[1] if len(sys.argv) > 1 else "state"

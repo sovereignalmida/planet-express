@@ -164,7 +164,7 @@ def test_the_config_requires_a_root_to_install_the_command_defaults_and_the_runn
     import pytest
     from missions_helpers import make_store
 
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     from planet_express.missions.containment import FakeContainment
     from planet_express.missions.runner import build_mission_runner
     with pytest.raises(ValueError):
@@ -485,7 +485,7 @@ def test_forced_settings_with_no_core_owned_hook_directory_refuse_to_launch(tmp_
 def test_forcing_claudes_settings_needs_the_claude_binary_as_argv0_not_a_wrapper(tmp_path):
     import pytest
 
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     hooks = {"install_claude_code": True, "command": COMMAND, "root": str(tmp_path / "hr")}
     for ok in ("/usr/local/bin/claude", "/usr/bin/claude", "/opt/x/claude-code"):
         assert MissionsConfig(enabled=True, runtime={"argv": [ok, "-p", "go"]}, hooks=hooks)

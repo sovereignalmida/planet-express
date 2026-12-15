@@ -14,7 +14,7 @@ from test_setup_apply import make_plan, step
 from test_setup_discover import mos, ubuntu
 from test_setup_plan import LIVE_FILES, answers, mos_answers, mos_report, systemd_report
 
-from config_schema import MissionsConfig
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.setup.answers import SetupAnswers
 from planet_express.setup.apply import apply as _apply
 from planet_express.setup.discover import discover

@@ -73,7 +73,7 @@ def test_every_step_is_a_catalogue_kind_with_known_dependencies_declared_earlier
 
 
 def test_config_yaml_is_valid_secret_free_and_carries_the_tier_as_forbidden_risks():
-    from config_schema import PlanetExpressConfig
+    from planet_express.core.config_schema import PlanetExpressConfig
     for tier, forbidden in FORBIDDEN_RISKS_BY_TIER.items():
         p = plan(systemd_report(), answers(tier=tier, ignored_stacks=["ai"]))
         config = next(s for s in p.steps if s.target == "/etc/planetexpress/config.yaml")

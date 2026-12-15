@@ -21,13 +21,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import casa_zoidberg as zoidberg
-import config
-from notifier import FakeNotifier
+from planet_express.agents import zoidberg
 from planet_express.application.command_service import CommandService
+from planet_express.core import config
+from planet_express.core.state_models import DiskRow, MonitorSnapshot
 from planet_express.core.store import Store
 from planet_express.execution import engine, runbook as runbooks
-from state_models import DiskRow, MonitorSnapshot
+from planet_express.integrations.notifier import FakeNotifier
 
 STACK, SERVICE, CONTAINER = "canary", "app", "fixture-canary"
 SETUP = Path(__file__).resolve().parent / "t42-canary.sh"
@@ -182,7 +182,7 @@ def case_holdopen():
 
 def case_prune():
     print("== prune: refused while a rollback window is open")
-    import casa_farnsworth as fw
+    from planet_express.agents import farnsworth as fw
     store, svc = service()
     approval, _ = store.propose(action="docker.restart_service", target_key=f"{STACK}/{SERVICE}",
                                 target={"stack": STACK, "service": SERVICE, "container": CONTAINER},

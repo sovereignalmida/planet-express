@@ -57,7 +57,7 @@ class Service:
 
 @dataclass(frozen=True)
 class Stack:
-    """One compose project: one directory, one `docker-compose.yml`, the name `casa_boot.py`
+    """One compose project: one directory, one `docker-compose.yml`, the name `boot.py`
     already uses to order network before everything else."""
 
     name: str

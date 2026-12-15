@@ -66,7 +66,7 @@ def test_the_flag_changes_nothing_for_other_origins():
 
 
 def test_forbidden_risk_still_refuses_a_mission_even_when_approved():
-    from config_schema import AutonomyConfig
+    from planet_express.core.config_schema import AutonomyConfig
     decision = policy.decide_runbook(runbook(), "mission", mission_approved=True,
                                      autonomy=AutonomyConfig(forbidden_risks=["R1", "R4"], direct_request_risks=[]))
     assert not decision.allowed

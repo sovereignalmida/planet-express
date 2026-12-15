@@ -21,12 +21,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import config
-from notifier import FakeNotifier
 from planet_express.application import compose_plans
 from planet_express.application.command_service import CommandService
+from planet_express.core import config
 from planet_express.core.store import Store
 from planet_express.execution import compose_files as cf, engine, runbook as runbooks
+from planet_express.integrations.notifier import FakeNotifier
 
 STACK = "rehearsal"
 CONTENT = """services:

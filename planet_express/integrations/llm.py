@@ -3,13 +3,13 @@ planet_express/integrations/llm.py — shared provider-switchable text completio
 
 Used by Hermes (findings analysis) and Farnsworth (action planning) — both are
 terse, non-streaming, tool-free JSON-out calls at the "small" tier. Amy and Fry have
-their own provider branching (casa_amy.py, casa_fry.py) since their calls need reasoning
+their own provider branching (amy.py, fry.py) since their calls need reasoning
 effort, streaming, and the web_search/web_fetch tools, which don't fit this
 generic shape; they share `broker_client` below.
 
 Switch providers via LLM_PROVIDER in /etc/planetexpress.env (see planet_express/core/config.py) —
-callers here never touch a provider SDK directly, so nothing in casa_hermes.py
-or casa_farnsworth.py needs to change when the provider flips.
+callers here never touch a provider SDK directly, so nothing in hermes.py
+or farnsworth.py needs to change when the provider flips.
 
 rc14.8: whenever it runs, the call goes to the missions model broker's Core channel
 (loopback, an access code held only in this process), which relays it with the broker's own

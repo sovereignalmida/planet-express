@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from missions_helpers import make_store
 
-from config_schema import MissionConsoleConfig
 from planet_express.console.runtime import ConsoleRuntime
 from planet_express.console.service import (
     ConsoleError,
@@ -16,6 +15,7 @@ from planet_express.console.service import (
     ConsoleService,
 )
 from planet_express.console.store import ConsoleStore
+from planet_express.core.config_schema import MissionConsoleConfig
 from planet_express.missions.containment import FakeContainment
 from planet_express.missions.models import Grant
 from planet_express.missions.store import MissionStore

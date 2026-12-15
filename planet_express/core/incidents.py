@@ -233,9 +233,10 @@ def observations_from_snapshot(monitor: MonitorSnapshot) -> list[Observation]:
             severity, summary = ("HIGH" if cert.error else None), cert.error
             status, domain, days_remaining = None, "", None
         else:
-            status = cert.status or cert.tier
+            status = cert.tier
             severity = cert_severity.get(status)
-            summary, domain, days_remaining = f"certificate is {status or 'valid'}", cert.domain, cert.days_remaining
+            # The detail key stays days_remaining: it is part of the incident record open incidents already hold (5.0).
+            summary, domain, days_remaining = f"certificate is {status or 'valid'}", cert.domain, cert.days_left
         observations.append(_observation("tls_certificate", cert.resolver,
                                          "failing" if severity else "healthy", severity, summary, {
                                              "domain": domain, "status": status or "valid",

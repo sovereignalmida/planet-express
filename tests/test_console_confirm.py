@@ -5,11 +5,11 @@ import json
 import pytest
 from repair_fakes import build, update
 
-from config_schema import MissionConsoleConfig
 from planet_express.console import execution as ex_mod, plan as plan_mod
 from planet_express.console.api import ConsoleApi, ConsoleApiError
 from planet_express.console.service import ConsoleService
 from planet_express.console.store import ConsoleStore
+from planet_express.core.config_schema import MissionConsoleConfig
 from planet_express.missions.state import transition
 
 

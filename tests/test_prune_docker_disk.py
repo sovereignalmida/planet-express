@@ -9,17 +9,16 @@ import sys
 from pathlib import Path
 
 import pytest
-from scan_helpers import as_scan
+from scan_helpers import as_scan, without_pre_5_cert_names
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 os.environ.setdefault("CASA_CONFIG", str(HERE.parent / "config.example.yaml"))
 
-import casa_farnsworth as fw
-import casa_leela as leela
-from notifier import FakeNotifier
+from planet_express.agents import farnsworth as fw, leela
 from planet_express.core.incidents import scan_id
-from state_models import DiskRow, DockerDisk, MonitorSnapshot
+from planet_express.core.state_models import DiskRow, DockerDisk, MonitorSnapshot
+from planet_express.integrations.notifier import FakeNotifier
 
 GOLDEN = json.loads((HERE / "data" / "v4_6_parity" / "golden.json").read_text())
 
@@ -209,8 +208,9 @@ class _Stop(Exception):
 # -- saved scans ------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("name", sorted(GOLDEN))
 def test_a_scan_saved_before_4_8_1_round_trips_and_keeps_its_id(name):
-    saved = GOLDEN[name]["scan"]
-    again = MonitorSnapshot.model_validate(saved).model_dump(mode="json")
+    """Unchanged since 4.8.1 except what 5.0 meant to change: a cert row loses its pre-1r names (scan_helpers)."""
+    saved = without_pre_5_cert_names(GOLDEN[name]["scan"])
+    again = MonitorSnapshot.model_validate(GOLDEN[name]["scan"]).model_dump(mode="json")
     assert again == saved
     assert scan_id(again) == scan_id(saved)
 

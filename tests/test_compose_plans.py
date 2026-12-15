@@ -10,8 +10,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import config
 from planet_express.application import compose_plans as cp
+from planet_express.core import config
 from planet_express.execution import compose_files as cf
 
 LAN = "casalan.com"

@@ -1,5 +1,5 @@
 """
-casa_scruffy_net.py — live (per-request) network pollers for the dashboard's Network
+planet_express/web/scruffy_net.py — live (per-request) network pollers for the dashboard's Network
 tab. Deliberately separate from dashboard_data.py, which promises zero I/O beyond
 STATE_DIR in its own docstring -- these two functions are the one place in the
 dashboard that talk to the network directly, on every page load, not from a state

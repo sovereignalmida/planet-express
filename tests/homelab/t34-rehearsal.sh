@@ -37,7 +37,7 @@ trap cleanup EXIT
 cd "$REPO"
 ./venv/bin/python - <<'PY'
 from scripts import dashboard_operators as ops
-import web_auth
+from planet_express.application import web_auth
 
 text = ops._read_env()
 values = ops.parse_env(text)
@@ -60,7 +60,7 @@ done
 
 curl -fsS -c "$COOKIE" "$BASE/login" -o "$LOGIN"
 CSRF=$(sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' "$LOGIN" | head -1)
-CODE=$(./venv/bin/python -c 'import time,web_auth; print(web_auth.totp_at(open("/tmp/t34-secret").read(), int(time.time() // 30)))')
+CODE=$(./venv/bin/python -c 'import time; from planet_express.application import web_auth; print(web_auth.totp_at(open("/tmp/t34-secret").read(), int(time.time() // 30)))')
 STATUS=$(curl -sS -o /dev/null -w '%{http_code}' -b "$COOKIE" -c "$COOKIE" \
     --data-urlencode "csrf_token=$CSRF" --data-urlencode "passphrase=$PASS" \
     --data-urlencode "code=$CODE" --data-urlencode 'trust=on' "$BASE/login")

@@ -18,7 +18,7 @@ os.environ.setdefault("CASA_CONFIG",
 
 from planet_express.core import iconcache
 from planet_express.core.iconcache import PNG_MAGIC, IconCache
-from state_models import ContainerRow
+from planet_express.core.state_models import ContainerRow
 
 PNG = PNG_MAGIC + b"rest of a perfectly good png"
 
@@ -283,22 +283,22 @@ def test_an_updates_only_scan_leaves_the_resolved_map_alone(tmp_path, monkeypatc
     """An updates-only scan omits containers, so the snapshot carries an empty list -- which
     means "not collected", not "this host has no containers". Rebuilding the map from it would
     blank every icon on the dashboard until the next full scan restored them."""
-    import casa_farnsworth
-    import config
+    from planet_express.agents import farnsworth
+    from planet_express.core import config
 
     monkeypatch.setattr(config, "STATE_DIR", tmp_path)
     cache = IconCache(tmp_path / "icons", connection_factory=FakeConnection([]))
     cache.warm(["sonarr"])
     cache.write_index({"CASA_SONARR": "sonarr"})
 
-    casa_farnsworth._warm_container_icons([])                           # an updates-only scan: no containers collected
+    farnsworth._warm_container_icons([])                           # an updates-only scan: no containers collected
     assert cache.read_index() == {"CASA_SONARR": "sonarr"}
 
 
 def _farnsworth(tmp_path, monkeypatch, *, listing, owners):
     """casa_farnsworth._warm_container_icons with docker's two reads stubbed."""
-    import casa_farnsworth
-    import config
+    from planet_express.agents import farnsworth
+    from planet_express.core import config
     from planet_express.execution import actions
 
     monkeypatch.setattr(config, "STATE_DIR", tmp_path)
@@ -310,7 +310,7 @@ def _farnsworth(tmp_path, monkeypatch, *, listing, owners):
     real = iconcache.IconCache
     monkeypatch.setattr(iconcache, "IconCache",
                         lambda d, **k: real(d, connection_factory=FakeConnection([])))
-    return casa_farnsworth
+    return farnsworth
 
 
 OK_LISTING = {"ok": True, "containers": [["a" * 64, "CASA_X", "running"]]}
@@ -355,8 +355,8 @@ def test_the_docker_reads_are_bounded_by_the_warming_budget(tmp_path, monkeypatc
     meant a stalled daemon could hold the monitoring pipeline for four minutes before the
     advertised budget even began -- for a feature whose failure mode is a monogram.
     """
-    import casa_farnsworth
-    import config
+    from planet_express.agents import farnsworth
+    from planet_express.core import config
     from planet_express.execution import actions
 
     seen = []
@@ -369,12 +369,12 @@ def test_the_docker_reads_are_bounded_by_the_warming_budget(tmp_path, monkeypatc
     monkeypatch.setattr(iconcache, "IconCache",
                         lambda d, **k: real(d, connection_factory=FakeConnection([])))
 
-    casa_farnsworth._warm_container_icons(SNAPSHOT)
+    farnsworth._warm_container_icons(SNAPSHOT)
     assert seen, "the docker reads did not run"
     for timeout in seen:
         assert timeout <= actions.RPC_DOCKER_TIMEOUT_SECONDS, (
             f"a cache-warming read may wait {timeout}s while the scan is held")
-    assert sum(seen) < casa_farnsworth.ICON_WARM_SECONDS
+    assert sum(seen) < farnsworth.ICON_WARM_SECONDS
 
 
 def test_a_trickling_response_cannot_outlast_the_budget(tmp_path, monkeypatch):
@@ -416,8 +416,8 @@ def test_the_scan_does_not_wait_for_the_icon_cache(tmp_path, monkeypatch):
     timeouts -- trickled headers stall getresponse() before any deadline check -- so the scan
     hands the work to a thread and returns.
     """
-    import casa_farnsworth
-    import config
+    from planet_express.agents import farnsworth
+    from planet_express.core import config
 
     monkeypatch.setattr(config, "STATE_DIR", tmp_path)
     started, release = threading.Event(), threading.Event()
@@ -426,17 +426,17 @@ def test_the_scan_does_not_wait_for_the_icon_cache(tmp_path, monkeypatch):
         started.set()
         release.wait(10)
 
-    monkeypatch.setattr(casa_farnsworth, "_warm_container_icons", never_returns)
+    monkeypatch.setattr(farnsworth, "_warm_container_icons", never_returns)
     try:
         begun = time.monotonic()
-        casa_farnsworth._start_icon_warm(SNAPSHOT)
+        farnsworth._start_icon_warm(SNAPSHOT)
         elapsed = time.monotonic() - begun
         assert started.wait(5), "the warm never started"
         assert elapsed < 1, f"the scan waited {elapsed:.1f}s for an icon"
 
         # A second scan while one is in flight is skipped, not queued or run concurrently:
         # two warms would race to write resolved.json.
-        casa_farnsworth._start_icon_warm(SNAPSHOT)
+        farnsworth._start_icon_warm(SNAPSHOT)
         assert sum(t.name == "icon-warm" for t in threading.enumerate()) == 1
     finally:
         release.set()
@@ -445,8 +445,8 @@ def test_a_container_the_inspect_could_not_see_keeps_its_icon(tmp_path, monkeypa
     missing from `labels` for the same reason an unlabelled one is -- and resolving it would
     publish an image-derived icon over an override, or over an explicit `=none`, for a
     container the dashboard is still showing."""
-    import casa_farnsworth
-    import config
+    from planet_express.agents import farnsworth
+    from planet_express.core import config
 
     monkeypatch.setattr(config, "STATE_DIR", tmp_path)
     cache = IconCache(tmp_path / "icons", connection_factory=FakeConnection([]))
@@ -457,13 +457,13 @@ def test_a_container_the_inspect_could_not_see_keeps_its_icon(tmp_path, monkeypa
     monkeypatch.setattr(iconcache, "IconCache",
                         lambda d, **k: real(d, connection_factory=FakeConnection([])))
     # the inspect succeeded, but spoke only for some other container
-    monkeypatch.setattr(casa_farnsworth.actions, "list_containers",
+    monkeypatch.setattr(farnsworth.actions, "list_containers",
                         lambda **k: {"ok": True, "containers": [["b" * 64, "CASA_OTHER", "running"]]})
-    monkeypatch.setattr(casa_farnsworth.actions, "read_router_owners",
+    monkeypatch.setattr(farnsworth.actions, "read_router_owners",
                         lambda ids, **k: {"ok": True, "icons": {},
                                           "containers": [["b" * 64, "CASA_OTHER", "running"]]})
 
-    casa_farnsworth._warm_container_icons([ContainerRow(name="CASA_X", image="linuxserver/sonarr")])
+    farnsworth._warm_container_icons([ContainerRow(name="CASA_X", image="linuxserver/sonarr")])
     assert cache.read_index() == {"CASA_X": "plex"}, "an unseen container lost its override"
 
 

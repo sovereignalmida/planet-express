@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_zoidberg as zoidberg
+from planet_express.agents import zoidberg
 from planet_express.application.command_service import AutomaticResult
 from planet_express.execution import actions
 from tests.binding_fakes import FakeBinder

@@ -7,7 +7,7 @@ Trust mode removed the per-session Docker proxy, and with it the per-write lock:
 import pytest
 from repair_fakes import build, update
 
-import casa_farnsworth as fw
+from planet_express.agents import farnsworth as fw
 from planet_express.missions import leases
 
 

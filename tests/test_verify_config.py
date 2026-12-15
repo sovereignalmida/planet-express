@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from config_schema import MissionsConfig, VerifyConfig
+from planet_express.core.config_schema import MissionsConfig, VerifyConfig
 
 
 def test_defaults_are_safe():

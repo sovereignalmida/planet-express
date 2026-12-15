@@ -1,5 +1,5 @@
 """
-planet_express/core/config.py — Planet Express shared configuration (the top-level `config` name is an alias, 4.7)
+planet_express/core/config.py — Planet Express shared configuration (the top-level `config` alias, 4.7, went in 5.0)
 Loads and validates /etc/planetexpress/config.yaml (or $CASA_CONFIG) and provides typed
 helpers. All agents import from here — keeps topology config, paths, and credentials in
 one place.
@@ -56,7 +56,7 @@ STATE_FINDINGS  = STATE_DIR / "latest_findings.json"
 STATE_STATUS    = STATE_DIR / "run_status.json"
 STATE_HOSTS     = STATE_DIR / "hosts.json"         # the other Docker hosts, read over SSH by Core (fleet_collector)
 # Single source of truth -- used to live as two independently-defined copies in
-# casa_farnsworth.py and casa_zoidberg.py (same path, same drift risk as the old
+# farnsworth.py and zoidberg.py (same path, same drift risk as the old
 # FORBIDDEN_STACKS duplication).
 UPDATE_HISTORY_FILE      = STATE_DIR / "update_history.json"
 LAST_SUDO_BLOCK_FILE     = STATE_DIR / "last_sudo_block.json"
@@ -66,7 +66,7 @@ LAST_SUDO_BLOCK_FILE     = STATE_DIR / "last_sudo_block.json"
 # containers to track" imports the module-level constants below, rather than keeping a
 # local copy. Drifting copies of this data across files is exactly how a stack could end
 # up monitored in one place but not another (this already happened once — EXCLUDE_SERVICES
-# used to live only in casa_zoidberg.py, see CHANGELOG).
+# used to live only in zoidberg.py, see CHANGELOG).
 CONFIG_FILE = Path(os.environ.get("CASA_CONFIG", "/etc/planetexpress/config.yaml"))
 
 
@@ -243,7 +243,7 @@ def _broker_model(tier: str) -> str:
 
 
 def model_for(tier: str, provider: str | None = None) -> str:
-    """The model for `tier` on `provider` (default LLM_PROVIDER; casa_llm.provider() says which is in use)."""
+    """The model for `tier` on `provider` (default LLM_PROVIDER; llm.provider() says which is in use)."""
     provider = provider or LLM_PROVIDER
     if provider == "broker":
         return _broker_model(tier)

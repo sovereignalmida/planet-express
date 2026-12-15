@@ -12,7 +12,7 @@ from test_diagnostic_evidence import (
     _oa_text,
 )
 
-import casa_farnsworth as farnsworth
+from planet_express.agents import farnsworth
 from planet_express.execution.tool_loop import ToolCall, Turn, run_tool_loop
 
 

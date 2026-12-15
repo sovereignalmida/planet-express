@@ -60,7 +60,7 @@ def resolve_launch_conf(given, env=None):
     if given:
         return given
     try:
-        from config_io import load_config_file
+        from planet_express.core.config_io import load_config_file
         path = (env if env is not None else os.environ).get("CASA_CONFIG", "/etc/planetexpress/config.yaml")
         return load_config_file(Path(path)).missions.launch_conf
     except Exception:                      # noqa: BLE001 -- unreadable, absent or invalid config: the default is the safe answer
@@ -70,7 +70,7 @@ def resolve_launch_conf(given, env=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--launcher", choices=("auto", "sudo", "direct"), default="auto")
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     defaults = MissionsConfig()           # the same values Core and the launcher setup use
     parser.add_argument("--cgroup-root", default=defaults.cgroup_root)
     parser.add_argument("--workspace-root", required=True, help="missions.workspace_root (or <state dir>/mission-workspaces)")

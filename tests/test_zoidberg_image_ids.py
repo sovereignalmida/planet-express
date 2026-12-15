@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_zoidberg as zoidberg
+from planet_express.agents import zoidberg
 
 HEX = "65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 OTHER_HEX = "9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0"

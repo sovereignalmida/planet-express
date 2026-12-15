@@ -1,5 +1,5 @@
 """
-Route-level tests for casa_scruffy.py using Flask's test_client() -- no real socket,
+Route-level tests for scruffy.py using Flask's test_client() -- no real socket,
 no real Docker/host dependency. Same config.STATE_* monkeypatch pattern as
 test_dashboard_data.py.
 """
@@ -17,12 +17,12 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 import pytest
 from werkzeug.datastructures import MultiDict
 
-import casa_scruffy
-import config
-import web_auth
+from planet_express.application import web_auth
 from planet_express.application.multi_host import FleetView, HostCard
+from planet_express.core import config
 from planet_express.core.hosts import HostDetails, HostMetrics, Liveness
 from planet_express.integrations.rpc import RpcError
+from planet_express.web import scruffy
 
 PASSPHRASE = "a long test passphrase"
 SECRET = web_auth.new_totp_secret()
@@ -61,7 +61,7 @@ class FakeRpc:
 def make_client(**env):
     rpc = FakeRpc()
     now = [1800000000.0]
-    app = casa_scruffy.create_app(ENV | env, rpc_call=rpc, clock=lambda: now[0])
+    app = scruffy.create_app(ENV | env, rpc_call=rpc, clock=lambda: now[0])
     app.testing = True
     return app.test_client(), rpc, now
 
@@ -108,7 +108,7 @@ def _hosts_page(cards):
             return FleetView(tuple(cards))
 
     now = [1800000000.0]
-    app = casa_scruffy.create_app(ENV, host_cache=Cache(), rpc_call=FakeRpc(), clock=lambda: now[0])
+    app = scruffy.create_app(ENV, host_cache=Cache(), rpc_call=FakeRpc(), clock=lambda: now[0])
     app.testing = True
     client = app.test_client()
     assert login(client, now).status_code == 302
@@ -185,7 +185,7 @@ def test_hosts_renders_in_the_dashboard_shell_not_a_standalone_page():
 def test_hosts_dashboard_tabs_are_buttons_and_hosts_is_a_link():
     """The shared _topbar.html: on the dashboard the tabs switch panels in place."""
     from flask import render_template_string
-    app = casa_scruffy.create_app(ENV, host_cache=None, rpc_call=FakeRpc(), clock=lambda: 1800000000.0)
+    app = scruffy.create_app(ENV, host_cache=None, rpc_call=FakeRpc(), clock=lambda: 1800000000.0)
     with app.test_request_context("/"):
         out = render_template_string(
             '{% set page = "dashboard" %}{% include "_topbar.html" %}',
@@ -289,8 +289,8 @@ def _render_with_certs(tmp_path, monkeypatch, certs, path="/"):
     monkeypatch.setattr(config, "STATE_MONITOR", monitor)
     for attr in ("STATE_FINDINGS", "STATE_STATUS", "UPDATE_HISTORY_FILE"):
         monkeypatch.setattr(config, attr, tmp_path / f"{attr}_missing.json")
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_traefik_routers", lambda: {"available": False, "routers": []})
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_adguard_stats", lambda: {"available": False})
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_traefik_routers", lambda: {"available": False, "routers": []})
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_adguard_stats", lambda: {"available": False})
     resp = _client().get(path)
     assert resp.status_code == 200
     return resp.data.decode()
@@ -305,9 +305,9 @@ def _render_with_service_snapshot(tmp_path, monkeypatch, mode="full", stacks=Non
     monkeypatch.setattr(config, "STATE_MONITOR", monitor)
     for attr in ("STATE_FINDINGS", "STATE_STATUS", "UPDATE_HISTORY_FILE"):
         monkeypatch.setattr(config, attr, tmp_path / f"{attr}_missing.json")
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_traefik_routers",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_traefik_routers",
                         lambda: {"available": False, "routers": []})
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_adguard_stats",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_adguard_stats",
                         lambda: {"available": False})
     response = _client().get("/")
     assert response.status_code == 200
@@ -535,8 +535,8 @@ def test_notify_and_logout():
 def test_creation_fails_closed(env, variable):
     # DashboardConfigError, not SystemExit: gunicorn halts on an ordinary exception and re-spawns workers forever on
     # SystemExit (4.10).
-    with pytest.raises(casa_scruffy.DashboardConfigError) as error:
-        casa_scruffy.create_app(ENV | env)
+    with pytest.raises(scruffy.DashboardConfigError) as error:
+        scruffy.create_app(ENV | env)
     assert variable in str(error.value)
     assert "short-secret" not in str(error.value)
     assert ENV["PE_DASHBOARD_SECRET_KEY"] not in str(error.value)
@@ -544,8 +544,8 @@ def test_creation_fails_closed(env, variable):
 
 def test_creation_refusals_are_not_system_exit():
     """SystemExit is a BaseException, not an Exception: a refusal that is one escapes gunicorn's worker-boot handling."""
-    assert issubclass(casa_scruffy.DashboardConfigError, Exception)
-    assert not issubclass(casa_scruffy.DashboardConfigError, SystemExit)
+    assert issubclass(scruffy.DashboardConfigError, Exception)
+    assert not issubclass(scruffy.DashboardConfigError, SystemExit)
 
 
 def test_the_signed_in_footer_shows_the_version_and_the_login_page_does_not(tmp_path, monkeypatch):
@@ -575,7 +575,7 @@ def test_the_signed_in_dashboard_carries_the_build_and_the_login_page_does_not(t
     assert login(client, now).status_code == 302
     build = _pe_build(client.get("/").get_data(as_text=True))
     assert build is not None and len(build) == 12 and all(c in "0123456789abcdef" for c in build)
-    assert build == casa_scruffy.build_id()
+    assert build == scruffy.build_id()
 
 
 def _fake_proc(tmp_path, processes, boot="boot-1"):
@@ -596,7 +596,7 @@ def test_the_build_id_is_the_same_for_every_worker_and_changes_when_the_dashboar
     arbiter, and a re-spawned worker, agree, so a page never reloads in a loop; a restart (a deploy) changes it."""
     arbiter = b"/srv/pe/venv/bin/python3\0/srv/pe/venv/bin/gunicorn\0--workers\0" + b"2\0"
     proc = _fake_proc(tmp_path, {100: (arbiter, 5000), 101: (b"x", 5001), 102: (b"x", 5002), 103: (b"x", 9000)})
-    worker = lambda pid, parent=100, where=proc: casa_scruffy.build_id(
+    worker = lambda pid, parent=100, where=proc: scruffy.build_id(
         proc=where, getpid=lambda: pid, getppid=lambda: parent)
     first = worker(101)
     assert len(first) == 12 and all(c in "0123456789abcdef" for c in first)
@@ -622,7 +622,7 @@ def test_the_build_id_is_the_same_for_every_worker_and_changes_when_the_dashboar
     # No /proc at all: still an id, still stable within the process, never an error.
     missing = tmp_path / "no-proc"
     assert worker(101, where=missing) == worker(101, where=missing)
-    assert casa_scruffy.create_app(ENV).jinja_env.globals["pe_build"] == casa_scruffy.build_id()
+    assert scruffy.create_app(ENV).jinja_env.globals["pe_build"] == scruffy.build_id()
 
 
 def test_all_operator_hashes_checked_and_bob_identified(monkeypatch):
@@ -649,7 +649,7 @@ def test_trusted_expiry_and_outer_rpc_error():
     login(client, now)
     now[0] += 30 * 86400 + 1
     assert client.get("/").status_code == 302
-    app = casa_scruffy.create_app(ENV, rpc_call=lambda *args: {"ok": False})
+    app = scruffy.create_app(ENV, rpc_call=lambda *args: {"ok": False})
     response = app.test_client().get("/login")
     assert response.status_code == 503
 
@@ -657,11 +657,11 @@ def test_trusted_expiry_and_outer_rpc_error():
 def test_missing_secret_and_invalid_operator_configuration():
     env = dict(ENV)
     del env["PE_DASHBOARD_SECRET_KEY"]
-    with pytest.raises(casa_scruffy.DashboardConfigError, match="PE_DASHBOARD_SECRET_KEY"):
-        casa_scruffy.create_app(env)
+    with pytest.raises(scruffy.DashboardConfigError, match="PE_DASHBOARD_SECRET_KEY"):
+        scruffy.create_app(env)
     env = ENV | {"PE_OPERATOR_ALICE_TOTP_SECRET": "bad-secret-value"}
-    with pytest.raises(casa_scruffy.DashboardConfigError) as error:
-        casa_scruffy.create_app(env)
+    with pytest.raises(scruffy.DashboardConfigError) as error:
+        scruffy.create_app(env)
     assert "PE_OPERATOR_" in str(error.value)
     assert "bad-secret-value" not in str(error.value)
 
@@ -1181,9 +1181,9 @@ def test_the_disabled_note_follows_the_config_not_a_stale_snapshot(tmp_path, mon
     monkeypatch.setattr(config, "STATE_MONITOR", monitor)
     for attr in ("STATE_FINDINGS", "STATE_STATUS", "UPDATE_HISTORY_FILE"):
         monkeypatch.setattr(config, attr, tmp_path / f"{attr}_missing.json")
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_traefik_routers",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_traefik_routers",
                         lambda: {"available": False, "routers": []})
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_adguard_stats",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_adguard_stats",
                         lambda: {"available": False})
     html = _client().get("/").data.decode()
     assert "daily disabled on purpose" in html
@@ -1286,9 +1286,9 @@ def test_history_renders_run_cards_beside_a_detail_pane(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "STATE_MONITOR", monitor)
     for attr in ("STATE_FINDINGS", "STATE_STATUS"):
         monkeypatch.setattr(config, attr, tmp_path / f"{attr}_missing.json")
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_traefik_routers",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_traefik_routers",
                         lambda: {"available": False, "routers": []})
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_adguard_stats",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_adguard_stats",
                         lambda: {"available": False})
     html = _client().get("/missions/updates").data.decode()
     assert 'class="history-split"' in html
@@ -1376,7 +1376,7 @@ def test_config_reload_watch_signals_once_for_a_new_valid_file(tmp_path):
     import hashlib
     import os
 
-    from casa_scruffy import ConfigReloadWatch
+    from planet_express.web.scruffy import ConfigReloadWatch
     path = tmp_path / "config.yaml"
     path.write_text("stacks_root: /srv/stacks\n")
     loaded = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -1400,7 +1400,7 @@ def test_config_reload_watch_signals_once_for_a_new_valid_file(tmp_path):
 
 def test_config_reload_watch_only_runs_under_gunicorn(monkeypatch):
     calls = []
-    monkeypatch.setattr(casa_scruffy.ConfigReloadWatch, "check", lambda self: calls.append(1))
+    monkeypatch.setattr(scruffy.ConfigReloadWatch, "check", lambda self: calls.append(1))
     client, _rpc, _now = make_client()
     client.get("/login")
     assert calls == []                        # test client / dev server: never signal a parent
@@ -1567,17 +1567,17 @@ def _launch_link_client(monkeypatch, *, traefik_up=True):
     assert login(client, now).status_code == 302
     routers = [{"name": "actual@docker", "rule": "Host(`actual.casalan.com`)", "service": "actual",
                 "status": "enabled", "entry_points": ["websecure"]}]
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_traefik_routers",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_traefik_routers",
                         lambda: {"available": traefik_up, "routers": routers if traefik_up else []})
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_adguard_stats",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_adguard_stats",
                         lambda: {"available": False})
     seen = []
-    real = casa_scruffy.casa_scruffy_net.container_urls
+    real = scruffy.casa_scruffy_net.container_urls
 
     def spy(*args, **kwargs):
         seen.append(real(*args, **kwargs))
         return seen[-1]
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "container_urls", spy)
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "container_urls", spy)
     return client, rpc, seen
 
 
@@ -1613,18 +1613,18 @@ def test_core_is_not_asked_for_routers_when_traefik_is_down(monkeypatch):
 
 def test_index_uses_core_s_enforced_links(monkeypatch):
     client, rpc, _seen = _launch_link_client(monkeypatch)
-    monkeypatch.setattr(casa_scruffy.config, "LAUNCH_LINKS", [])     # stale import
+    monkeypatch.setattr(scruffy.config, "LAUNCH_LINKS", [])     # stale import
     rpc.results["config.enforced"] = {
         "paused_containers": [], "backup_jobs": ["weekly"],
         "links": [{"name": "CASA_JELLYFIN", "href": "https://jellyfin.casalan.com"}]}
     rpc.results["containers.routers"] = {"routers": {}, "services": {}}
     captured = {}
-    real = casa_scruffy.casa_scruffy_net.merge_declared_links
+    real = scruffy.casa_scruffy_net.merge_declared_links
 
     def spy(derived, declared):
         captured["declared"] = declared
         return real(derived, declared)
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "merge_declared_links", spy)
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "merge_declared_links", spy)
     assert client.get("/").status_code == 200
     assert ("config.enforced", {}) in rpc.calls
     assert captured["declared"] == [{"name": "CASA_JELLYFIN", "href": "https://jellyfin.casalan.com",
@@ -1634,7 +1634,7 @@ def test_index_uses_core_s_enforced_links(monkeypatch):
 def test_a_failed_router_read_is_logged_once_with_its_reason(monkeypatch, caplog):
     """4.13.1: it was logged on every page load (175 times in three hours) and never said why."""
     client, rpc, _seen = _launch_link_client(monkeypatch)
-    casa_scruffy._routers_failed[0] = None
+    scruffy._routers_failed[0] = None
     rpc.results["containers.routers"] = OSError("core is down")
     with caplog.at_level("INFO"):
         for _ in range(3):
@@ -1650,16 +1650,16 @@ def test_a_failed_router_read_is_logged_once_with_its_reason(monkeypatch, caplog
 def test_index_falls_back_to_its_own_import_when_core_cannot_say(monkeypatch):
     client, rpc, _ = _launch_link_client(monkeypatch)
     import_links = [{"name": "CASA_A", "href": "https://a.casalan.com", "zone": "lan"}]
-    monkeypatch.setattr(casa_scruffy.config, "LAUNCH_LINKS", import_links)
+    monkeypatch.setattr(scruffy.config, "LAUNCH_LINKS", import_links)
     rpc.results["config.enforced"] = OSError("core is down")
     rpc.results["containers.routers"] = OSError("core is down")
     captured = {}
-    real = casa_scruffy.casa_scruffy_net.merge_declared_links
+    real = scruffy.casa_scruffy_net.merge_declared_links
 
     def spy(derived, declared):
         captured["declared"] = declared
         return real(derived, declared)
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "merge_declared_links", spy)
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "merge_declared_links", spy)
     assert client.get("/").status_code == 200
     assert captured["declared"] == import_links
 
@@ -1705,9 +1705,9 @@ def _ui_client(tmp_path, monkeypatch, routers):
     monkeypatch.setattr(config, "STATE_MONITOR", monitor)
     for attr in ("STATE_FINDINGS", "STATE_STATUS", "UPDATE_HISTORY_FILE"):
         monkeypatch.setattr(config, attr, tmp_path / f"{attr}_missing.json")
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_traefik_routers",
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_traefik_routers",
                         lambda: {"available": True, "routers": routers})
-    monkeypatch.setattr(casa_scruffy.casa_scruffy_net, "fetch_adguard_stats", lambda: {"available": False})
+    monkeypatch.setattr(scruffy.casa_scruffy_net, "fetch_adguard_stats", lambda: {"available": False})
     client, rpc, now = make_client()
     assert login(client, now).status_code == 302
     rpc.results["containers.routers"] = {"routers": {"actual": "CASA_ACTUAL"},
@@ -1737,7 +1737,7 @@ def test_the_other_hosts_stacks_open_the_same_drawer_with_their_host_on_every_co
 
     from test_fleet_ssh import _container, _record
 
-    from config_schema import HostEntry, MultiHostConfig
+    from planet_express.core.config_schema import HostEntry, MultiHostConfig
     from planet_express.integrations import ssh_hosts
     client, _ = _ui_client(tmp_path, monkeypatch, [_ACTUAL])
     arr = {"com.docker.compose.project": "arr4k", "com.docker.compose.service": "sonarr4k"}
@@ -1779,7 +1779,7 @@ def test_a_remote_row_without_a_service_label_gets_no_compose_restart(tmp_path, 
 
     from test_fleet_ssh import _container, _record
 
-    from config_schema import HostEntry, MultiHostConfig
+    from planet_express.core.config_schema import HostEntry, MultiHostConfig
     from planet_express.integrations import ssh_hosts
     client, _ = _ui_client(tmp_path, monkeypatch, [_ACTUAL])
     labels = {"com.docker.compose.project": "arr4k"}
@@ -1916,17 +1916,17 @@ def test_the_dashboard_never_starts_a_thread_that_writes_the_icon_cache():
     developer machine. Core warms the cache when a scan writes the snapshot.
     """
     before = {t.name for t in threading.enumerate()}
-    casa_scruffy.create_app(dict(ENV))
+    scruffy.create_app(dict(ENV))
     started = {t.name for t in threading.enumerate()} - before
     assert not started, f"create_app started {started}"
-    assert not hasattr(casa_scruffy, "_warm_icons_forever")
+    assert not hasattr(scruffy, "_warm_icons_forever")
 
 
 # ── /icons ──────────────────────────────────────────────────────────────────────
 
 def _icon_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "STATE_DIR", tmp_path)
-    monkeypatch.setattr(casa_scruffy, "_ICON_CACHE", None)
+    monkeypatch.setattr(scruffy, "_ICON_CACHE", None)
     directory = tmp_path / "icons"
     directory.mkdir()
     return directory
@@ -1976,11 +1976,11 @@ def test_a_merged_lan_pill_keeps_an_icon_known_only_for_its_twin():
     """A `-lan` router folds into its sibling, and ownership may be readable for only one of
     the two. Looking at the surviving pill's `raw` alone drops the icon from a pill that has
     one -- the same reason `detail` resolves across every merged router."""
-    import casa_scruffy_net
+    from planet_express.web import scruffy_net
 
     zones = {"zones": [{"items": [{"raw": "sonarr@docker", "name": "sonarr",
                                    "raws": ["sonarr@docker", "sonarr-lan@docker"]}]}]}
-    casa_scruffy_net.link_pills(zones, [], lan_domain="casalan.com",
+    scruffy_net.link_pills(zones, [], lan_domain="casalan.com",
                                 icon_for=lambda raw: "sonarr" if raw == "sonarr-lan@docker" else None)
     assert zones["zones"][0]["items"][0]["icon"] == "sonarr"
 
@@ -2704,7 +2704,7 @@ def test_the_hosts_tab_controls_ask_core_for_a_remote_step(path, params):
     assert response.status_code == 200
     host = path.split("/")[3]
     assert ("action.remote", {**params, "host": host, "operator": "alice", "elevated": False}) in rpc.calls
-    assert ("action.remote", casa_scruffy.REMOTE_RPC_SECONDS) in rpc.timeouts      # longer than the local 5 s
+    assert ("action.remote", scruffy.REMOTE_RPC_SECONDS) in rpc.timeouts      # longer than the local 5 s
 
 
 @pytest.mark.parametrize("path", [
@@ -2744,7 +2744,7 @@ def test_update_asks_core_for_a_card(path, params):
     response = client.post(path, data={"csrf_token": csrf(client)})
     assert response.status_code == 200 and response.json["created"] is True
     assert ("update.propose", {**params, "operator": "alice"}) in rpc.calls
-    assert ("update.propose", casa_scruffy.REMOTE_RPC_SECONDS) in rpc.timeouts
+    assert ("update.propose", scruffy.REMOTE_RPC_SECONDS) in rpc.timeouts
 
 
 @pytest.mark.parametrize("path", ["/api/updates/a;b/x", "/api/updates/-x/y", "/api/hosts/-oProxy/updates/a/b",

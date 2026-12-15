@@ -26,7 +26,11 @@ from setup_wizard import (
     generate_sudoers_snippet,
 )
 
-from config_schema import SudoAllowlist, SudoGlobGrant, SudoUnitGrant
+from planet_express.core.config_schema import (
+    SudoAllowlist,
+    SudoGlobGrant,
+    SudoUnitGrant,
+)
 
 
 def test_default_config_install_commands_assign_core_user_and_modes():

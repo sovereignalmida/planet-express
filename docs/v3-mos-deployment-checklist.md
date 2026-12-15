@@ -1,5 +1,8 @@
 # v3 MOS Deployment Checklist
 
+> **v3 history.** This records how a v3 deployment was done. Its commands name the top-level `casa_*.py` and `config`
+> modules that 5.0 removed; they do not work on a current checkout. Install with [INSTALL.md](../INSTALL.md) instead.
+
 This document guides deployment of v3 (Planet Express with HostControlProvider abstraction) to a MOS/sysvinit host. v3 maintains backward compatibility with systemd; MOS deployment adds a new provider path that routes all service control through `service` instead of `systemctl`.
 
 ## Pre-Flight Checklist

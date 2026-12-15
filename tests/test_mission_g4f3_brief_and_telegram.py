@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from repair_fakes import build
 from supervisor_fakes import Rig
 
-import casa_farnsworth as fw
+from planet_express.agents import farnsworth as fw
 from planet_express.missions.brief import INSTRUCTIONS, build_brief
 
 

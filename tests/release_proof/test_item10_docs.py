@@ -9,7 +9,7 @@ import re
 
 import yaml
 
-from config_schema import MissionsConfig
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.missions.launcher.setup_steps import Paths, launcher_steps
 from release_proof.support import ROOT
 

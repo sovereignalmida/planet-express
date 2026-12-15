@@ -2,7 +2,7 @@
 import pytest
 from pydantic import ValidationError
 
-from config_schema import MissionsConfig, ModelBrokerConfig
+from planet_express.core.config_schema import MissionsConfig, ModelBrokerConfig
 
 
 def test_off_by_default_and_a_config_without_it_still_loads():

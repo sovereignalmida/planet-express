@@ -12,7 +12,7 @@ description = "A supervised sysadmin agent for Docker Compose homelabs"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
-# The runtime dependencies. requirements.txt mirrors this list until v5 (tests/test_packaging.py keeps them equal).
+# The runtime dependencies: what PE can work with. requirements.lock (scripts/lock.sh) says what it runs with (4.14).
 dependencies = [
     "anthropic>=0.40.0",
     "openai>=2.45.0",

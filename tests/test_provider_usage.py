@@ -5,7 +5,7 @@ import types
 import pytest
 from pydantic import ValidationError
 
-from config_schema import ModelBrokerConfig, ProviderUsageConfig
+from planet_express.core.config_schema import ModelBrokerConfig, ProviderUsageConfig
 from planet_express.missions import provider_usage as pu
 from planet_express.missions.model_broker import _UsageCounter
 

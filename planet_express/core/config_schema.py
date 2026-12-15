@@ -906,11 +906,11 @@ class PlanetExpressConfig(BaseModel):
     # them with SSH keys in its own ~/.ssh; no credential is ever here.
     multi_host: MultiHostConfig = MultiHostConfig()
     # Empty by default -- a fresh install grants zero sudo actions until the operator
-    # explicitly declares them here. Enforced in casa_bender.py's _check_sudo_allowlist(),
+    # explicitly declares them here. Enforced in bender.py's _check_sudo_allowlist(),
     # independent of whatever a plan's LLM-generated commands claim to need.
     sudo_allowlist: SudoAllowlist = SudoAllowlist()
     # Which command family sudo_allowlist's grants are rendered/checked against --
-    # "systemd" means `sudo systemctl <action> <unit>` (casa_bender.py's
+    # "systemd" means `sudo systemctl <action> <unit>` (bender.py's
     # _SUDO_SYSTEMCTL_RE), "mos" means `sudo service <unit> <action>`
     # (_SUDO_SERVICE_RE) -- note the argument order reverses between the two, it isn't
     # just a renamed command. Defaults to "systemd": every install predating this field

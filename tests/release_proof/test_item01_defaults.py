@@ -13,15 +13,15 @@ from checkpoint_fakes import make_env
 from missions_helpers import make_store
 from supervisor_fakes import Rig
 
-from config_schema import MissionsConfig
 from planet_express.application.mission_service import MissionService
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.integrations.rpc import RpcError, build_core_handlers
 from planet_express.missions.checkpoint import CheckpointDisabled
 from release_proof.support import ROOT
 
 
 def test_the_schema_default_and_the_shipped_example_config_have_missions_off():
-    import config_io
+    from planet_express.core import config_io
     assert MissionsConfig().enabled is False
     assert config_io.load_config_file(ROOT / "config.example.yaml").missions.enabled is False
 

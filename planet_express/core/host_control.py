@@ -6,7 +6,7 @@ host_control_systemd.py`) and `MosHostControlProvider` (`planet_express/executio
 host_control_mos.py`, `docs/designs/mos-host-control-provider.md`), proven against a real
 Devuan/sysvinit MOS VM -- this closes the Architecture Brief Addendum's "provider testability"
 item. Both providers implement the full Protocol, reads and mutation -- `MosHostControlProvider`'s
-mutating actions gate through `casa_bender._check_sudo_allowlist()` exactly like the systemd
+mutating actions gate through `bender._check_sudo_allowlist()` exactly like the systemd
 provider's, under `config.yaml`'s `host_control_provider: mos`
 (`docs/designs/mos-sudo-gate-scoping.md`).
 

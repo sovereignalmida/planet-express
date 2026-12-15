@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_bender as bender
+from planet_express.agents import bender
 from planet_express.core.hosts import HostMetrics
 from planet_express.execution import host_control_mos as hcm
 
@@ -360,7 +360,7 @@ def test_root_without_sudo_is_still_refused_outside_the_real_allowlist(monkeypat
     monkeypatch.setattr(hcm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(hcm.shutil, "which", lambda name: None)
     monkeypatch.setattr(bender, "HOST_CONTROL_PROVIDER", "mos")
-    from config_schema import SudoAllowlist, SudoUnitGrant
+    from planet_express.core.config_schema import SudoAllowlist, SudoUnitGrant
     monkeypatch.setattr(bender, "SUDO_ALLOWLIST", SudoAllowlist(
         units=[SudoUnitGrant(unit="docker", actions=["restart"])]))
 

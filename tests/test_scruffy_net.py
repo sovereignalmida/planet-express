@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_scruffy_net
+from planet_express.web import scruffy_net
 
 
 def _router(name, host=None, status="enabled", rule=None, service="svc"):
@@ -21,7 +21,7 @@ def _router(name, host=None, status="enabled", rule=None, service="svc"):
 
 
 def test_routers_group_by_registrable_domain():
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("immich@docker", "immich.casalan.com"),
         _router("wiki@docker", "wiki.casalan.com"),
         _router("blog@docker", "blog.chrisalmida.com"),
@@ -33,7 +33,7 @@ def test_routers_group_by_registrable_domain():
 def test_a_router_with_no_host_rule_lands_in_the_catch_all_bucket_last():
     """A pure PathPrefix/Method/Headers match has no zone to sort into. The bucket sorts
     last however big it gets: it is a leftovers pile, not a place."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("api@external", rule="PathPrefix(`/api`)"),
         _router("dash@external", rule="PathPrefix(`/dash`)"),
         _router("one@docker", "one.casalan.com"),
@@ -43,7 +43,7 @@ def test_a_router_with_no_host_rule_lands_in_the_catch_all_bucket_last():
 
 
 def test_a_lan_twin_merges_into_its_sibling():
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("subwave-api@docker", "subwave-api.casaalmida.com"),
         _router("subwave-api-lan@docker", "subwave-api-lan.casaalmida.com"),
     ])
@@ -57,7 +57,7 @@ def test_a_lan_twin_merges_into_its_sibling():
 def test_an_orphan_lan_router_keeps_its_own_pill():
     """Dropping a router is worse than showing a twin: an orphan -lan is a real route and
     the matrix is the only place it is listed."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("orphan-lan@docker", "orphan-lan.casaalmida.com"),
     ])
     assert [pill["name"] for pill in grouped["zones"][0]["items"]] == ["orphan-lan"]
@@ -67,7 +67,7 @@ def test_an_orphan_lan_router_keeps_its_own_pill():
 def test_a_merged_twin_keeps_the_sibling_findable_by_its_lan_hostname():
     """The hostname line is gone from the pill face, so filtering is the only way to find a
     router by host. Merging must not make the LAN hostname unsearchable."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("subwave-api@docker", "subwave-api.casaalmida.com"),
         _router("subwave-api-lan@docker", "subwave-api-lan.casaalmida.com"),
     ])
@@ -75,7 +75,7 @@ def test_a_merged_twin_keeps_the_sibling_findable_by_its_lan_hostname():
 
 
 def test_a_down_twin_makes_the_merged_pill_down():
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("api@docker", "api.casalan.com"),
         _router("api-lan@docker", "api-lan.casalan.com", status="disabled"),
     ])
@@ -86,7 +86,7 @@ def test_a_down_twin_makes_the_merged_pill_down():
 def test_two_disabled_twins_count_as_two_routers_down():
     """A merged pill can stand for two routers, so "is this pill down" and "how many routers
     behind it are down" are different questions. The header asks the second one."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("api@docker", "api.casalan.com", status="disabled"),
         _router("api-lan@docker", "api-lan.casalan.com", status="disabled"),
     ])
@@ -96,7 +96,7 @@ def test_two_disabled_twins_count_as_two_routers_down():
 
 
 def test_docker_is_untagged_and_other_providers_are_not():
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("a@docker", "a.casalan.com"),
         _router("b@file", "b.casalan.com"),
         _router("c@someplugin", "c.casalan.com"),
@@ -106,7 +106,7 @@ def test_docker_is_untagged_and_other_providers_are_not():
 
 
 def test_a_down_router_sorts_to_the_front_of_its_zone():
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("aaa@docker", "aaa.casalan.com"),
         _router("zzz@docker", "zzz.casalan.com", status="disabled"),
     ])
@@ -121,7 +121,7 @@ def test_no_router_is_ever_lost():
         _router("three@external", rule="PathPrefix(`/three`)"),
         _router("bare@docker", rule="Method(`GET`)"),
     ]
-    grouped = casa_scruffy_net.group_routers(routers)
+    grouped = scruffy_net.group_routers(routers)
     assert grouped["names"] + grouped["merged"] == len(routers)
     assert grouped["total"] == len(routers)
     assert sum(zone["count"] for zone in grouped["zones"]) == len(routers)
@@ -130,7 +130,7 @@ def test_no_router_is_ever_lost():
 def test_a_twin_on_a_different_domain_still_merges():
     """The normal shape on this host: navidrome on the public domain, navidrome-lan on the
     LAN one. Matching twins inside a zone would only ever have merged same-domain pairs."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("navidrome@docker", "navidrome.casaalmida.com"),
         _router("navidrome-lan@docker", "navidrome.casalan.com"),
     ])
@@ -142,7 +142,7 @@ def test_a_twin_on_a_different_domain_still_merges():
 
 def test_two_providers_may_share_a_short_name():
     """Traefik allows api@docker and api@file. Keying on the short name dropped one."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("api@docker", "api.casalan.com"),
         _router("api@file", "api.casalan.com"),
     ])
@@ -154,7 +154,7 @@ def test_two_providers_may_share_a_short_name():
 
 def test_an_unrelated_lan_router_does_not_steal_another_providers_sibling():
     """x-lan@file must not merge into x@docker: they are different routes."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("x@docker", "x.casalan.com"),
         _router("x-lan@file", "x-lan.casalan.com"),
     ])
@@ -164,7 +164,7 @@ def test_an_unrelated_lan_router_does_not_steal_another_providers_sibling():
 def test_a_zone_counts_routers_not_displayed_names():
     """The zone label says "n routers". With a twin merged, the displayed pill count and the
     router count differ, and the label must not quietly report the smaller one."""
-    grouped = casa_scruffy_net.group_routers([
+    grouped = scruffy_net.group_routers([
         _router("one@docker", "one.casalan.com"),
         _router("one-lan@docker", "one-lan.casalan.com"),
         _router("two@docker", "two.casalan.com"),
@@ -177,17 +177,17 @@ def test_a_zone_counts_routers_not_displayed_names():
 
 def test_an_ip_literal_host_has_no_zone():
     """Taking the last two labels of 192.168.1.94 would file it under a domain called 1.94."""
-    grouped = casa_scruffy_net.group_routers([_router("box@docker", "192.168.1.94")])
+    grouped = scruffy_net.group_routers([_router("box@docker", "192.168.1.94")])
     assert grouped["zones"][0]["name"] == "internal / external"
 
 
 def test_a_malformed_router_entry_does_not_raise():
-    grouped = casa_scruffy_net.group_routers([None, "nonsense", _router("ok@docker", "ok.casalan.com")])
+    grouped = scruffy_net.group_routers([None, "nonsense", _router("ok@docker", "ok.casalan.com")])
     assert grouped["names"] == 1
 
 
 def test_empty_input_returns_no_zones():
-    assert casa_scruffy_net.group_routers([]) == {
+    assert scruffy_net.group_routers([]) == {
         "zones": [], "total": 0, "names": 0, "merged": 0, "down": 0}
 
 
@@ -212,7 +212,7 @@ def _urls(routers):
             service = r["service"].split("@")[0]
             owners["routers"][str(r["name"]).partition("@")[0]] = service
             owners["services"][service] = service
-    return casa_scruffy_net.container_urls(routers, owners, lan_domain="casalan.com")
+    return scruffy_net.container_urls(routers, owners, lan_domain="casalan.com")
 
 
 def test_a_multi_host_router_yields_one_url_per_host_with_opposite_zones():
@@ -338,7 +338,7 @@ def _owners(routers=None, services=None):
 def test_the_join_is_by_declaring_container_not_by_the_routers_service_name():
     """Router `actual` routes to Traefik service `actual`, whose container is compose service
     `actual_server`. By service name this was a miss; by label it is CASA_ACTUAL."""
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("actual@docker", "Host(`actual.casalan.com`) || Host(`actual.casaalmida.com`)")],
         _owners({"actual": "CASA_ACTUAL"}, {"actual": "CASA_ACTUAL"}), lan_domain="casalan.com")
     assert list(urls) == ["CASA_ACTUAL"]
@@ -346,7 +346,7 @@ def test_the_join_is_by_declaring_container_not_by_the_routers_service_name():
 
 def test_two_projects_each_with_a_web_service_do_not_swap_links():
     """CASA_SUBWAVE_WEB and CASA_KARA_KEEP are both compose service `web`."""
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("subwave-web@docker", "Host(`radio.casalan.com`)", service="web-subwave"),
          _live("karakeep@docker", "Host(`keep.casalan.com`)", service="web-karakeep")],
         _owners({"subwave-web": "CASA_SUBWAVE_WEB", "karakeep": "CASA_KARA_KEEP"},
@@ -359,7 +359,7 @@ def test_two_projects_each_with_a_web_service_do_not_swap_links():
 
 
 def test_the_service_is_accepted_with_or_without_its_docker_suffix():
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("x@docker", "Host(`x.casalan.com`)", service="x@docker")],
         _owners({"x": "CASA_X"}, {"x": "CASA_X"}), lan_domain="casalan.com")
     assert list(urls) == ["CASA_X"]
@@ -368,7 +368,7 @@ def test_the_service_is_accepted_with_or_without_its_docker_suffix():
 def test_a_router_declared_on_one_container_forwarding_to_anothers_service_gets_no_link():
     """Routers labelled on gluetun (or Traefik itself) that forward to another container's
     service: the router's container is not the app, and the app did not declare the router."""
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("qbit@docker", "Host(`qbit.casalan.com`)", service="qbit")],
         _owners({"qbit": "CASA_GLUETUN"}, {"qbit": "CASA_QBIT"}), lan_domain="casalan.com")
     assert urls == {}
@@ -376,7 +376,7 @@ def test_a_router_declared_on_one_container_forwarding_to_anothers_service_gets_
 
 @pytest.mark.parametrize("service", ["nas@file", "api@internal", "missing"])
 def test_a_router_forwarding_outside_its_container_gets_no_link(service):
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("nas@docker", "Host(`nas.casalan.com`)", service=service)],
         _owners({"nas": "CASA_TRAEFIK"}, {"nas": "CASA_TRAEFIK"}), lan_domain="casalan.com")
     assert urls == {}
@@ -385,7 +385,7 @@ def test_a_router_forwarding_outside_its_container_gets_no_link(service):
 def test_a_file_route_is_never_joined_to_a_container():
     """opnsense, unraid and solar are file routes to other machines; jellyfin and plex are
     file routes to host-networked services."""
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("opnsense@file", "Host(`opnsense.casalan.com`)"),
          _live("jellyfin@file", "Host(`jellyfin.casalan.com`)")],
         _owners({"opnsense": "CASA_X", "jellyfin": "CASA_JELLYFIN"},
@@ -394,7 +394,7 @@ def test_a_file_route_is_never_joined_to_a_container():
 
 
 def test_a_router_no_container_declares_gets_no_link():
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("x@docker", "Host(`x.casalan.com`)")], _owners(), lan_domain="casalan.com")
     assert urls == {}
 
@@ -407,7 +407,7 @@ def test_a_router_no_container_declares_gets_no_link():
     {"routers": {"x": "CASA_X"}, "services": ["x"]},
     {}, None])
 def test_a_malformed_owner_map_is_not_rendered(owners):
-    urls = casa_scruffy_net.container_urls(
+    urls = scruffy_net.container_urls(
         [_live("x@docker", "Host(`x.casalan.com`)")], owners, lan_domain="casalan.com")
     assert urls == {}
 
@@ -430,9 +430,9 @@ def test_routers_fetch_follows_traefiks_pages(monkeypatch):
     """Traefik pages at 100. A router on page 2 must not silently vanish from the Network tab."""
     pages = {1: _Resp([{"name": "a@docker", "rule": "Host(`a.casalan.com`)"}], "2"),
              2: _Resp([{"name": "b@docker", "rule": "Host(`b.casalan.com`)"}], "1")}
-    monkeypatch.setattr(casa_scruffy_net.requests, "get",
+    monkeypatch.setattr(scruffy_net.requests, "get",
                         lambda url, params=None, timeout=None: pages[params["page"]])
-    got = casa_scruffy_net.fetch_traefik_routers()
+    got = scruffy_net.fetch_traefik_routers()
     assert [r["name"] for r in got["routers"]] == ["a@docker", "b@docker"]
 
 
@@ -442,28 +442,28 @@ def test_a_server_that_keeps_naming_a_next_page_is_not_followed_forever(monkeypa
     def get(url, params=None, timeout=None):
         calls.append(params["page"])
         return _Resp([], str(params["page"] + 1))
-    monkeypatch.setattr(casa_scruffy_net.requests, "get", get)
-    casa_scruffy_net.fetch_traefik_routers()
-    assert len(calls) == casa_scruffy_net._TRAEFIK_MAX_PAGES
+    monkeypatch.setattr(scruffy_net.requests, "get", get)
+    scruffy_net.fetch_traefik_routers()
+    assert len(calls) == scruffy_net._TRAEFIK_MAX_PAGES
 
 
 def test_a_declared_link_wins_over_a_derived_one():
     """The operator wrote it down precisely because the route could not be read honestly.
     Merging it with a guess would defeat the point of declaring it."""
     derived = {"travel": [{"href": "https://wrong.casalan.com", "zone": "lan"}]}
-    merged = casa_scruffy_net.merge_declared_links(
+    merged = scruffy_net.merge_declared_links(
         derived, [{"name": "travel", "href": "https://travel.casalan.com", "zone": "lan"}])
     assert merged["travel"] == [{"href": "https://travel.casalan.com", "zone": "lan"}]
 
 
 def test_a_declared_link_reaches_a_service_with_no_router_at_all():
-    merged = casa_scruffy_net.merge_declared_links(
+    merged = scruffy_net.merge_declared_links(
         {}, [{"name": "homeassistant", "href": "http://192.168.1.20:8123"}])
     assert merged["homeassistant"] == [{"href": "http://192.168.1.20:8123", "zone": "lan"}]
 
 
 def test_a_malformed_declared_link_is_ignored_rather_than_rendered():
-    merged = casa_scruffy_net.merge_declared_links(
+    merged = scruffy_net.merge_declared_links(
         {"a": [{"href": "https://a.casalan.com", "zone": "lan"}]},
         [None, {}, {"name": "b"}, {"href": "https://nameless"}])
     assert list(merged) == ["a"]
@@ -472,8 +472,8 @@ def test_a_malformed_declared_link_is_ignored_rather_than_rendered():
 # ── link_pills (T46.4 B): the pill is the link ──────────────────────────────────
 
 def _zones(routers):
-    zones = casa_scruffy_net.group_routers(routers)
-    casa_scruffy_net.link_pills(zones, routers, lan_domain="casalan.com",
+    zones = scruffy_net.group_routers(routers)
+    scruffy_net.link_pills(zones, routers, lan_domain="casalan.com",
                                 detail_for=lambda raw: f"/containers/x/{raw.split('@')[0]}")
     return {p["raw"]: p for z in zones["zones"] for p in z["items"]}
 
@@ -512,7 +512,7 @@ def test_a_pill_whose_rule_cannot_be_read_is_not_a_link():
                                   "x.casalan.com:8443", "-bad.casalan.com", ""])
 def test_only_a_plain_hostname_becomes_a_link(host):
     """Image labels can put anything between the backticks."""
-    assert casa_scruffy_net.router_urls(_live("x@docker", f"Host(`{host}`)"), lan_domain="casalan.com") == []
+    assert scruffy_net.router_urls(_live("x@docker", f"Host(`{host}`)"), lan_domain="casalan.com") == []
 
 
 # ── a negation that carves paths out of a host still serves its root ────────────
@@ -527,7 +527,7 @@ ADVENTURELOG = ("(Host(`travel.casalan.com`) || Host(`travel.casaalmida.com`)) &
 
 
 def _urls_for(rule, lan_domain="casalan.com"):
-    return casa_scruffy_net.router_urls(
+    return scruffy_net.router_urls(
         {"rule": rule, "entry_points": ["websecure"], "status": "enabled"},
         lan_domain=lan_domain)
 

@@ -12,7 +12,8 @@ REPO=/home/casaroot/planet-express
 rpc() {  # rpc <method> <json params>
     sudo -u planetexpress-web env CASA_CONFIG=/etc/planetexpress/config.yaml PYTHONPATH="$REPO" \
         "$REPO/venv/bin/python" -c '
-import json, sys, config
+import json, sys
+from planet_express.core import config
 from planet_express.integrations.rpc import call
 print(json.dumps(call(config.RPC_SOCKET, sys.argv[1], json.loads(sys.argv[2]), timeout=10)))' "$1" "$2"
 }
@@ -85,7 +86,8 @@ echo "  $(field "$out" result reason)"
 
 echo "== audit"
 sudo env CASA_CONFIG=/etc/planetexpress/config.yaml PYTHONPATH="$REPO" "$REPO/venv/bin/python" - <<'PY'
-import sqlite3, config
+import sqlite3
+from planet_express.core import config
 c = sqlite3.connect(f"file:{config.ACTIONS_DB}?mode=ro", uri=True)
 for row in c.execute("select a.action, a.risk, a.requested_via, a.status, e.status from approvals a "
                      "left join executions e on e.approval_id = a.id where a.requested_by = 't37' "

@@ -1,5 +1,5 @@
 """
-casa_zoidberg.py — Dr. Zoidberg: Canary-Tested Auto-Patcher
+planet_express/agents/zoidberg.py — Dr. Zoidberg: Canary-Tested Auto-Patcher
 "Ah, sweet mystery of life, at last I've found you! ...also, that container's dead, Jim."
 
 Weekly (or on-demand): for every eligible stack, pull each service's image and compare
@@ -13,8 +13,8 @@ through the normal plan/approval flow. Never touches forbidden stacks (ai/clawbo
 list Bender enforces, imported from config.py so it can't drift.
 
 Usage:
-    python casa_zoidberg.py              # run the canary-update pass now
-    python casa_zoidberg.py --dry-run     # report what would be pulled, touch nothing
+    pe-zoidberg                          # run the canary-update pass now
+    pe-zoidberg --dry-run                # report what would be pulled, touch nothing
 """
 
 import argparse
@@ -587,7 +587,7 @@ def _cli_command_service():
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr)   # here, not under __main__: the casa_zoidberg.py shim calls main() (4.8)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)   # here, not under __main__: the pe-zoidberg console script calls main() (4.8)
     parser = argparse.ArgumentParser(description="Zoidberg — Planet Express canary auto-updater")
     parser.add_argument("--dry-run", action="store_true", help="Report what would update, touch nothing")
     parser.add_argument(

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from missions_helpers import make_store
 
-from config_schema import MissionsConfig
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.missions.containment import FakeContainment
 from planet_express.missions.runner import MissionRunner
 from planet_express.missions.store import MissionStore
@@ -57,7 +57,7 @@ def test_an_old_config_with_the_retired_strict_settings_still_loads():
     keys (the live host's has `protected_absent: [backup]` and checkpoint backup sources) loads: accepted and ignored."""
     import yaml
 
-    from config_schema import RETIRED_STRICT_KEYS
+    from planet_express.core.config_schema import RETIRED_STRICT_KEYS
     old = yaml.safe_load("""
 enabled: false
 protected: ["service:media/traefik"]
@@ -124,7 +124,7 @@ def test_the_runner_recovers_then_ticks_then_shuts_down():
 
 @pytest.fixture
 def cgroup2_mount(tmp_path, monkeypatch):
-    import config_schema
+    from planet_express.core import config_schema
     path = tmp_path / "mountinfo"
     path.write_text("25 1 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw\n")
     monkeypatch.setattr(config_schema, "MOUNTINFO_PATH", str(path))

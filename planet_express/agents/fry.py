@@ -1,15 +1,15 @@
 """
-casa_fry.py — Philip J. Fry: Onboarding
+planet_express/agents/fry.py — Philip J. Fry: Onboarding
 "I'm hip! I'm now! I'm with it!"
 
 Called on-demand via the Telegram /install command, never on a schedule. Given a
 project URL, resolves the project's real GitHub repo and authoritative
 docker-compose.yml/.env.example (not just paraphrased docs prose), and returns
 structured requirements for a human-approved compose diff. Never executes
-anything and never writes a compose file itself — casa_farnsworth.py's
+anything and never writes a compose file itself — farnsworth.py's
 _run_install() synthesizes the final stack-specific YAML (container name,
 casaproxy network, Traefik labels) from what Fry returns, then routes it through
-casa_bender.py's existing diff-approve flow.
+bender.py's existing diff-approve flow.
 
 Uses the "large" tier model (config.model_for("large")), same as Amy — this needs
 real research synthesis, and only runs on-demand so cost is bounded regardless of

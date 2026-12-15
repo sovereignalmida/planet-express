@@ -31,9 +31,9 @@ if "REEXEC_TEST_MARKER" not in os.environ:
     assert second[1] == 'second'
 
 
-# 4.9 (docs/designs/v4.9-packaging.md): Core starts as the shim (`python casa_farnsworth.py`), as the console script
-# (`venv/bin/pe-farnsworth`, run through its shebang) or as `python -m planet_express farnsworth`, which rewrites sys.argv
-# for the command's own argparse. The re-exec'd process must be the same PID running the same command line in every case.
+# 4.9 (docs/designs/v4.9-packaging.md): Core starts as the console script (`venv/bin/pe-farnsworth`, run through its
+# shebang) or as `python -m planet_express farnsworth`, which rewrites sys.argv for the command's own argparse. A plain
+# script (how the casa_farnsworth.py shim ran before 5.0) is kept as a third form: reexec does not depend on the form. The re-exec'd process must be the same PID running the same command line in every case.
 _BODY = '''import json, os, sys
 from planet_express.core.reexec import reexec
 print(json.dumps({"pid": os.getpid(), "orig": sys.orig_argv[1:], "argv": sys.argv[1:],

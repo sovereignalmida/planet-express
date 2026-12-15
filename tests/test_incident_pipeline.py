@@ -10,8 +10,8 @@ os.environ.setdefault(
 
 from scan_helpers import as_scan
 
-import casa_farnsworth as fw
-from notifier import FakeNotifier
+from planet_express.agents import farnsworth as fw
+from planet_express.integrations.notifier import FakeNotifier
 
 
 def _snapshot(mode="full"):

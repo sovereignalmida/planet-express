@@ -15,8 +15,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import config
-import dashboard_data
+from planet_express.core import config
+from planet_express.web import dashboard_data
 
 
 def _write(path: Path, data: dict) -> None:
@@ -517,9 +517,8 @@ def test_job_freshness_tiers():
     assert dashboard_data._job_freshness(1, 24, "failed", True) == "failed"
     # unknown age (unparseable last_run) treated cautiously, not silently fresh
     assert dashboard_data._job_freshness(None, 24, "success", True) == "stale"
-    # timer_armed=None (legacy snapshot, "next_run" never collected) judges on age alone --
-    # unknown timer state must not retroactively read as "confirmed disarmed"
-    assert dashboard_data._job_freshness(10, 24, "success", None) == "fresh"
+    # a disarmed timer makes an otherwise fresh job stale (5.0: there is no "unknown" any more)
+    assert dashboard_data._job_freshness(10, 24, "success", False) == "stale"
 
 
 def test_summarize_system_and_backups_computes_freshness_from_real_now(tmp_path, monkeypatch):
@@ -614,6 +613,7 @@ def test_summarize_system_and_backups_legacy_missing_next_run_does_not_force_sta
             "daily": {
                 "state": "inactive", "result": "success", "exit_code": "0",
                 "last_run": _fmt_systemd_local(now - timedelta(hours=1)),
+                "next_run": _fmt_systemd_local(now + timedelta(hours=23)),
             },
         },
     })
@@ -621,8 +621,20 @@ def test_summarize_system_and_backups_legacy_missing_next_run_does_not_force_sta
 
     result = dashboard_data.summarize_system_and_backups()
     assert result["backups"]["daily"]["freshness"] == "fresh"
-    # tri-state: None ("unknown"), not False ("confirmed disarmed") -- the key never existed
-    assert result["backups"]["daily"]["timer_armed"] is None
+    assert result["backups"]["daily"]["timer_armed"] is True
+
+
+def test_a_job_with_no_next_run_is_not_armed(tmp_path, monkeypatch):
+    """5.0: until then a job with no next_run key read as "unknown (pre-upgrade scan)". Every scan Leela writes has it, so
+    its absence now means what an "n/a" means: nothing will run the job again."""
+    now = datetime.now(timezone.utc)
+    path = tmp_path / "latest_monitor.json"
+    _write(path, {"timestamp": now.isoformat(), "mode": "full", "system": {}, "certs": [], "backups": {
+        "daily": {"state": "inactive", "result": "success", "exit_code": "0",
+                  "last_run": _fmt_systemd_local(now - timedelta(hours=1))}}})
+    monkeypatch.setattr(config, "STATE_MONITOR", path)
+    daily = dashboard_data.summarize_system_and_backups()["backups"]["daily"]
+    assert (daily["timer_armed"], daily["freshness"], daily["next_human"]) == (False, "stale", "timer not armed")
 
 
 def test_backup_verdict_crit_when_job_overdue():
@@ -636,20 +648,20 @@ def test_backup_verdict_crit_when_job_overdue():
 
 def test_backup_verdict_crit_when_cert_expiring():
     backups = {"daily": {"freshness": "fresh", "timer_armed": True, "age_hours": 1, "age_human": "1h"}}
-    verdict = dashboard_data._backup_verdict(backups, [{"status": "expiring", "days_remaining": 3}])
+    verdict = dashboard_data._backup_verdict(backups, [{"tier": "expiring", "days_left": 3}])
     assert verdict["level"] == "crit"
 
 
 def test_backup_verdict_warn_when_cert_renew_soon():
     backups = {"daily": {"freshness": "fresh", "timer_armed": True, "age_hours": 1, "age_human": "1h"}}
-    verdict = dashboard_data._backup_verdict(backups, [{"status": "renew_soon", "days_remaining": 20}])
+    verdict = dashboard_data._backup_verdict(backups, [{"tier": "renew_soon", "days_left": 20}])
     assert verdict["level"] == "warn"
 
 
 def test_backup_verdict_ok_mentions_soonest_cert_expiry():
     backups = {"daily": {"freshness": "fresh", "timer_armed": True, "age_hours": 1, "age_human": "1h"}}
     verdict = dashboard_data._backup_verdict(
-        backups, [{"status": "valid", "days_remaining": 64}, {"status": "valid", "days_remaining": 311}]
+        backups, [{"tier": "valid", "days_left": 64}, {"tier": "valid", "days_left": 311}]
     )
     assert verdict["level"] == "ok"
     assert "64d" in verdict["detail"]
@@ -691,16 +703,16 @@ def test_backup_verdict_warn_when_cert_row_is_legacy_healthy_shape():
 
 def test_backup_verdict_crit_detail_names_both_when_job_and_cert_are_bad():
     backups = {"daily": {"freshness": "overdue", "timer_armed": False, "age_hours": None, "age_human": "never"}}
-    verdict = dashboard_data._backup_verdict(backups, [{"status": "expired", "days_remaining": -3}])
+    verdict = dashboard_data._backup_verdict(backups, [{"tier": "expired", "days_left": -3}])
     assert verdict["level"] == "crit"
     assert "job" in verdict["detail"] and "certificate" in verdict["detail"]
 
 
 def test_backup_verdict_ok_survives_cert_with_unparseable_expiry():
-    # status == "valid" with days_remaining == None (expiry parse failed) must not crash
+    # tier == "valid" with days_left == None (expiry parse failed) must not crash
     # the min() over an otherwise-empty generator.
     backups = {"daily": {"freshness": "fresh", "timer_armed": True, "age_hours": 1, "age_human": "1h"}}
-    verdict = dashboard_data._backup_verdict(backups, [{"status": "valid", "days_remaining": None}])
+    verdict = dashboard_data._backup_verdict(backups, [{"tier": "valid", "days_left": None}])
     assert verdict["level"] == "ok"
 
 
@@ -876,8 +888,8 @@ def test_summarize_health_medium_stack_alert_is_warning(tmp_path, monkeypatch):
 def test_backup_job_subset_and_legacy_template(tmp_path, monkeypatch):
     from flask import Flask, render_template
 
-    import casa_scruffy_net
-    from casa_scruffy import register_template_helpers
+    from planet_express.web import scruffy_net
+    from planet_express.web.scruffy import register_template_helpers
 
     monkeypatch.setattr(config, 'BACKUP_JOBS', ['weekly'])
     for constant in ('STATE_MONITOR', 'STATE_FINDINGS', 'STATE_STATUS', 'UPDATE_HISTORY_FILE'):
@@ -903,7 +915,7 @@ def test_backup_job_subset_and_legacy_template(tmp_path, monkeypatch):
                    telegram_bot_username='')
         # Both are added by the route, not by build_dashboard_context(); render with them
         # present so this exercises the real wiring, not the template's fallback.
-        ctx['router_zones'] = casa_scruffy_net.group_routers(ctx['traefik']['routers'])
+        ctx['router_zones'] = scruffy_net.group_routers(ctx['traefik']['routers'])
         ctx['adguard_stats'] = dashboard_data.summarize_adguard(ctx['adguard'])
         ctx['professor_lines'] = dashboard_data.build_professor_lines(ctx)
         summary = ctx['system_and_backups']

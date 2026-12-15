@@ -8,7 +8,7 @@
 #   scripts/run_rehearsal.sh --here --i-know-this-is-disposable [-- ARGS]
 #                                                     # run in place: ONLY when this machine is itself disposable
 #
-# The host needs: Docker with the compose plugin, python3 with this project's requirements (requirements.txt), and
+# The host needs: Docker with the compose plugin, python3 with this project's requirements (requirements.lock, installed by scripts/install_deps.sh), and
 # nothing running in Docker that you care about (the rehearsal refuses a host with foreign containers).
 #
 # Environment: PE_VM_DIR (--vm: where the tree is copied, default /root/pe-rehearsal), PE_PYTHON (default python3),

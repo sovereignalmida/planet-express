@@ -367,8 +367,8 @@ def test_settling_an_engine_crash_keeps_the_canary_window_open(svc):
 def test_a_rollback_is_never_refused_by_a_cooldown(svc, monkeypatch):
     """You always roll back something that just happened, so a per-target cooldown would refuse
     exactly the runs that most need to work (found in the T44 VM rehearsal)."""
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     from tests.canary_fakes import canary_step
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=1))
@@ -538,7 +538,7 @@ def test_going_forward_an_unreadable_container_stops_the_tag(svc, monkeypatch):
 
 # -- the weekly digest -------------------------------------------------------------------------------------------
 def test_the_digest_says_what_was_updated_what_was_current_and_what_needs_a_person():
-    import casa_zoidberg as zoidberg
+    from planet_express.agents import zoidberg
     results = [
         {"stack": "media", "service": "radarr", "status": "updated", "reason": "x"},
         {"stack": "media", "service": "sonarr", "status": "updated", "reason": "x"},
@@ -563,7 +563,7 @@ def test_the_digest_says_what_was_updated_what_was_current_and_what_needs_a_pers
 
 
 def test_a_quiet_pass_still_says_so_and_a_huge_one_stays_under_the_telegram_limit():
-    import casa_zoidberg as zoidberg
+    from planet_express.agents import zoidberg
     quiet = zoidberg.summarize_pass([{"stack": "a", "service": "b", "status": "no_change"}])
     assert "nothing was newer" in quiet and "Could not be updated" not in quiet
     many = [{"stack": "s", "service": f"svc{i}", "status": "skipped",
@@ -572,13 +572,13 @@ def test_a_quiet_pass_still_says_so_and_a_huge_one_stays_under_the_telegram_limi
 
 
 def test_service_names_are_escaped_for_telegram_html():
-    import casa_zoidberg as zoidberg
+    from planet_express.agents import zoidberg
     text = zoidberg.summarize_pass([{"stack": "a<b", "service": "c&d", "status": "updated", "reason": ""}])
     assert "a&lt;b/c&amp;d" in text
 
 
 def test_the_pass_sends_the_digest_and_a_failing_send_never_fails_the_pass(monkeypatch):
-    import casa_zoidberg as zoidberg
+    from planet_express.agents import zoidberg
     sent = []
 
     class Tg:
@@ -598,14 +598,14 @@ def test_the_pass_sends_the_digest_and_a_failing_send_never_fails_the_pass(monke
 def test_hermes_no_longer_turns_image_age_into_findings():
     from scan_helpers import as_scan
 
-    import casa_hermes
-    assert "Image age is NOT a finding" in casa_hermes.SYSTEM_PROMPT
-    slim = casa_hermes._slim_snapshot(as_scan(image_candidates=[{"repo": "redis", "tag": "latest", "stale_days": 42}]))
+    from planet_express.agents import hermes
+    assert "Image age is NOT a finding" in hermes.SYSTEM_PROMPT
+    slim = hermes._slim_snapshot(as_scan(image_candidates=[{"repo": "redis", "tag": "latest", "stale_days": 42}]))
     assert "image_candidates" not in slim
 
 
 def test_a_failed_rollback_is_urgent_never_reported_as_rolled_back():
-    import casa_zoidberg as zoidberg
+    from planet_express.agents import zoidberg
     text = zoidberg.summarize_pass([
         {"stack": "a", "service": "x", "status": "rollback_failed", "reason": "boom"},
         {"stack": "a", "service": "y", "status": "interrupted", "reason": "?"},
@@ -615,7 +615,7 @@ def test_a_failed_rollback_is_urgent_never_reported_as_rolled_back():
 
 
 def test_a_pass_that_checked_nothing_still_sends_its_digest(monkeypatch):
-    import casa_zoidberg as zoidberg
+    from planet_express.agents import zoidberg
     sent = []
 
     class Tg:
@@ -746,7 +746,7 @@ def test_a_failing_adguard_update_is_rolled_back_from_the_local_image(tmp_path):
 def test_a_long_digest_is_cut_at_a_line_so_no_html_tag_is_left_open():
     import re
 
-    import casa_zoidberg as z
+    from planet_express.agents import zoidberg as z
     results = [{"stack": f"stack{i}", "service": "x" * 40, "status": "needs_attention", "reason": "r"} for i in range(40)]
     text = z.summarize_pass(results, limit=600)
     assert len(text) <= 600 and text.endswith("…")

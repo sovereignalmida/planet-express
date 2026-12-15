@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from state_models import (
+from planet_express.core.state_models import (
     Findings,
     MonitorSnapshot,
     RunStatus,

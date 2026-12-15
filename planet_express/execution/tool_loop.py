@@ -40,7 +40,7 @@ def run_tool_loop(
     log_text: Callable[[str], None],
 ) -> None:
     # Tools-less summaries fabricated evidence: see the full note above
-    # _run_diagnostic_tool in casa_farnsworth.py. Text is only logged, never forwarded.
+    # _run_diagnostic_tool in farnsworth.py. Text is only logged, never forwarded.
     calls_made = 0
     for _ in range(max_calls):
         turn = adapter.request()

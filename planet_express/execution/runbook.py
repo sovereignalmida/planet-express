@@ -45,7 +45,7 @@ _INITD_UNIT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 def _unit_name_for_provider(value: str) -> str:
     """A unit name is a systemd unit (`casa-stacks.service`) or, on a MOS host, an init.d script
     (`cron`). Which one is a property of the host (`HOST_CONTROL_PROVIDER`), the same switch
-    `casa_bender._check_sudo_allowlist()` uses -- never of the document, so a plan cannot pick the
+    `bender._check_sudo_allowlist()` uses -- never of the document, so a plan cannot pick the
     laxer shape for itself. Imported lazily: this module is a pure schema and must not load config
     at import time."""
     from planet_express.agents import bender as casa_bender

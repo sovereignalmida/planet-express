@@ -41,8 +41,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("CASA_CONFIG", str(ROOT / "config.example.yaml"))
 
-import config
-import web_auth
+from planet_express.application import web_auth
+from planet_express.core import config
 
 OPERATOR = "design"
 
@@ -57,7 +57,7 @@ def _systemd_local(when):
 
 # Three different vocabularies describe the same container, and a fixture that mixes them up
 # produces a dashboard that disagrees with itself rather than one that looks broken. All three
-# come straight from casa_leela.py:
+# come straight from leela.py:
 #
 #   containers[].status        the raw `docker ps` string. _container_state() buckets on
 #                              .startswith("Up"), so "running (healthy)" reads as DOWN.
@@ -510,13 +510,12 @@ def main() -> int:
     config.STATE_STATUS = state / "run_status.json"
     config.UPDATE_HISTORY_FILE = state / "update_history.json"
 
-    import casa_scruffy
-    import casa_scruffy_net
+    from planet_express.web import scruffy, scruffy_net
 
-    casa_scruffy_net.fetch_traefik_routers = fixture_routers
+    scruffy_net.fetch_traefik_routers = fixture_routers
     # Widgets from fixtures: the real fetcher would try the fixture containers' addresses.
-    casa_scruffy.WidgetFetcher = FixtureWidgets
-    casa_scruffy_net.fetch_adguard_stats = lambda: {
+    scruffy.WidgetFetcher = FixtureWidgets
+    scruffy_net.fetch_adguard_stats = lambda: {
         "available": True, "configured": True, "num_dns_queries": 35591,
         "num_blocked_filtering": 7982, "avg_processing_time": 0.041,
     }
@@ -532,7 +531,7 @@ def main() -> int:
         f"PE_OPERATOR_{OPERATOR.upper()}_TOTP_SECRET": totp_secret,
     }
 
-    app = casa_scruffy.create_app(env, rpc_call=OfflineRpc())
+    app = scruffy.create_app(env, rpc_call=OfflineRpc())
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
     @app.after_request

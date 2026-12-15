@@ -122,7 +122,7 @@ import sys
 sys.path.insert(0, '/path/to/planet-express')  # adjust if needed
 
 try:
-    import config
+    from planet_express.core import config
     provider = config.get_host_control()
     print(f"✓ Provider active: {provider.__class__.__name__}")
 

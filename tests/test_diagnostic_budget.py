@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import casa_farnsworth as farnsworth
+from planet_express.agents import farnsworth
 
 
 def test_executes_and_increments_under_budget(monkeypatch):

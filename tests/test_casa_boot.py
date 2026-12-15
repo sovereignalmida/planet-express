@@ -8,8 +8,8 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 
 from docker_fakes import container as make_container, inspect_line
 
-import casa_boot
-import config
+from planet_express.agents import boot
+from planet_express.core import config
 from planet_express.core.docker_state import parse_container as make_container_from_line
 
 ID_A = "a" * 64
@@ -95,7 +95,7 @@ def _stack(tmp_path, monkeypatch, name="media"):
 
 
 def _install(monkeypatch, fake):
-    monkeypatch.setattr(casa_boot.subprocess, "run", fake)
+    monkeypatch.setattr(boot.subprocess, "run", fake)
     return fake
 
 
@@ -115,7 +115,7 @@ def test_dead_namespace_reference_is_force_recreated(tmp_path, monkeypatch):
         {compose_file: [0, 0]}, f"{ID_A}\n", [f"{row}\n", f"{row}\n"],
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     assert _force_recreates(fake) == [[
         "docker", "compose", "-f", compose_file, "up", "-d", "--force-recreate", "qbittorrent",
     ]]
@@ -132,7 +132,7 @@ def test_live_namespace_reference_is_left_alone(tmp_path, monkeypatch):
         {compose_file: [0]}, f"{ID_A}\n{ID_B}\n", [f"{dependent}\n{target}\n"] * 2,
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     assert not _force_recreates(fake)
 
 
@@ -140,7 +140,7 @@ def test_failed_stack_then_successful_retry_is_success(tmp_path, monkeypatch, ca
     _, compose_file = _stack(tmp_path, monkeypatch)
     _install(monkeypatch, FakeDocker({compose_file: [1, 0]}, "", ["", ""]))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     assert "Retrying failed stacks once: media" in capsys.readouterr().out
 
 
@@ -154,7 +154,7 @@ def test_failed_retry_exits_nonzero_and_names_down_container(tmp_path, monkeypat
         {compose_file: [1, 1]}, f"{ID_A}\n", [f"{down}\n", f"{down}\n"],
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 1
+    assert boot.bring_up_all_stacks() == 1
     output = capsys.readouterr().out
     assert "CASA_AIRWAVE_DB (state exited, exit 1)" in output
     assert "retry failed" in output
@@ -169,7 +169,7 @@ def test_created_container_is_reported(tmp_path, monkeypatch, capsys):
         {compose_file: [0]}, f"{ID_A}\n", [f"{created}\n", f"{created}\n"],
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 1
+    assert boot.bring_up_all_stacks() == 1
     assert "CASA_IMMICH_SERVER (state created, exit 0)" in capsys.readouterr().out
 
 
@@ -177,7 +177,7 @@ def test_dead_namespace_without_compose_labels_does_not_crash(monkeypatch, capsy
     row = _row(name="CASA_UNMANAGED", network_mode=f"container:{DEAD_ID}")
     fake = _install(monkeypatch, FakeDocker({}, f"{ID_A}\n", [f"{row}\n"]))
 
-    assert casa_boot.repair_dead_namespace_references() == 0
+    assert boot.repair_dead_namespace_references() == 0
     assert not _force_recreates(fake)
     assert "Skipping CASA_UNMANAGED" in capsys.readouterr().out
 
@@ -189,7 +189,7 @@ def test_all_healthy_path_performs_zero_recreates(tmp_path, monkeypatch):
         {compose_file: [0]}, f"{ID_A}\n", [f"{healthy}\n", f"{healthy}\n"],
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     assert not _force_recreates(fake)
 
 
@@ -204,20 +204,20 @@ def test_slow_dry_run_does_not_shrink_the_real_boot_timeout(tmp_path, monkeypatc
     ))
 
     clock = {"t": 1_000.0}
-    monkeypatch.setattr(casa_boot.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(boot.time, "monotonic", lambda: clock["t"])
 
     def slow_summarize(stacks):
         clock["t"] += 200.0  # simulate a dry run that took 200s
         return ["[dry-run graph] simulated slow pass"]
 
-    monkeypatch.setattr(casa_boot.dependency_dryrun, "summarize", slow_summarize)
+    monkeypatch.setattr(boot.dependency_dryrun, "summarize", slow_summarize)
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     up_timeouts = [
         kwargs["timeout"] for argv, kwargs in fake.calls
         if argv[:2] == ["docker", "compose"] and "up" in argv and "timeout" in kwargs
     ]
-    assert up_timeouts and min(up_timeouts) > casa_boot.BOOT_TIMEOUT_SECONDS - 5
+    assert up_timeouts and min(up_timeouts) > boot.BOOT_TIMEOUT_SECONDS - 5
 
 
 def test_dead_reference_from_an_inactive_stack_is_not_recreated(tmp_path, monkeypatch):
@@ -228,7 +228,7 @@ def test_dead_reference_from_an_inactive_stack_is_not_recreated(tmp_path, monkey
     )
     fake = _install(monkeypatch, FakeDocker({}, f"{ID_A}\n", [f"{row}\n"]))
 
-    assert casa_boot.repair_dead_namespace_references(
+    assert boot.repair_dead_namespace_references(
         active_compose_files={str((active / "docker-compose.yml").resolve())},
     ) == 0
     assert not _force_recreates(fake)
@@ -245,7 +245,7 @@ def test_inactive_down_container_does_not_fail_active_boot(tmp_path, monkeypatch
         {compose_file: [0]}, f"{ID_A}\n{ID_B}\n", [f"{inactive}\n{healthy}\n"] * 2,
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
 
 
 def test_paused_container_is_not_recreated_or_reported_down(tmp_path, monkeypatch):
@@ -259,7 +259,7 @@ def test_paused_container_is_not_recreated_or_reported_down(tmp_path, monkeypatc
         {compose_file: [0]}, f"{ID_A}\n", [f"{paused}\n", f"{paused}\n"],
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     assert not _force_recreates(fake)
 
 
@@ -273,7 +273,7 @@ def test_compose_one_off_is_not_recreated_or_reported_down(tmp_path, monkeypatch
         {compose_file: [0]}, f"{ID_A}\n", [f"{one_off}\n", f"{one_off}\n"],
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     assert not _force_recreates(fake)
 
 
@@ -287,7 +287,7 @@ def test_failed_namespace_recreate_makes_boot_fail(tmp_path, monkeypatch, capsys
         {compose_file: [0, 1]}, f"{ID_A}\n", [f"{stale}\n", f"{healthy}\n"],
     ))
 
-    assert casa_boot.bring_up_all_stacks() == 1
+    assert boot.bring_up_all_stacks() == 1
     assert "Failed namespace recreates: 1" in capsys.readouterr().out
 
 
@@ -302,7 +302,7 @@ def test_a_service_deleted_from_an_ACTIVE_compose_file_does_not_fail_the_boot():
     all. Here the file is active and only the SERVICE is gone.
     """
 
-    import casa_boot
+    from planet_express.agents import boot
 
     class _Fake(FakeDocker):
         pass
@@ -314,12 +314,12 @@ def test_a_service_deleted_from_an_ACTIVE_compose_file_does_not_fail_the_boot():
         declared_services={"test"},          # lidarr is gone from the file
     )
     assert "lidarr" not in fake._declared()
-    assert casa_boot._is_orphan_of_removed_service(
+    assert boot._is_orphan_of_removed_service(
         make_container(name="CASA_LIDARR", service="lidarr", status="exited", exit_code=0, project="media"),
         {"test"},
     )
     # and a service that IS still declared is never treated as an orphan
-    assert not casa_boot._is_orphan_of_removed_service(
+    assert not boot._is_orphan_of_removed_service(
         make_container(name="CASA_TEST", service="test", status="exited", exit_code=1, project="media"),
         {"test"},
     )
@@ -327,15 +327,15 @@ def test_a_service_deleted_from_an_ACTIVE_compose_file_does_not_fail_the_boot():
 
 def test_unreadable_service_list_does_not_silently_ignore_containers():
     """Unreadable is not empty. If the declared set cannot be read, nothing is an orphan."""
-    import casa_boot
-    assert not casa_boot._is_orphan_of_removed_service(
+    from planet_express.agents import boot
+    assert not boot._is_orphan_of_removed_service(
         make_container(name="CASA_LIDARR", service="lidarr", status="exited", exit_code=0, project="media"), None,
     )
 
 
 def test_bring_up_all_stacks_actually_reorders_a_wrong_baseline(tmp_path, monkeypatch):
     """End-to-end proof, not just unit-level, and deliberately NOT using "network" as either
-    stack's name: casa_boot.py's own baseline sort hardcodes "network" first, so a test built
+    stack's name: boot.py's own baseline sort hardcodes "network" first, so a test built
     around it (an earlier version of this test did exactly this) can pass for the wrong reason
     -- the hardcoded rule solving it before boot_order.py ever runs. Here the baseline's
     alphabetical tie-break gets it backwards on its own (aconsumer < zprovider), so only a real
@@ -375,7 +375,7 @@ def test_bring_up_all_stacks_actually_reorders_a_wrong_baseline(tmp_path, monkey
     # its own, which is the whole point of the test.
     assert sorted([consumer_dir.name, provider_dir.name]) == ["aconsumer", "zprovider"]
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
 
     up_calls = [argv for argv, _ in fake.calls if argv[:2] == ["docker", "compose"] and "up" in argv]
     compose_files_in_order = [argv[argv.index("-f") + 1] for argv in up_calls]
@@ -401,12 +401,12 @@ def test_a_finished_one_shot_does_not_fail_the_boot(tmp_path, monkeypatch, capsy
     ))
     _install(monkeypatch, FakeDocker({compose_file: [0]}, f"{ID_A}\n{ID_B}\n{ID_C}\n", [rows, rows]))
 
-    assert casa_boot.bring_up_all_stacks() == 0
+    assert boot.bring_up_all_stacks() == 0
     assert "All stacks started." in capsys.readouterr().out
 
 
 def test_clean_exits_that_are_not_awaited_one_shots_are_down(tmp_path, monkeypatch, capsys):
-    """Restart "no" alone excuses nothing (most casa_boot-started services have it); nor does a
+    """Restart "no" alone excuses nothing (most boot-started services have it); nor does a
     restarting policy, a failed exit, or a waiter in a different project."""
     _, compose_file = _stack(tmp_path, monkeypatch)
     ids = [ch * 64 for ch in "defg"]
@@ -424,7 +424,7 @@ def test_clean_exits_that_are_not_awaited_one_shots_are_down(tmp_path, monkeypat
     ))
     _install(monkeypatch, FakeDocker({compose_file: [0]}, "".join(f"{i}\n" for i in ids), [rows, rows]))
 
-    assert casa_boot.bring_up_all_stacks() == 1
+    assert boot.bring_up_all_stacks() == 1
     output = capsys.readouterr().out
     assert "CASA_TRAEFIK (state exited, exit 0)" in output
     assert "CASA_STOPPED (state exited, exit 0)" in output
@@ -443,6 +443,6 @@ def test_boot_stops_reading_after_the_first_failed_inspect_batch(monkeypatch):
             return 0, ids, ""
         return 1, "", "daemon hiccup"
 
-    monkeypatch.setattr(casa_boot, "_docker_call", fake_call)
-    assert casa_boot._containers() is None
+    monkeypatch.setattr(boot, "_docker_call", fake_call)
+    assert boot._containers() is None
     assert calls == [["docker", "ps"], ["docker", "inspect"]]

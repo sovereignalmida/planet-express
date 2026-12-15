@@ -15,14 +15,14 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 os.environ.setdefault("CASA_CONFIG", str(HERE.parent / "config.example.yaml"))
 
+from scan_helpers import without_pre_5_cert_names
 from v4_6_scans import outputs
 
-import casa_farnsworth
-import casa_hermes
+from planet_express.agents import farnsworth, hermes
 from planet_express.application import remote_health
 from planet_express.core import incidents
+from planet_express.core.state_models import CertError, DiskRow, MonitorSnapshot
 from planet_express.missions.verify import baseline
-from state_models import CertError, DiskRow, MonitorSnapshot
 
 GOLDEN = json.loads((HERE / "data" / "v4_6_parity" / "golden.json").read_text())
 
@@ -51,6 +51,10 @@ def test_every_consumer_gives_what_it_gave_on_the_dict(name):
         if key == "report_status":
             assert all(_VERSION_SUFFIX.search(t.split("\n", 1)[0]) for t in now[key]), "the version ends the first line"
             assert _without_version(now[key]) == golden[key], key
+            continue
+        if key == "hermes_json":
+            # 5.0's one intended change: the scan Hermes reads carries a cert's days_left/tier only (scan_helpers).
+            assert json.loads(now[key]) == without_pre_5_cert_names(json.loads(golden[key])), key
             continue
         assert now[key] == golden[key], key
     # The baseline too, except cert errors: their key is the one intended change (criterion 4, below).
@@ -90,17 +94,15 @@ def test_the_same_broken_cert_reworded_is_the_same_finding():
     assert len(baseline.new_findings(before, other)) == 1                              # the media cert is new
 
 
-def test_a_baseline_saved_before_4_6_still_sees_its_cert_error_as_already_there():
-    """Before 4.6 every cert error had the identity "", so a saved baseline cannot say which cert was broken. A mission
-    checkpointed then and verified now must not fail on a cert error it found broken: such a baseline compares cert errors
-    as 4.5 did. A baseline from 4.6 on is compared exactly."""
-    legacy = [baseline.Finding(kind="cert_error", resource_id=baseline.UNSCOPED,
-                               key_hash=baseline._key("cert_error", baseline.UNSCOPED, ""), severity="MEDIUM")]
+def test_since_5_0_a_cert_error_new_against_any_baseline_is_reported():
+    """Until 5.0 a baseline saved before 4.6 (every cert error under identity "") exempted every fresh cert error. No such
+    baseline is left (the deploy checked no open mission predates 4.6), so the exemption is gone: each cert error is new
+    unless the baseline has that very one."""
+    pre_4_6 = [baseline.Finding(kind="cert_error", resource_id=baseline.UNSCOPED,
+                                key_hash=baseline._key("cert_error", baseline.UNSCOPED, ""), severity="MEDIUM")]
     fresh = baseline.normalize(_with_cert_errors(("certs", "certs.crt: openssl failed"), ("media", "media.crt: missing")))
-    assert baseline.new_findings(legacy, fresh) == []
-    assert len(baseline.new_findings([], fresh)) == 2
-    other = baseline.normalize(MonitorSnapshot.model_validate({**GOLDEN["rich"]["scan"]}))
-    assert {f.kind for f in baseline.new_findings(legacy, other)} == {f.kind for f in other} - {"cert_error"}
+    assert len(baseline.new_findings(pre_4_6, fresh)) == 2
+    assert baseline.new_findings(fresh[:1], fresh) == fresh[1:]
 
 
 def test_the_baseline_reads_every_section_of_the_scan_by_name():
@@ -122,9 +124,9 @@ def test_the_re_measured_disk_is_a_scan_that_validates_to_itself():
 
 
 CONSUMERS = [
-    casa_farnsworth._prunable_bytes, casa_farnsworth._docker_disk_alert, casa_farnsworth._container_blocks_prune,
-    casa_farnsworth._has_incomplete_stacks, casa_farnsworth._safe_to_prune, casa_farnsworth.maybe_run_safe_prune,
-    casa_farnsworth._send_status_report, casa_farnsworth._report_other_hosts, casa_hermes._slim_snapshot,
+    farnsworth._prunable_bytes, farnsworth._docker_disk_alert, farnsworth._container_blocks_prune,
+    farnsworth._has_incomplete_stacks, farnsworth._safe_to_prune, farnsworth.maybe_run_safe_prune,
+    farnsworth._send_status_report, farnsworth._report_other_hosts, hermes._slim_snapshot,
     incidents.observations_from_snapshot, baseline.normalize, remote_health.report_lines,
 ]
 

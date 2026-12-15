@@ -11,8 +11,8 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 import pytest
 from test_scruffy_routes import ENV, csrf, login  # noqa: F401
 
-import casa_scruffy
-import config
+from planet_express.core import config
+from planet_express.web import scruffy
 
 CID = "0123456789abcdef"
 STATUS = {"enabled": True, "open": 1, "max_open": 10, "token_budget": 500000, "proposal_only": False,
@@ -54,7 +54,7 @@ def web(monkeypatch):
     monkeypatch.setattr(config, "MISSIONS_ENABLED", True, raising=False)
     core = Core()
     now = [1800000000.0]
-    app = casa_scruffy.create_app(ENV, rpc_call=core, clock=lambda: now[0])
+    app = scruffy.create_app(ENV, rpc_call=core, clock=lambda: now[0])
     app.testing = True
     client = app.test_client()
     assert login(client, now).status_code == 302
@@ -72,7 +72,7 @@ def token(client):
                                           ("post", f"/api/console/{CID}/archive"), ("post", f"/api/console/{CID}/plan/scrap")])
 def test_every_console_route_needs_a_signed_in_operator(method, path):
     core = Core()
-    app = casa_scruffy.create_app(ENV, rpc_call=core, clock=lambda: 1800000000.0)
+    app = scruffy.create_app(ENV, rpc_call=core, clock=lambda: 1800000000.0)
     app.testing = True
     response = getattr(app.test_client(), method)(path)
     assert response.status_code in (302, 401, 400) and core.methods() == []

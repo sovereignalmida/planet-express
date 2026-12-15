@@ -3,7 +3,7 @@ planet_express/execution/actions.py — container facts and health checks shared
 canary updater (casa_zoidberg), Amy's failure investigation (casa_farnsworth) and, from
 landing 1b, the typed-action verifier.
 
-Extracted from casa_zoidberg.py in landing 1a (T5) with behavior unchanged, pinned by
+Extracted from zoidberg.py in landing 1a (T5) with behavior unchanged, pinned by
 tests/test_zoidberg_health_regression.py. Every command is an argv list run through
 casa_bender.run_argv: no shell, minimal environment. That also closes a real gap in the
 old Amy label lookup, which interpolated a container name (possibly from an LLM-written
@@ -32,7 +32,7 @@ from planet_express.execution.runbook import (
 
 log = logging.getLogger("planetexpress.actions")
 
-# Same as casa_zoidberg._run()'s default, which these checks used before the extraction.
+# Same as zoidberg._run()'s default, which these checks used before the extraction.
 # A shorter value turns a slow or remote daemon into a "missing/unhealthy" verdict and a
 # false canary rollback (Codex review, landing 1a). Latency-sensitive callers (the 1b RPC
 # read path) pass their own shorter timeout instead of lowering this.

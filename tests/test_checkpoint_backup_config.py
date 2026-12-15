@@ -12,7 +12,7 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 from checkpoint_fakes import make_env
 from pydantic import ValidationError
 
-from config_schema import CheckpointConfig, MissionsConfig
+from planet_express.core.config_schema import CheckpointConfig, MissionsConfig
 from planet_express.missions.checkpoint.service import CheckpointSettings
 
 

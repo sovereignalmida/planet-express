@@ -20,15 +20,15 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_farnsworth as fw
-from config_schema import HostEntry, MultiHostConfig
-from notifier import FakeNotifier
+from planet_express.agents import farnsworth as fw
 from planet_express.application import command_service as cs_mod, remote_health
 from planet_express.application.command_service import CommandService
 from planet_express.core import config
+from planet_express.core.config_schema import HostEntry, MultiHostConfig
 from planet_express.core.store import Store
 from planet_express.execution import engine, policy, remote, runbook as runbooks
 from planet_express.integrations import ssh_act, ssh_hosts
+from planet_express.integrations.notifier import FakeNotifier
 
 ENGINE = "ENG-CASALAB-1"
 ROOT = "/home/casaroot/stacks/arr4k"

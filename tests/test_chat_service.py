@@ -153,8 +153,7 @@ def test_the_lookup_the_prompt_recommends_is_actually_permitted():
     model into a refusal loop."""
     import re
 
-    import casa_bender as bender
-    import casa_farnsworth as fw
+    from planet_express.agents import bender, farnsworth as fw
 
     recommended = re.search(r"^  (docker ps -a --format .*)$", fw.CHAT_SYSTEM_PROMPT, re.MULTILINE)
     assert recommended, "the prompt no longer shows the model how to resolve a name"
@@ -165,7 +164,7 @@ def test_the_prompt_tells_the_model_nobody_can_answer_it():
     """Chat has no memory between questions and the operator's reply is a new investigation, so a
     model that ends with a question asks into the void — and the transcript UI makes it look like
     a conversation, which is what invites the dead-end reply."""
-    import casa_farnsworth as fw
+    from planet_express.agents import farnsworth as fw
 
     prompt = fw.CHAT_SYSTEM_PROMPT.lower()
     assert "cannot reply" in prompt
@@ -174,6 +173,6 @@ def test_the_prompt_tells_the_model_nobody_can_answer_it():
 
 
 def test_the_prompt_forbids_concluding_absence_from_a_filtered_search():
-    import casa_farnsworth as fw
+    from planet_express.agents import farnsworth as fw
 
     assert "fact about your search, not about the host" in fw.CHAT_SYSTEM_PROMPT

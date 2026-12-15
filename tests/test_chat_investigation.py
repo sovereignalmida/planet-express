@@ -14,7 +14,7 @@ from test_diagnostic_evidence import (
     _oa_text,
 )
 
-import casa_farnsworth as f
+from planet_express.agents import farnsworth as f
 from planet_express.application.command_service import ProposeResult
 
 

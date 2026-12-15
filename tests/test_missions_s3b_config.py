@@ -3,8 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-import config_schema
-from config_schema import MissionsConfig
+from planet_express.core import config_schema
+from planet_express.core.config_schema import MissionsConfig
 
 CGROUP2 = "25 1 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw\n30 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
 

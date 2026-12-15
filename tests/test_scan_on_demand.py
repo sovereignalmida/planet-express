@@ -16,10 +16,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_farnsworth as fw
-from notifier import FakeNotifier
+from planet_express.agents import farnsworth as fw
+from planet_express.core.state_models import MonitorSnapshot
+from planet_express.integrations.notifier import FakeNotifier
 from planet_express.integrations.rpc import RpcError, build_core_handlers
-from state_models import MonitorSnapshot
 
 
 class _Window:

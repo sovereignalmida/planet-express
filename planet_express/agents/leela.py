@@ -1,5 +1,5 @@
 """
-casa_leela.py — Leela: System Monitor
+planet_express/agents/leela.py — Leela: System Monitor
 "I'm the only one around here with the training, the qualifications,
  and the hair to keep this ship in one piece."
 
@@ -7,9 +7,9 @@ Collects raw system state as structured JSON. No analysis, no prose.
 Runs fast, batches all checks in one pass, returns clean JSON for Hermes.
 
 Usage:
-    python casa_leela.py              # prints JSON to stdout
-    python casa_leela.py --updates    # image update check only
-    python casa_leela.py --status     # quick disk + container health only
+    pe-leela                          # prints JSON to stdout
+    pe-leela --updates                # image update check only
+    pe-leela --status                 # quick disk + container health only
 """
 
 import argparse
@@ -557,7 +557,7 @@ def check_docker_disk() -> DockerDisk:
 def check_mounts() -> Mounts:
     """Verify all expected SMB mounts are actually reachable.
 
-    Delegates to casa_stackctl.check_mounts() (config.MOUNT_UNITS is the single source of
+    Delegates to stackctl.check_mounts() (config.MOUNT_UNITS is the single source of
     truth for the unit->path list) rather than keeping a second implementation here. This
     used to check `systemctl list-units --state=active` instead of real reachability --
     but a persistent CIFS mount (casamedia) can stay "active (mounted)" in systemd's eyes
@@ -1100,7 +1100,7 @@ def check_backups() -> dict[str, BackupJob]:
     delegating to stackctl.check_mounts() above. Reshaped into the dict-keyed-by-job-name
     shape the dashboard already expects, plus a static cadence_hours the dashboard uses to
     judge staleness (a oneshot service's own ActiveState is always "inactive" between
-    runs -- see casa_hermes.py's system prompt -- so "state" stays in the payload for
+    runs -- see hermes.py's system prompt -- so "state" stays in the payload for
     completeness but the dashboard doesn't lead with it)."""
     timers = {t["label"]: t for t in stackctl.check_backups()}
     result = {}
@@ -1322,8 +1322,6 @@ def _parse_cert_file(path: Path) -> dict:
         "days_left": days_left,
         "tier": _cert_expiry_status(days_left),
         "life_pct": min(max(round((days_left or 0) / 365 * 100), 0), 100),
-        "days_remaining": days_left,
-        "status": _cert_expiry_status(days_left),
     }
 
 
@@ -1412,7 +1410,7 @@ def run_updates() -> MonitorSnapshot:
 
 
 def main() -> None:
-    """The command-line entry point (moved here from the `__main__` block in 4.8). The top-level `casa_leela.py` runs it."""
+    """The command-line entry point (moved here from the `__main__` block in 4.8). The `pe-leela` console script runs it."""
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     parser = argparse.ArgumentParser(description="Leela — CasaMediaServer monitor")
     parser.add_argument("--status",  action="store_true", help="Quick status only")

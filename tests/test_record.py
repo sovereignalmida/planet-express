@@ -195,7 +195,7 @@ def test_select_filters_pages_and_counts_each_filter_over_the_others():
 
 
 def test_the_record_rpc_validates_and_answers_with_missions_off(tmp_path, monkeypatch):
-    import config
+    from planet_express.core import config
     from planet_express.integrations.rpc import RpcError, build_core_handlers
     store, conn = _db(tmp_path)
     _approval(conn, "a1", origin="system")

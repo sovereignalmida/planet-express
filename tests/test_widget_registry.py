@@ -259,7 +259,7 @@ def test_adguard_asks_for_the_credentials_this_host_actually_has():
     """config.adguard_credentials() reads ADGUARD_USERNAME and ADGUARD_PASSWORD from
     /etc/planetexpress-dashboard.env. A widget naming anything else reads as "not
     configured" on a host that is configured."""
-    import config
+    from planet_express.core import config
 
     auth = registry.load_widgets()["adguard"]["auth"]
     assert (auth["username_env"], auth["password_env"]) == ("ADGUARD_USERNAME", "ADGUARD_PASSWORD")

@@ -202,7 +202,7 @@ def test_begin_shutdown_waits_for_a_start_that_is_already_launching(tmp_path):
 # ── #8 the default session uid range is clear of systemd's DynamicUser range ─────────────────────────
 
 def test_the_schema_default_is_the_launchers_one_default_range():
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     from planet_express.missions.launcher.config import DEFAULT_UID_RANGE
     cfg = MissionsConfig()
     assert (cfg.session_uid_min, cfg.session_uid_max) == DEFAULT_UID_RANGE
@@ -210,7 +210,7 @@ def test_the_schema_default_is_the_launchers_one_default_range():
 
 @pytest.mark.parametrize("low,high", [(61000, 61999), (61184, 61300), (65000, 65600), (60000, 70000), (65519, 65530), (61100, 61184)])
 def test_an_enabled_config_with_a_range_overlapping_systemd_dynamic_users_is_refused(low, high):
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     with pytest.raises(ValueError, match="DynamicUser"):
         MissionsConfig(enabled=True, session_uid_min=low, session_uid_max=high)
 
@@ -218,7 +218,7 @@ def test_an_enabled_config_with_a_range_overlapping_systemd_dynamic_users_is_ref
 def test_a_config_with_missions_off_still_loads_with_an_old_explicit_range_and_never_reads_passwd(monkeypatch):
     import pwd
 
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     monkeypatch.setattr(pwd, "getpwall", lambda: (_ for _ in ()).throw(AssertionError("passwd read at config load")))
     assert MissionsConfig(session_uid_min=61000, session_uid_max=61999).session_uid_min == 61000
     MissionsConfig()
@@ -226,7 +226,7 @@ def test_a_config_with_missions_off_still_loads_with_an_old_explicit_range_and_n
 
 @pytest.mark.parametrize("low,high", [(61000, 61183), (65520, 65530), (200000, 200999)])
 def test_a_range_just_outside_it_is_accepted_when_enabled(low, high):
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     assert MissionsConfig(enabled=True, session_uid_min=low, session_uid_max=high).session_uid_min == low
 
 

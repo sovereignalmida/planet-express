@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest
 
-import casa_bender as bender
+from planet_express.agents import bender
 
 
 def test_allows_docker_inspect(monkeypatch):

@@ -5,7 +5,7 @@ Covers: plain notifications, and the plan/diff approve-or-cancel request-respons
 Farnsworth uses for every remediation and compose-diff decision. Deliberately does NOT cover
 inbound remote-control command parsing (Telegram's /stacks, /up, /down, /mounts, /help) --
 that's a fundamentally different interaction model (arbitrary command text vs. a structured
-button tap) that stays directly on TelegramClient in casa_farnsworth.py's handle_message()
+button tap) that stays directly on TelegramClient in farnsworth.py's handle_message()
 until/unless a second channel actually needs it generalized too.
 """
 

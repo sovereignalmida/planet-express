@@ -1,5 +1,5 @@
 """
-casa_amy.py — Amy Wong: Diagnostician & Researcher
+planet_express/agents/amy.py — Amy Wong: Diagnostician & Researcher
 "I'm not a scientist... wait, yes I am!"
 
 Called only when a normal remediation attempt has ALREADY failed — a plain

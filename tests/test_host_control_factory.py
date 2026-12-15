@@ -43,14 +43,14 @@ class TestConfigWiring:
 
     def test_config_imports_without_error(self):
         """config module imports without error, and get_host_control() is available."""
-        import config
+        from planet_express.core import config
         # This will raise if config has import errors
         assert hasattr(config, "get_host_control")
         assert callable(config.get_host_control)
 
     def test_config_get_host_control_returns_provider(self):
         """config.get_host_control() returns a valid HostControlProvider instance."""
-        import config
+        from planet_express.core import config
         provider = config.get_host_control()
         # Check that it has the expected methods from the Protocol
         assert hasattr(provider, "is_service_running")
@@ -65,7 +65,7 @@ class TestConfigWiring:
 
     def test_config_provider_type_matches_setting(self):
         """config.get_host_control() type matches config.HOST_CONTROL_PROVIDER setting."""
-        import config
+        from planet_express.core import config
         provider = config.get_host_control()
         if config.HOST_CONTROL_PROVIDER == "systemd":
             assert isinstance(provider, SystemdHostControlProvider)
@@ -76,7 +76,7 @@ class TestConfigWiring:
 
     def test_config_get_host_control_caches_instance(self):
         """config.get_host_control() returns the same cached instance on multiple calls."""
-        import config
+        from planet_express.core import config
         provider1 = config.get_host_control()
         provider2 = config.get_host_control()
         # Should be the exact same object (cached)

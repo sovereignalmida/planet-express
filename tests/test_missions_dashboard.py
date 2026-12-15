@@ -9,8 +9,8 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 import pytest
 from test_scruffy_routes import ENV, PASSPHRASE, SECRET, csrf, login  # noqa: F401
 
-import casa_scruffy
-import config
+from planet_express.core import config
+from planet_express.web import scruffy
 
 INC = "c" * 12
 
@@ -123,7 +123,7 @@ def web(monkeypatch):
     monkeypatch.setattr(config, "MISSIONS_ENABLED", True, raising=False)
     core = Core()
     now = [1800000000.0]
-    app = casa_scruffy.create_app(ENV, rpc_call=core, clock=lambda: now[0])
+    app = scruffy.create_app(ENV, rpc_call=core, clock=lambda: now[0])
     app.testing = True
     client = app.test_client()
     assert login(client, now).status_code == 302
@@ -140,7 +140,7 @@ def token(client):
 @pytest.mark.parametrize("path", ["/missions", "/missions/M-2", "/memory", "/missions/needs-you", "/memory/deployments"])
 def test_pages_require_auth(path):
     core = Core()
-    app = casa_scruffy.create_app(ENV, rpc_call=core, clock=lambda: 1800000000.0)
+    app = scruffy.create_app(ENV, rpc_call=core, clock=lambda: 1800000000.0)
     app.testing = True
     r = app.test_client().get(path)
     assert r.status_code == 302 and "/login" in r.headers["Location"]
@@ -153,7 +153,7 @@ def test_posts_need_csrf_and_auth(web, path):
     assert client.post(path).status_code == 400
     assert client.post(path, data={"csrf_token": "wrong"}).status_code == 400
     assert core.methods() == []
-    anon = casa_scruffy.create_app(ENV, rpc_call=Core(), clock=lambda: now[0]).test_client()
+    anon = scruffy.create_app(ENV, rpc_call=Core(), clock=lambda: now[0]).test_client()
     t = csrf(anon)
     r = anon.post(path, data={"csrf_token": t})
     assert r.status_code == 302 and "/login" in r.headers["Location"]
@@ -163,7 +163,7 @@ def test_investigate_api_needs_csrf_and_auth(web):
     client, core, now = web
     assert client.post(f"/api/incidents/{INC}/investigate").status_code == 400
     assert "mission.from_incident" not in core.methods()
-    anon = casa_scruffy.create_app(ENV, rpc_call=Core(), clock=lambda: now[0]).test_client()
+    anon = scruffy.create_app(ENV, rpc_call=Core(), clock=lambda: now[0]).test_client()
     assert anon.post(f"/api/incidents/{INC}/investigate").status_code == 401
 
 
@@ -306,12 +306,12 @@ def test_the_missions_pages_carry_the_build_their_refresh_compares(web):
     """4.10.1: missions_base.html's pages refresh through static/panels.js, which reloads when the build changes."""
     import re
 
-    import casa_scruffy
+    from planet_express.web import scruffy
     client = web[0]
     for path in ("/missions/needs-you", "/missions/updates"):
         page = client.get(path).get_data(as_text=True)
         assert re.findall(r'<meta name="pe-build" content="([0-9a-f]{12})">', page) == [
-            casa_scruffy.build_id()], path
+            scruffy.build_id()], path
 
 
 def test_the_needs_you_count_refreshes_with_the_panels():
@@ -330,7 +330,7 @@ def test_the_top_bar_says_what_is_changing_the_host(web, monkeypatch):
     read "pipeline idle"."""
     from types import SimpleNamespace
 
-    import dashboard_data
+    from planet_express.web import dashboard_data
     client, core, _ = web
 
     def page(answer=None, error=None):
@@ -599,8 +599,8 @@ def test_board_columns_follow_the_model_statuses():
     from planet_express.application import mission_service
     from planet_express.missions.models import Status
     assert set(mission_service.STATUS_ORDER) == set(get_args(Status))
-    assert casa_scruffy.MISSION_ID_RE is mission_service.MISSION_ID_RE
-    assert casa_scruffy.TERMINAL_STATUSES is mission_service.TERMINAL_STATUSES
+    assert scruffy.MISSION_ID_RE is mission_service.MISSION_ID_RE
+    assert scruffy.TERMINAL_STATUSES is mission_service.TERMINAL_STATUSES
 
 
 def test_detail_latest_view_uses_tail(web):

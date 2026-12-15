@@ -13,8 +13,8 @@ It is **not** run in CI: CI has no Docker or systemd. It runs on your machine.
 | Ubuntu 24.04 LTS | Ubuntu 24.04 cloud image (checksum-verified) |
 | operator `casaroot`, home dir not world-readable | `casaroot`, `/home/casaroot` at `750` |
 | stacks under `/home/casaroot/stacks` | four fixture stacks (below) |
-| `stacks/network/.env` read by `casa_leela.py:474` | stub with a fake `GSP_GTN_API_KEY` |
-| Traefik file-provider certs read at `casa_leela.py:755-757` | `dynamic/certs.yml` + two generated certs (60 days, 5 days) |
+| `stacks/network/.env` read by `leela.py:474` | stub with a fake `GSP_GTN_API_KEY` |
+| Traefik file-provider certs read at `leela.py:755-757` | `dynamic/certs.yml` + two generated certs (60 days, 5 days) |
 | `daily-borg-backup` / `weekly-borg-backup` oneshots + timers | same unit names, stub jobs (can be made to fail) |
 | `casa-mounts` gate on `casa-stacks.service` | stub gate, added inline by `post-deploy.sh` |
 | production Telegram bot | a separate **test** bot you create |

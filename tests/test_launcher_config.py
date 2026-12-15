@@ -5,7 +5,7 @@ import os
 import pytest
 from launcher_support import load_helper
 
-from config_schema import MissionsConfig
+from planet_express.core.config_schema import MissionsConfig
 from planet_express.missions.launcher.config import ConfError, LaunchConf, load
 
 helper = load_helper()
@@ -153,7 +153,7 @@ def test_an_empty_log_group_list_is_not_written_so_an_older_helper_still_accepts
 
 @pytest.mark.parametrize("bad", [("adm", "adm"), ("",), ("a b",), ("x:y",), ("-lead",), tuple(f"g{i}" for i in range(9)), (5,)])
 def test_a_malformed_group_list_is_refused_by_every_side(tmp_path, bad):
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     with pytest.raises(ConfError):
         conf(log_groups=bad)
     with pytest.raises(ValueError):
@@ -171,7 +171,7 @@ def test_a_malformed_group_list_is_refused_by_every_side(tmp_path, bad):
 @pytest.mark.parametrize("names", [("docker",), ("docker", "pe-session", "adm", "systemd-journal"), ("incus-admin", "sudo"),
                                    tuple(f"g{i}" for i in range(8))])
 def test_any_plain_group_name_is_accepted_there_is_no_allowlist(tmp_path, names):
-    from config_schema import MissionsConfig
+    from planet_express.core.config_schema import MissionsConfig
     assert conf(log_groups=names).log_groups == names
     assert MissionsConfig(session_groups=list(names)).session_groups == list(names)
     raw = json.loads(conf().render())
@@ -191,7 +191,7 @@ def test_the_bounds_and_patterns_are_the_same_on_both_sides():
 
 
 def test_read_log_groups_is_a_deprecated_alias_that_never_gives_fewer_groups_than_the_default():
-    from config_schema import DEFAULT_SESSION_GROUPS, MissionsConfig
+    from planet_express.core.config_schema import DEFAULT_SESSION_GROUPS, MissionsConfig
     assert MissionsConfig(read_log_groups=[]).session_groups == list(DEFAULT_SESSION_GROUPS)
     assert MissionsConfig(read_log_groups=["adm", "extra"]).session_groups == [*DEFAULT_SESSION_GROUPS, "extra"]
     with pytest.raises(ValueError, match="only session_groups"):

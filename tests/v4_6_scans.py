@@ -10,7 +10,7 @@ import json
 
 from test_scan_rows import CONTAINERS, SECTIONS, STACKS
 
-from state_models import (
+from planet_express.core.state_models import (
     BackupJob,
     CertError,
     CertNote,
@@ -125,8 +125,7 @@ def outputs(scan) -> dict:
     MonitorSnapshot after. The calls are the same either way, so one function captures the golden values and checks them."""
     from pydantic import BaseModel
 
-    import casa_farnsworth as farnsworth
-    import casa_hermes
+    from planet_express.agents import farnsworth, hermes
     from planet_express.core.incidents import observations_from_snapshot
     from planet_express.missions.verify.baseline import TooManyFindings, normalize
 
@@ -138,7 +137,7 @@ def outputs(scan) -> dict:
         "root_disk_alert": plain(farnsworth._docker_disk_alert(scan)),
         "prunable_bytes": farnsworth._prunable_bytes(scan),
         "has_incomplete_stacks": farnsworth._has_incomplete_stacks(scan),
-        "hermes_json": json.dumps(casa_hermes._slim_snapshot(scan), separators=(",", ":")),   # what analyze() sends
+        "hermes_json": json.dumps(hermes._slim_snapshot(scan), separators=(",", ":")),   # what analyze() sends
         "observations": [o.as_dict() for o in observations_from_snapshot(scan)],
     }
     for mode in ("status", "updates"):

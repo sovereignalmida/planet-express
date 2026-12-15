@@ -40,7 +40,7 @@ section "Preflight checks"
 # An independent Codex review caught a real gap here: if this is run as root (directly
 # or via `sudo bash deploy.sh`), RUN_USER becomes "root" and the generated service runs
 # Bender as root -- at which point bare (no-sudo-prefix) commands already have full
-# root access, completely bypassing casa_bender.py's _check_sudo_allowlist(), which
+# root access, completely bypassing bender.py's _check_sudo_allowlist(), which
 # only ever inspects segments containing the literal word "sudo". The whole Spec 4
 # security model assumes Bender runs as an unprivileged user that needs sudo for
 # anything privileged; running as root silently voids that assumption.
@@ -229,6 +229,11 @@ if [[ -f "$STACKS_SERVICE_FILE" ]]; then
         render_unit "$INSTALL_DIR/systemd/casa-stacks.service.template" "$STACKS_SERVICE_FILE"
     else
         info "Left $STACKS_SERVICE_FILE untouched."
+        # 5.0 removed casa_boot.py: a unit rendered before 4.9 that runs it would start no stacks at the next boot.
+        if ! "$INSTALL_DIR/venv/bin/python" -m planet_express units; then
+            warn "$STACKS_SERVICE_FILE (or another unit) still runs a file 5.0 removed. Rerun and answer y, or edit"
+            warn "its ExecStart to $INSTALL_DIR/venv/bin/pe-boot and run 'sudo systemctl daemon-reload'."
+        fi
     fi
 else
     render_unit "$INSTALL_DIR/systemd/casa-stacks.service.template" "$STACKS_SERVICE_FILE"

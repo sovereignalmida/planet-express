@@ -14,11 +14,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_farnsworth as fw
-from notifier import Decision, FakeNotifier
+from planet_express.agents import farnsworth as fw
 from planet_express.application.command_service import CommandService
 from planet_express.core.store import DEFAULT_TTL_SECONDS, Store
 from planet_express.execution import actions
+from planet_express.integrations.notifier import Decision, FakeNotifier
 from tests.binding_fakes import FakeBinder
 
 RESTART = actions.RESTART_SERVICE
@@ -593,8 +593,8 @@ def test_stack_set_change_fails_before_any_command(env):
 
 
 def test_r1_removed_from_direct_risks_can_be_proposed(env, monkeypatch):
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     _stack_service(env)
     monkeypatch.setattr(config, "AUTONOMY", AutonomyConfig(direct_request_risks=[]))
@@ -609,8 +609,8 @@ def test_r1_removed_from_direct_risks_can_be_proposed(env, monkeypatch):
 
 
 def test_stack_policy_is_rechecked_before_execution(env, monkeypatch):
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     _stack_service(env)
     proposal = env.service.propose(
@@ -925,8 +925,8 @@ def test_direct_requests_bypass_limits(env):
 
 
 def test_direct_request_uses_configured_risks(env, monkeypatch):
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     # The shared list governs origins without a default of their own. The dashboard has one
     # (T47), so clamping it is said out loud -- and has to be, or the clamp would be invisible
@@ -942,8 +942,8 @@ def test_direct_request_uses_configured_risks(env, monkeypatch):
 
 
 def test_incident_cooldown_longer_than_a_day_is_enforced(env, monkeypatch):
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     monkeypatch.setattr(config, 'AUTONOMY', AutonomyConfig(cooldown_seconds=48 * 3600))
     _seed_attempts(env, [25 * 3600])            # outside the 24h cap window, inside the 48h cooldown
@@ -954,8 +954,8 @@ def test_incident_cooldown_longer_than_a_day_is_enforced(env, monkeypatch):
 
 
 def test_pending_approval_is_refused_when_its_risk_becomes_forbidden(env, monkeypatch):
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     proposed = env.propose()
     assert proposed.ok
@@ -977,8 +977,8 @@ def test_pending_approval_is_refused_when_its_risk_becomes_forbidden(env, monkey
 
 
 def test_deny_still_works_for_a_newly_forbidden_risk(env, monkeypatch):
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     proposed = env.propose()
     monkeypatch.setattr(config, 'AUTONOMY', AutonomyConfig(forbidden_risks=['R1', 'R4'], direct_request_risks=[]))
@@ -1147,8 +1147,8 @@ def test_rollback_of_an_unfinished_run_is_refused_and_nothing_to_undo_is_said_pl
 
 def test_rollback_respects_a_risk_the_operator_has_since_forbidden(env, monkeypatch):
     # Own review, T40: the approval authorises undoing what it did, but not a forbidden risk class.
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     from planet_express.execution import runbook as runbooks
     plan = runbooks.Runbook.model_validate({"title": "Stop healthy/web", "artifacts": {}, "steps": [
         {"type": "service.stop", "params": {"stack": "healthy", "service": "web"},
@@ -1203,8 +1203,8 @@ def test_propose_plan_stores_the_plan_sends_one_card_and_dedups(env):
 def test_propose_plan_counts_repeats_inside_one_runbook_against_the_cap(env, monkeypatch):
     """The engine reserves a runbook's attempts without a cap, so the whole multiplicity has to be
     checked here: three restarts of one service must not slip past a cap of two (Codex, T41)."""
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     from planet_express.execution import runbook as runbooks
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=0, max_attempts_per_day=2))
@@ -1223,8 +1223,8 @@ def test_propose_plan_counts_repeats_inside_one_runbook_against_the_cap(env, mon
 
 
 def test_propose_plan_applies_t24_limits_per_target_for_the_planner(env, monkeypatch):
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=3))
     # a recent attempt against healthy/web, recorded the way the engine records them
@@ -1246,8 +1246,8 @@ def test_propose_plan_applies_t24_limits_per_target_for_the_planner(env, monkeyp
 
 
 def test_propose_plan_refuses_a_forbidden_risk_and_records_it(env, monkeypatch):
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(forbidden_risks=["R1", "R4"], direct_request_risks=[]))
     result = env.service.propose_plan(_plan(env, "web"), requested_by="Farnsworth")
@@ -1273,8 +1273,8 @@ def test_an_approved_planner_runbook_runs_every_step_through_the_engine(env):
 def test_legacy_restart_history_is_not_counted_twice(env, monkeypatch):
     """A post-v5 restart is in both the attempts ledger and the executions join; counting both
     would hit the daily cap at half the real number of restarts (Codex, T41)."""
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=0, max_attempts_per_day=2))
     approval, _ = env.store.propose(
@@ -1335,8 +1335,8 @@ def test_run_automatic_refuses_an_operator_origin_outright(env):
 
 
 def test_run_automatic_applies_t24_limits_per_service(env, monkeypatch):
-    import config as config_module
-    from config_schema import AutonomyConfig
+    from planet_express.core import config as config_module
+    from planet_express.core.config_schema import AutonomyConfig
     monkeypatch.setattr(config_module, "AUTONOMY",
                         AutonomyConfig(cooldown_seconds=1800, max_attempts_per_day=3))
     # a canary attempt against healthy/web a moment ago, recorded the way the engine records them
@@ -1409,8 +1409,8 @@ def test_a_preface_whose_card_cannot_be_sent_says_so(env, monkeypatch):
 def test_an_unelevated_r2_request_is_refused(env, monkeypatch):
     """End to end through the service, not just the helper. `compose.down_stack` is R2: a
     signed-in operator can ask for it, and is told to prove it is them first."""
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     _stack_service(env)
     # A ceiling that permits R2 at all, so the refusal below is elevation and not the ceiling.
@@ -1455,8 +1455,8 @@ def test_telegram_keeps_its_r2_stack_requests(env, monkeypatch):
     ceiling, which is now its own. This is a regression guard: the first version of the
     elevation check applied to every origin and broke exactly this.
     """
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     _stack_service(env)
     monkeypatch.setattr(config, "AUTONOMY",
@@ -1470,8 +1470,8 @@ def test_telegram_keeps_its_r2_stack_requests(env, monkeypatch):
 def test_a_ceiling_still_governs_telegram(env, monkeypatch):
     """Elevation not applying does not mean anything goes: the per-origin ceiling is what
     holds the line for a surface that cannot elevate."""
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     _stack_service(env)
     monkeypatch.setattr(config, "AUTONOMY", AutonomyConfig(
@@ -1487,8 +1487,8 @@ def test_a_started_action_says_whether_it_spent_elevation(env, monkeypatch):
     """What the dashboard renews its window on. "A request succeeded" is not the same as "this
     needed a passphrase", and renewing on the former keeps a privileged session alive on
     nothing but container restarts."""
-    import config
-    from config_schema import AutonomyConfig
+    from planet_express.core import config
+    from planet_express.core.config_schema import AutonomyConfig
 
     _stack_service(env)
     monkeypatch.setattr(config, "AUTONOMY",

@@ -12,9 +12,7 @@
 
 # --- execution safety surface (CLAUDE.md "Second-review gate") ---
 # The agents and the dashboard moved into the package in 4.8: Bender (execution, sudo allowlist) and Farnsworth (planning,
-# approvals, the mutation lock) are planet_express/agents/. The top-level names are shims, still covered by /*.py below.
-casa_bender.py
-casa_farnsworth.py
+# approvals, the mutation lock) are planet_express/agents/. (The top-level shims went in 5.0; /*.py below still covers the root.)
 planet_express/agents/**
 planet_express/web/**
 # 4.9: what starts them. `python -m planet_express` dispatches every command, Core included, and checkout.py is the guard
@@ -23,6 +21,8 @@ planet_express/__main__.py
 planet_express/checkout.py
 # 4.14: whether the venv matches requirements.lock (Core logs it at start; the deploy check reads it).
 planet_express/deps.py
+# 5.0: Core's start-up check that no unit still runs a removed file.
+planet_express/units.py
 planet_express/execution/**
 planet_express/missions/**
 planet_express/core/**

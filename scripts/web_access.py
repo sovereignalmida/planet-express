@@ -25,14 +25,14 @@ import stat
 import subprocess
 from pathlib import Path
 
-# What casa_scruffy.py imports or serves: top-level modules (*.py), the package, Flask's
-# templates/static, and the venv. __pycache__ only avoids needless bytecode-read failures.
+# What the dashboard (planet_express.web.scruffy) imports or serves: the package, Flask's templates/static, and the venv.
+# __pycache__ only avoids needless bytecode-read failures. Since 5.0 no top-level module is left to read.
 READABLE_DIRS = frozenset({"planet_express", "templates", "static", "venv", "__pycache__"})
 STATE_DIR = "state"
 
 
 def _readable(entry: str) -> bool:
-    return entry in READABLE_DIRS or entry.endswith(".py")
+    return entry in READABLE_DIRS
 
 
 def plan_web_access(install_dir, run_user, web_user="planetexpress-web",

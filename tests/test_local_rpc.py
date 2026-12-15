@@ -21,8 +21,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent / "config.example.yaml"))
 
-import casa_farnsworth as farnsworth
 import planet_express.integrations.rpc as rpc_module
+from planet_express.agents import farnsworth
 from planet_express.application.command_service import DecideResult, ProposeResult
 from planet_express.application.config_service import ApplyResult, ValidationResult
 from planet_express.core.store import Store

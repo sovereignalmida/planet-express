@@ -641,7 +641,7 @@ def test_prune_events_rejects_nonpositive_age_without_deleting(tmp_path, max_age
 def test_startup_initializes_then_prunes(deleted, caplog):
     from unittest.mock import Mock, call
 
-    from casa_farnsworth import _init_store
+    from planet_express.agents.farnsworth import _init_store
 
     store = Mock(spec=Store)
     store.prune_events.return_value = deleted
@@ -657,7 +657,7 @@ def test_startup_initializes_then_prunes(deleted, caplog):
 def test_startup_prune_failure_logs_and_continues(caplog):
     from unittest.mock import Mock, call
 
-    from casa_farnsworth import _init_store
+    from planet_express.agents.farnsworth import _init_store
 
     store = Mock(spec=Store)
     store.prune_events.side_effect = sqlite3.OperationalError("database is locked")
@@ -698,7 +698,7 @@ def test_schema_compatibility_gate(tmp_path, version_offset):
 def test_startup_newer_schema_logs_critical_and_propagates(caplog):
     from unittest.mock import Mock
 
-    from casa_farnsworth import _init_store
+    from planet_express.agents.farnsworth import _init_store
     from planet_express.core.store import SchemaTooNewError
 
     store = Mock(spec=Store)

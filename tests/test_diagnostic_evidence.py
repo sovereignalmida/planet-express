@@ -19,8 +19,7 @@ os.environ.setdefault("CASA_CONFIG", str(Path(__file__).resolve().parent.parent 
 
 import pytest
 
-import casa_bender as bender
-import casa_farnsworth as farnsworth
+from planet_express.agents import bender, farnsworth
 
 FABRICATED = (
     '{"command":"systemctl status casa-stacks --no-pager"} }","exit_code":0,'

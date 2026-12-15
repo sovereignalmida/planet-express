@@ -1,5 +1,5 @@
 """
-casa_boot.py — Boot-time stack bring-up.
+planet_express/agents/boot.py — Boot-time stack bring-up.
 
 Replaces the stack-orchestration half of the old start_stacks.sh. That script
 re-derived "which stacks, in what order" via a subprocess call into this same
@@ -18,7 +18,7 @@ for anything that comes up unhealthy — this script's only job is "get
 everything running," fast, matching how it's done by hand.
 
 Usage:
-    python casa_boot.py
+    pe-boot
 """
 
 import re
@@ -340,7 +340,7 @@ def bring_up_all_stacks() -> int:
 
 
 def main() -> None:
-    """The command-line entry point (moved here from the `__main__` block in 4.8). The top-level `casa_boot.py` runs it."""
+    """The command-line entry point (moved here from the `__main__` block in 4.8). The `pe-boot` console script runs it."""
     # Under systemd stdout is a pipe, so without this every line reaches the journal at exit
     # with one timestamp and there is no telling which stack ate the budget.
     sys.stdout.reconfigure(line_buffering=True)

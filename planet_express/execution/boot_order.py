@@ -3,7 +3,7 @@
 
 `order_stacks()` reads each active stack's real compose file, builds the graph, reduces it to
 stack-level precedence, and returns a reordering of the caller's own baseline (the existing
-network-first-then-alphabetical rule in `casa_boot.py`) that satisfies every cross-project
+network-first-then-alphabetical rule in `boot.py`) that satisfies every cross-project
 `depends_on`/`namespace` edge found. It never adds, drops, or duplicates a stack, and it never
 raises: any failure to read, parse, order, or even reassemble the result falls back to the
 baseline unchanged, with a line explaining why. A boot that can't compute a smarter order still

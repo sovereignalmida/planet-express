@@ -1,5 +1,5 @@
 """
-casa_farnsworth.py — Farnsworth: Orchestrator, Planner & Telegram Bot
+planet_express/agents/farnsworth.py — Farnsworth: Orchestrator, Planner & Telegram Bot
 "Good news, everyone! I've devised a plan that's only 12% likely to destroy the server."
 
 Runs as a persistent service. Does three things:
@@ -10,8 +10,8 @@ Runs as a persistent service. Does three things:
 Pipeline: Leela → Hermes → Farnsworth (plan) → Telegram → [approval] → Bender
 
 Usage:
-    python casa_farnsworth.py          # start the bot service
-    python casa_farnsworth.py --plan   # plan-only mode: reads STATE_FINDINGS, prints plans
+    pe-farnsworth                      # start the bot service
+    pe-farnsworth --plan               # plan-only mode: reads STATE_FINDINGS, prints plans
 """
 
 import argparse
@@ -3182,6 +3182,31 @@ def _init_store(store: Store) -> dict[str, list[dict]]:
     return cutover
 
 
+def _warn_about_units_running_removed_files(notifier: Notifier) -> None:
+    """5.0 removed the old top-level files. A unit still running one (casa-stacks rendered before 4.9 runs casa_boot.py) fails
+    only when it next starts: for casa-stacks, at the next boot. Say so now, once per start: logged as an error, and sent to
+    Telegram off the start-up path. Never stops Core."""
+    try:
+        from planet_express import units
+        stale = units.scan()
+    except Exception:  # a check that cannot run must not stop Core
+        log.warning("units: could not check the units for removed files", exc_info=True)
+        return
+    if not stale:
+        return
+    text = units.describe(stale)
+    log.error("%s", text)
+    message = html.escape(text)                  # the notifier sends HTML; the unit lines are not
+
+    def send() -> None:
+        try:
+            notifier.notify(message)
+        except Exception:  # noqa: BLE001 -- the error log above already says it
+            # No exc_info: a transport error can carry the bot URL, token included.
+            log.warning("units: could not send the removed-file alert to Telegram")
+    threading.Thread(target=send, daemon=True, name="units-alert").start()
+
+
 def _retire_legacy_state(notifier: Notifier) -> None:
     """Say once, at startup, what the upgrade dropped, and take it out of the way.
 
@@ -3350,6 +3375,7 @@ def run_bot() -> None:
         daemon=True, name="v5-cutover-cards",
     ).start()
     _retire_legacy_state(notifier)
+    _warn_about_units_running_removed_files(notifier)
     interrupted = commands.reconcile_on_startup()
     if interrupted:
         log.warning(f"Marked {len(interrupted)} unfinished typed action(s) interrupted at startup")
@@ -3500,7 +3526,7 @@ def run_bot() -> None:
 # ── Entry point ───────────────────────────────────────────────────────────────
 def main() -> None:
     """The command-line entry point (moved here from the `__main__` block in 4.8). Run by the `pe-farnsworth` console script
-    (4.9), `python -m planet_express farnsworth` and the top-level `casa_farnsworth.py`."""
+    (4.9) and `python -m planet_express farnsworth` (and, before 5.0, the top-level `casa_farnsworth.py`)."""
     require_checkout(config.REPO_ROOT)          # /grant, setup and the units it hints at live in the checkout (4.9)
     log_level = logging.DEBUG if "--debug" in sys.argv else logging.INFO
     logging.basicConfig(

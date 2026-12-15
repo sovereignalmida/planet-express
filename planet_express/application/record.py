@@ -184,7 +184,7 @@ def _json(text: str | None) -> dict:
     return v if isinstance(v, dict) else {}
 
 
-# Zoidberg's update-history statuses (casa_zoidberg.py).
+# Zoidberg's update-history statuses (zoidberg.py).
 _HISTORY_OUTCOME = {"updated": "completed", "no_change": "completed", "skipped": "cancelled", "rolled_back": "rolled_back"}
 _NEVER_RAN_S = 3600
 

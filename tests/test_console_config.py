@@ -1,6 +1,6 @@
 import pytest
 
-from config_schema import MissionConsoleConfig, MissionsConfig
+from planet_express.core.config_schema import MissionConsoleConfig, MissionsConfig
 
 HOOKS = {"install_claude_code": True, "command": ["/usr/bin/python3", "/x/pe_hook.py"], "root": "/var/lib/pe/hooks"}
 BROKER = {"enabled": True, "upstream_host": "openrouter.ai", "models": ["~anthropic/claude-sonnet-latest"]}
