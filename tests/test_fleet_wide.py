@@ -99,11 +99,17 @@ def test_this_host_is_first_on_hosts_named_by_its_engine_with_its_container_coun
     assert local_card(None, 1000.0, name="x", containers=None).liveness.state == "unknown"
 
 
-def test_the_this_host_card_renders_wide_with_a_link_to_overview():
+@pytest.mark.parametrize("full_scan", [True, False])
+def test_the_this_host_card_renders_wide_with_a_link_to_overview(monkeypatch, full_scan):
+    from planet_express.web import dashboard_data
+    services = {"available": full_scan, "stacks": [], "total_stacks": 0, "up": 0, "total": 0, "attention": 0}
+    monkeypatch.setattr(dashboard_data, "summarize_services", lambda: dict(services))
     rec = {"read_at": 1800000000.0 - 5, "attempted_at": 1800000000.0 - 5, "error": None,
            "metrics": ssh_hosts.parse_metrics(LINUX_METRICS), "engine": {"name": "casamediaserver"}}
     page = _hosts_page((local_card(rec, 1800000000.0, name="casamediaserver", containers=87),)).get_data(as_text=True)
-    assert "This host · Healthy" in page
+    # 5.1 review: a scan that did not read this host's stacks never says Healthy.
+    assert ("This host · Healthy" in page) is full_scan
+    assert ("This host · Stacks not read by the last scan" in page) is not full_scan
     drawer = _host_drawer(page, "host:local")
     assert "87 containers" in drawer and "Planet Express runs here" in drawer
 

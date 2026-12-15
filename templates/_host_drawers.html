@@ -32,7 +32,7 @@
       <dt>OS</dt><dd>{{ d.os_name if d and d.os_name else '—' }}</dd>
       <dt>Kernel · arch</dt><dd>{{ d.kernel if d and d.kernel else '—' }} · {{ d.arch if d and d.arch else '—' }}</dd>
       <dt>CPU</dt><dd>{{ d.cpu_model if d and d.cpu_model else '—' }}{% if d and d.cores %} · {{ d.cores }} cores{% endif %}{% if d and d.threads %} · {{ d.threads }} threads{% endif %}</dd>
-      <dt>Containers</dt><dd>{% if not h.docker %}No Docker here: PE reads its figures only{% elif h.stacks is none %}The last scan did not read this host's stacks; a full scan does{% elif h.stacks %}{{ h.running }} of {{ h.expected }} running{{ ' · ' ~ h.idle ~ ' finished or paused on purpose' if h.idle }} · {{ h.stacks }} stack{{ '' if h.stacks == 1 else 's' }} below on Overview{% elif h.local and c.local_containers is not none %}{{ c.local_containers }} containers{% elif live %}None{% else %}Not read{% endif %}</dd>
+      <dt>Containers</dt><dd>{% if not h.docker %}No Docker here: PE reads its figures only{% elif h.stacks is none %}{% if c.local_containers is not none %}{{ c.local_containers }} containers · {% endif %}the last scan did not read its stacks; a full scan does{% elif h.stacks %}{{ h.running }} of {{ h.expected }} running{{ ' · ' ~ h.idle ~ ' finished or paused on purpose' if h.idle }} · {{ h.stacks }} stack{{ '' if h.stacks == 1 else 's' }} below on Overview{% elif h.local and c.local_containers is not none %}{{ c.local_containers }} containers{% elif live %}None{% else %}Not read{% endif %}</dd>
     </dl>
     {% if not h.local and c.containers %}
     <h4 class="pe-host-sub">Containers{{ ' · last known' if not live }}</h4>
