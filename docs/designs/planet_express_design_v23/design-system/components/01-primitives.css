@@ -14,7 +14,7 @@
                  border-bottom: 1px solid var(--pe-border); padding-bottom: 20px; }
 .pe-masthead img { height: 46px; width: auto; }
 .pe-masthead h1{ font-size: 26px; letter-spacing: .06em; }
-.pe-kicker     { font-family: var(--pe-font-mono); font-size: 11px;
+.pe-kicker     { font-family: var(--pe-font-mono); font-size: 12.5px;
                  letter-spacing: .16em; color: var(--pe-ink-label); }
 
 /* ---------- Tab bar ---------- */
@@ -35,7 +35,7 @@
                  margin-bottom: var(--pe-gap-loose); flex-wrap: wrap; }
 .pe-panel-head h3 { font-size: 14px; letter-spacing: .1em; }
 .pe-panel-head .pe-spacer { flex: 1; }
-.pe-panel-note { font-family: var(--pe-font-mono); font-size: 11px; color: var(--pe-ink-label); }
+.pe-panel-note { font-family: var(--pe-font-mono); font-size: 12.5px; color: var(--pe-ink-label); }
 
 /* ============================================================
    11. ATOMS
@@ -54,7 +54,7 @@
 .pe-led.idle { background: var(--pe-idle); box-shadow: none; }
 
 /* ---------- Badge (status pill, right-aligned in a head row) ---------- */
-.pe-badge { font-family: var(--pe-font-mono); font-size: 9.5px; font-weight: 700;
+.pe-badge { font-family: var(--pe-font-mono); font-size: 12px; font-weight: 700;
             letter-spacing: .1em; border-radius: var(--pe-r-pill); padding: 2px 9px;
             color: var(--pe-ink-faint); border: 1px solid var(--pe-border-strong);
             white-space: nowrap; }
@@ -64,7 +64,7 @@
 .pe-badge.crit { color: var(--pe-crit-ink); border-color: rgba(239,60,46,.45); }
 
 /* ---------- Chip (availability / tally, larger than a badge) ---------- */
-.pe-chip { font-family: var(--pe-font-mono); font-size: 10.5px; font-weight: 700;
+.pe-chip { font-family: var(--pe-font-mono); font-size: 12.5px; font-weight: 700;
            border-radius: var(--pe-r-pill); padding: 3px 10px;
            color: var(--pe-ink-label); background: var(--pe-well);
            border: 1px solid var(--pe-border); white-space: nowrap; }
@@ -77,9 +77,9 @@
 .pe-readout      { display: flex; flex-direction: column; gap: var(--pe-gap-tight);
                    padding-top: 13px; border-top: 1px dashed var(--pe-border-dash); }
 .pe-readout-row  { display: flex; justify-content: space-between; gap: 10px; }
-.pe-label        { font-family: var(--pe-font-mono); font-size: 9.5px;
+.pe-label        { font-family: var(--pe-font-mono); font-size: 12px;
                    letter-spacing: .08em; color: var(--pe-ink-faint); }
-.pe-value        { font-family: var(--pe-font-mono); font-size: 11px; color: var(--pe-ink-2);
+.pe-value        { font-family: var(--pe-font-mono); font-size: 12.5px; color: var(--pe-ink-2);
                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pe-value.dim    { color: var(--pe-ink-dim); }
 .pe-value.ok     { color: var(--pe-ok-ink); }
@@ -96,7 +96,7 @@
 .pe-bar-fill.warn { background: var(--pe-warn); box-shadow: 0 0 10px var(--pe-warn-glow); }
 .pe-bar-fill.high { background: var(--pe-high); box-shadow: 0 0 10px var(--pe-high-glow); }
 .pe-bar-fill.crit { background: var(--pe-crit); box-shadow: 0 0 10px var(--pe-crit-glow); }
-.pe-bar-cap   { font-family: var(--pe-font-mono); font-size: 10px;
+.pe-bar-cap   { font-family: var(--pe-font-mono); font-size: 12px;
                 color: var(--pe-ink-faint); margin-top: 6px; }
 
 /* ---------- Button ---------- */
@@ -109,7 +109,7 @@
 .pe-btn.accent { color: var(--pe-accent-hi); border-color: rgba(53,197,216,.45); background: var(--pe-accent-bg); }
 .pe-btn.warn   { color: var(--pe-warn-ink); border-color: rgba(245,184,32,.45); background: rgba(245,184,32,.1); }
 .pe-btn.warn:hover { background: rgba(245,184,32,.2); color: #ffdd7a; }
-.pe-btn.sm     { font-family: var(--pe-font-mono); font-weight: 400; font-size: 10px;
+.pe-btn.sm     { font-family: var(--pe-font-mono); font-weight: 400; font-size: 12px;
                  letter-spacing: .08em; padding: 4px 10px; }
 
 /* ============================================================
@@ -188,7 +188,7 @@
                  color: var(--pe-ink-2); letter-spacing: .03em;
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pe-card-title.sm { font-size: 15px; color: var(--pe-ink); letter-spacing: .02em; }
-.pe-card-sub   { font-family: var(--pe-font-mono); font-size: 10px; color: var(--pe-ink-faint); }
+.pe-card-sub   { font-family: var(--pe-font-mono); font-size: 12px; color: var(--pe-ink-faint); }
 .pe-card-head .pe-spacer { flex: 1; }
 
 /* hero number — the single answer the card exists to give */
@@ -200,11 +200,11 @@
 .pe-hero-num.warn { color: var(--pe-warn-ink); }
 .pe-hero-num.crit { color: var(--pe-crit-ink); }
 .pe-hero-num.none { color: var(--pe-ink-ghost); }
-.pe-hero-label { font-family: var(--pe-font-mono); font-size: 10.5px;
+.pe-hero-label { font-family: var(--pe-font-mono); font-size: 12.5px;
                  letter-spacing: .08em; color: var(--pe-ink-faint); }
 
 /* footnote — where demoted fields go (e.g. systemd ActiveState) */
-.pe-footnote   { margin-top: 11px; font-family: var(--pe-font-mono); font-size: 9.5px;
+.pe-footnote   { margin-top: 11px; font-family: var(--pe-font-mono); font-size: 12px;
                  line-height: 1.5; color: var(--pe-ink-ghost); }
 .pe-footnote.warn { color: #c3b48a; }
 
@@ -215,7 +215,7 @@
 /* dashed footer — pending plan, scan notices. Renders in EVERY
    branch of a panel, never nested inside one {% else %}. */
 .pe-dashed-footer { display: flex; align-items: center; gap: 10px;
-                    font-family: var(--pe-font-mono); font-size: 11.5px;
+                    font-family: var(--pe-font-mono); font-size: 12.5px;
                     color: var(--pe-ink-label); padding-top: 15px; margin-top: 15px;
                     border-top: 1px dashed var(--pe-border-dash); }
 
@@ -242,7 +242,7 @@
 /* code block — mono, dark-green well. Use <div> rows with
    white-space:pre, not <pre>, so long lines wrap predictably. */
 .pe-code { background: #03130f; border: 1px solid #1c4a3a; border-radius: var(--pe-r-md);
-           padding: 13px 15px; font-family: var(--pe-font-mono); font-size: 11.5px;
+           padding: 13px 15px; font-family: var(--pe-font-mono); font-size: 12.5px;
            line-height: 1.75; color: #7fe3a5; overflow-x: auto; }
 .pe-code .cmt { color: #4f9c76; }
 .pe-code .add { color: var(--pe-warn-ink); }
@@ -256,7 +256,7 @@
 .pe-crew-card img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover;
                     background: var(--pe-panel); flex: none; }
 .pe-crew-name { font-family: var(--pe-font-display); font-weight: 600; font-size: 13px; color: var(--pe-ink-2); }
-.pe-crew-role { font-family: var(--pe-font-mono); font-size: 10px; color: var(--pe-ink-faint); }
+.pe-crew-role { font-family: var(--pe-font-mono); font-size: 12px; color: var(--pe-ink-faint); }
 
 /* Screen-reader-only text (the container page's widget status). */
 .pe-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

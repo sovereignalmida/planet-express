@@ -103,6 +103,7 @@ def test_index_with_no_state_returns_200_not_500(tmp_path, monkeypatch):
 
 
 def _hosts_page(cards):
+    """5.1: the Hosts tab folded into Overview. Each configured host is a row and a drawer (a <template>) on `/`."""
     class Cache:
         def view(self):
             return FleetView(tuple(cards))
@@ -112,7 +113,12 @@ def _hosts_page(cards):
     app.testing = True
     client = app.test_client()
     assert login(client, now).status_code == 302
-    return client.get("/hosts")
+    return client.get("/")
+
+
+def _host_drawer(page, key):
+    start = page.index(f'<template data-drawer-for="{key}">')
+    return page[start:page.index("</template>", start)]
 
 
 def test_hosts_route_escapes_host_and_container_names_and_uses_cockpit():
@@ -120,70 +126,62 @@ def test_hosts_route_escapes_host_and_container_names_and_uses_cockpit():
     from planet_express.core.hosts import RemoteContainer
     response = _hosts_page((
         HostCard("new", hostile, None, True, Liveness("current"), containers=(RemoteContainer("<img src=x onerror=1>"),),
-                 containers_liveness=Liveness("current")),
+                 containers_liveness=Liveness("current"), ssh="new"),
     ))
     assert response.status_code == 200
     page = response.get_data(as_text=True)
     assert "Remote &lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert "&lt;img src=x onerror=1&gt;" in _host_drawer(page, "host:new")
     assert "<script>alert(1)</script>" not in page and "<img src=x" not in page
     assert "cockpit.css" in page
 
 
-def test_hosts_all_unknown_has_one_nothing_can_be_read_verdict():
+def test_the_hosts_page_redirects_to_overview():
+    client = _client()
+    response = client.get("/hosts")
+    assert response.status_code == 302 and response.headers["Location"].endswith("/")
+
+
+def test_hosts_all_unknown_are_rows_and_faults_never_zero():
     cards = tuple(
         HostCard(str(i), f"Unknown {i}", None, True, Liveness("unknown", "collector unreachable"),
-                 containers=None, containers_liveness=Liveness("unknown", "collector unreachable"))
+                 containers=None, containers_liveness=Liveness("unknown", "collector unreachable"), ssh=f"u{i}")
         for i in range(3)
     )
     page = _hosts_page(cards).get_data(as_text=True)
-    assert "NOTHING CAN BE READ" in page
-    assert "SOME HOSTS ARE NOT READING" not in page
-    assert page.count("NO CONTACT") == 3
+    assert page.count('class="pe-host-row crit silent"') == 3
+    assert page.count('data-needs-kind="host"') == 3              # each one is a fault in NEEDS YOU
+    assert page.count('<span class="pe-host-badge">NO CONTACT</span>') == 3
+    assert "Unknown 0, Unknown 1 +1 are not reporting" in page
 
 
 def test_hosts_with_no_configured_entries_says_the_feature_is_not_set_up():
     page = _hosts_page(()).get_data(as_text=True)
-    assert "OTHER HOSTS NOT CONFIGURED" in page
-    assert "No other hosts are configured." in page
-    assert "multi_host block in config.yaml" in page
-    assert "OTHER HOSTS READING" not in page
+    assert 'class="panel pe-hosts"' not in page
+    assert "No hosts configured: add them under multi_host in config.yaml" in page
 
 
 def test_hosts_zero_containers_is_not_unreadable_containers():
     zero = HostCard("zero", "Zero containers", None, True, Liveness("current"),
                     details=HostDetails(os_name=None),
                     metrics=HostMetrics(cpu_pct=0, mem_pct=0, disk_pct=0, load=(0.1, 0.2, 0.3)),
-                    containers=(), containers_liveness=Liveness("current"))
+                    containers=(), containers_liveness=Liveness("current"), ssh="zero")
     unknown = HostCard("unknown", "Unreadable containers", None, True,
                        Liveness("unknown", "collector unreachable"), containers=None,
-                       containers_liveness=Liveness("unknown", "collector unreachable"))
+                       containers_liveness=Liveness("unknown", "collector unreachable"), ssh="unknown")
     stale = HostCard("stale", "Stale host", None, True, Liveness("stale", "old", 121),
                      metrics=HostMetrics(cpu_pct=21, mem_pct=22, disk_pct=23), containers=(),
-                     containers_liveness=Liveness("current"))
+                     containers_liveness=Liveness("current"), ssh="stale")
     page = _hosts_page((zero, stale, unknown)).get_data(as_text=True)
-    assert "No containers on this host. It runs none; that is normal here, not a failed read." in page
-    assert "<span>CONTAINERS</span><span>unreadable</span>" in page
-    assert "2m ago" in page
-    assert "not reported" in page  # os_name stays absent, never rendered as zero
+    assert "No containers on this host. It runs none; that is normal here, not a failed read." in _host_drawer(page, "host:zero")
+    assert "Its containers could not be read." in _host_drawer(page, "host:unknown")
+    stale_drawer = _host_drawer(page, "host:stale")
+    assert "not reporting since" in stale_drawer and "The figures below are the last known" in stale_drawer
+    assert "<dt>OS</dt><dd>—</dd>" in _host_drawer(page, "host:zero")   # os_name stays absent, never rendered as zero
 
 
-def test_hosts_renders_in_the_dashboard_shell_not_a_standalone_page():
-    """V3.1: Hosts keeps the topbar and tabs, so landing on it does not drop the operator out of the
-    app. The old standalone shell (pe-wrap/pe-masthead) is gone."""
-    page = _hosts_page(()).get_data(as_text=True)
-    assert '<header class="topbar">' in page
-    assert 'class="tab active" href="/hosts"' in page
-    assert "pe-wrap" not in page and "pe-masthead" not in page
-    # The other tabs are links back to the dashboard at that tab, not buttons with no script behind them.
-    assert 'href="/#backups"' in page and 'data-tab=' not in page
-    # The pipeline pill is server-rendered; SCAN needs dashboard.js, which this page does not load.
-    assert "header-status" in page and "pipeline " in page
-    assert 'id="scan-btn"' not in page and "dashboard.js" not in page
-    assert 'action="/logout"' in page
-
-
-def test_hosts_dashboard_tabs_are_buttons_and_hosts_is_a_link():
-    """The shared _topbar.html: on the dashboard the tabs switch panels in place."""
+def test_hosts_dashboard_tabs_are_buttons_and_there_is_no_hosts_tab():
+    """The shared _topbar.html: on the dashboard the tabs switch panels in place; Hosts folded into Overview (5.1)."""
     from flask import render_template_string
     app = scruffy.create_app(ENV, host_cache=None, rpc_call=FakeRpc(), clock=lambda: 1800000000.0)
     with app.test_request_context("/"):
@@ -191,7 +189,7 @@ def test_hosts_dashboard_tabs_are_buttons_and_hosts_is_a_link():
             '{% set page = "dashboard" %}{% include "_topbar.html" %}',
             ctx={"health": {"status": "ok", "last_scan": None}, "pipeline_status": {"state": "idle"}})
     assert 'data-tab="overview"' in out and 'class="tab active" data-tab="overview"' in out
-    assert 'class="tab" href="/hosts"' in out and 'id="scan-btn"' in out
+    assert 'href="/hosts"' not in out and 'id="scan-btn"' in out
 
 
 def test_hosts_unknown_reason_cards_have_distinct_explanations():
@@ -201,12 +199,19 @@ def test_hosts_unknown_reason_cards_have_distinct_explanations():
                  Liveness("unknown", "the SSH key was refused", cause="not_permitted"), ssh="permission"),
         HostCard("idle", "Idle", None, True, Liveness("unknown", "Core has not tried this host for 9 min: is Core running?"),
                  ssh="idle", problem="not_trying"),
-        HostCard("SOLAR", "Solar", "http://192.168.1.154", True, Liveness("unknown", "link only"), source="link"),
+        HostCard("SOLAR", "Solar", "http://192.0.2.154", True, Liveness("unknown", "link only"), source="link"),
     )
     page = _hosts_page(cards).get_data(as_text=True)
-    for text in ("NO CONTACT", "NOT PERMITTED", "NOT COLLECTING", "LINK ONLY", "⌁", "⛨", "◷", "↗",
-                 "No route to host", "the SSH key was refused", "is Core running?", "ssh permission docker info"):
-        assert text in page
+    assert "NO CONTACT" in _host_drawer(page, "host:contact") and "No route to host" in _host_drawer(page, "host:contact")
+    permission = _host_drawer(page, "host:permission")
+    assert "NOT PERMITTED" in permission and "the SSH key was refused" in permission
+    assert "ssh permission docker info" in permission
+    idle = _host_drawer(page, "host:idle")
+    assert "NOT COLLECTING" in idle and "is Core running?" in idle
+    assert "LINK ONLY" in _host_drawer(page, "host:SOLAR")
+    # A link-only entry is a row that says so, never a host that failed to report.
+    assert "Link only · PE does not read this host" in page
+    assert page.count('data-needs-kind="host"') == 3
 
 
 def test_hosts_badge_comes_from_the_cause_not_the_reason_text():
@@ -214,10 +219,10 @@ def test_hosts_badge_comes_from_the_cause_not_the_reason_text():
     NOT PERMITTED into NO CONTACT. The badge now follows the typed cause only."""
     cards = (
         HostCard("a", "Wording says permission", None, True,
-                 Liveness("unknown", "account not permitted; listed no systems; timestamp in the future")),
+                 Liveness("unknown", "account not permitted; listed no systems; timestamp in the future"), ssh="a"),
     )
-    page = _hosts_page(cards).get_data(as_text=True)
-    assert "NO CONTACT" in page and "NOT PERMITTED" not in page
+    drawer = _host_drawer(_hosts_page(cards).get_data(as_text=True), "host:a")
+    assert "NO CONTACT" in drawer and "NOT PERMITTED" not in drawer
 
 
 def test_index_renders_real_findings(tmp_path, monkeypatch):
@@ -340,7 +345,7 @@ def test_services_attention_rail_only_renders_for_non_ok_stack(tmp_path, monkeyp
     ])
     assert "data-services-rail" not in html
     assert "ATTENTION 0" in html
-    assert "1 stacks · 1 of 1 online · worst first" in html
+    assert "1 stack · worst first" in html
 
 
 def test_services_empty_and_unavailable_states_render_honest_copy(tmp_path, monkeypatch):
@@ -1111,40 +1116,44 @@ def test_config_rpc_errors_are_always_503_json(chat_client, path):
 
 
 def test_actions_splits_what_wants_you_from_what_is_wrong(tmp_path, monkeypatch):
-    """Missions > NEEDS YOU (the old Actions tab). Left column: things asking for a decision -- a plan to
-    authorise, an open rollback window. Right column: things that are wrong -- incidents, then hull findings.
-    The update history is not here; it is the one thing you could never act on, and lives under Memory."""
+    """Missions > NEEDS YOU. Left column: the same list as Overview's strip (decisions and faults), in full (5.1). Right
+    column: incidents, then hull findings. Past decisions and the update history are not here."""
     html = _render_with_certs(tmp_path, monkeypatch, [], path="/missions/needs-you")
     dock = html[html.index('class="actions-dock"'):]
     columns = re.findall(r'<div class="actions-col">(.*?)\n      </div>', dock, re.DOTALL)
     assert len(columns) == 2
-    assert re.findall(r'id="([a-z-]+-panel|rollback-candidates-panel)"', columns[0]) == [
-        "waiting-missions-panel", "approval-panel", "unknown-steps-panel", "rollback-candidates-panel"]
+    assert re.findall(r'id="(needs-[a-z]+|approval-panel)"', columns[0]) == [
+        "needs-strip", "needs-head", "approval-panel", "needs-list"]
     assert re.findall(r'id="([a-z-]+-panel)"', columns[1]) == [
         "incident-panel", "hull-diagnostics-panel"]
     assert 'id="manifest-panel"' not in html
     assert 'id="manifest-panel"' in _client().get("/missions/updates").data.decode()
+    script = (Path(__file__).resolve().parent.parent / "static" / "approvals.js").read_text()
+    assert "RECENT DECISIONS" not in script and "renderRecentRow" not in script
 
 
 def test_the_actions_panels_are_not_themselves_tab_panels(tmp_path, monkeypatch):
     """They are children of one tab-panel now. Leaving the class on them would have
     setActiveTab() toggling .active on the column contents too."""
     html = _render_with_certs(tmp_path, monkeypatch, [], path="/missions/needs-you")
-    for panel in ("approval-panel", "incident-panel", "hull-diagnostics-panel",
-                  "rollback-candidates-panel"):
-        opening = re.search(rf'<div[^>]*id="{panel}"', html).group(0)
+    for panel in ("approval-panel", "incident-panel", "hull-diagnostics-panel", "needs-list"):
+        opening = re.search(rf'<[a-z]+[^>]*id="{panel}"', html).group(0)
         assert "tab-panel" not in opening, panel
         assert "data-tab-panel" not in opening, panel
 
 
-def test_overview_replaces_full_width_hull_and_system_with_tiles(tmp_path, monkeypatch):
+def test_overview_is_the_bridge(tmp_path, monkeypatch):
+    """5.1 (docs/designs/v5.1-overview-bridge.md §4.3): NEEDS YOU, four numbers, a row per host, the stacks. The old
+    tiles (FLEET, HULL, NETWORK, SYSTEM) and the DISK panel are gone; hull diagnostics stay on the NEEDS YOU page."""
     html = _render_with_certs(tmp_path, monkeypatch, [])
     overview = html[html.index('data-tab-panel="overview"'):html.index('data-tab-panel="backups"')]
-    assert re.search(r'<a class="overview-tile overview-hull-tile \w+" href="/missions/needs-you">', overview)
-    assert 'class="overview-tile none"' in overview
-    assert "panel-green" not in overview
-    assert "stat-tiles" not in overview
-    # It moved to Missions > NEEDS YOU, which is where the HULL tile leads.
+    order = [overview.index(marker) for marker in ('id="needs-strip"', 'class="pe-numbers"', 'data-services-panel')]
+    assert order == sorted(order)
+    for gone in ("overview-tiles", "overview-hull-tile", "overview-disk", "panel-green", "stat-tiles"):
+        assert gone not in overview, gone
+    for label in ("Hosts reporting", "Containers up", "Backups", "Fullest disk"):
+        assert f'<span class="pe-number-label">{label}</span>' in overview
+    assert 'href="/missions/needs-you"' in overview                  # the strip leads to the full page
     assert 'id="hull-diagnostics-panel"' not in html
     assert 'id="hull-diagnostics-panel"' in _render_with_certs(tmp_path, monkeypatch, [], path="/missions/needs-you")
 
@@ -1153,7 +1162,7 @@ def test_static_assets_are_versioned_so_a_cached_one_cannot_outlive_a_deploy(tmp
     """A browser holding the previous cockpit.css against freshly deployed markup looks
     exactly like a broken release. Every stylesheet and script carries its file mtime."""
     html = _render_with_certs(tmp_path, monkeypatch, [])
-    for asset in ("cockpit.css", "poll.js", "dashboard.js", "config.js"):
+    for asset in ("cockpit.css", "poll.js", "dashboard.js", "config.js", "panels.js", "approvals.js"):
         assert re.search(rf"/static/{re.escape(asset)}\?v=\d+", html), asset
     needs = _render_with_certs(tmp_path, monkeypatch, [], path="/missions/needs-you")
     for asset in ("cockpit.css", "missions.css", "poll.js", "panels.js", "incidents.js", "approvals.js", "elevate.js"):
@@ -1198,31 +1207,31 @@ def test_a_stack_with_no_readable_members_still_says_why(tmp_path, monkeypatch):
     assert "state unreadable" in html
 
 
-def test_the_fleet_and_system_tiles_are_not_clickable_controls(tmp_path, monkeypatch):
-    """Both summarise the tab you are already on. A button that re-selects it is a no-op
-    control that keyboard users still have to tab through."""
+def test_only_the_backups_number_is_a_control(tmp_path, monkeypatch):
+    """Hosts, Containers and Fullest disk summarise what is on this tab already; a button that re-selects it is a no-op
+    control that keyboard users still have to tab through. Backups opens its tab."""
     html = _render_with_certs(tmp_path, monkeypatch, [])
-    overview = html[html.index('data-tab-panel="overview"'):html.index('data-tab-panel="backups"')]
-    tiles = overview[overview.index('class="overview-tiles"'):overview.index("overview-control-grid")]
-    assert 'data-tile-tab="overview"' not in tiles
-    for target in ("backups", "network"):
-        assert f'data-tile-tab="{target}"' in tiles
-    assert 'href="/missions/needs-you"' in tiles          # HULL is a link to a page of its own
+    numbers = html[html.index('class="pe-numbers"'):]
+    numbers = numbers[:numbers.index("</section>")]
+    assert numbers.count("<button") == 1 and 'data-tile-tab="backups"' in numbers
+    assert 'data-tile-tab="overview"' not in numbers
 
 
 def test_the_actions_docks_survive_a_snapshot_refresh(tmp_path, monkeypatch):
-    """The 60-second swap replaces #dashboard-live's contents; a decision in flight must not be
-    inside it."""
+    """The 60-second swap replaces #dashboard-live's contents; a decision in flight must survive it."""
     html = _render_with_certs(tmp_path, monkeypatch, [])
     # Everything below this marker is a sibling of the live region, never a child.
     detached = html[html.index("PANELS OUTSIDE #dashboard-live"):]
     for panel in ("config-panel", "crew-panel"):
         assert f'id="{panel}"' in detached, panel
-    # The approval and incident docks moved to Missions > NEEDS YOU (rc14.7.3). That page has no 60-second
-    # snapshot swap at all: panels.js swaps only the read-only panels, by id, and never the approval or
-    # incident docks, which keep their own scripts.
-    for panel in ("approval-panel", "incident-panel", "chat-panel"):
+    for panel in ("incident-panel", "chat-panel"):
         assert f'id="{panel}"' not in html, panel
+    # 5.1: the approval dock sits in Overview's NEEDS YOU strip, inside the live region. The swap keeps the same node
+    # (approvals.js owns it and polls on its own), so a card being decided is never replaced under the operator.
+    strip = html[html.index('id="needs-strip"'):]
+    assert 'id="approval-panel"' in strip[:strip.index("</section>")]
+    dashboard = (Path(__file__).resolve().parent.parent / "static" / "dashboard.js").read_text()
+    assert "freshDock.replaceWith(dock)" in dashboard
     script = (Path(__file__).resolve().parent.parent / "static" / "panels.js").read_text()
     live = re.search(r"var LIVE_PANELS = \[(.*?)\];", script, re.DOTALL).group(1)
     assert "approval-panel" not in live and "incident-panel" not in live
@@ -1337,7 +1346,7 @@ def test_the_header_still_wraps_before_the_single_row_runs_out_of_space(tmp_path
     # The tabs come from the shared _topbar.html partial, so count them in the rendered page.
     monkeypatch.setattr(config, "MISSIONS_ENABLED", True, raising=False)
     html = _render_with_certs(tmp_path, monkeypatch, [])
-    assert len(re.findall(r'class="tab(?: active)?"', html)) == 8
+    assert len(re.findall(r'class="tab(?: active)?"', html)) == 7        # 5.1: Hosts folded into Overview
 
 
 def test_config_panel_is_persistent_and_loaded_by_javascript(tmp_path, monkeypatch):
@@ -1455,8 +1464,9 @@ def test_index_shows_open_canary_windows_from_core(tmp_path, monkeypatch):
     resp = client.get("/missions/needs-you")
     assert resp.status_code == 200
     assert ("canary.candidates", {}) in rpc.calls
-    assert b"OPEN ROLLBACK CANDIDATES" in resp.data and b"sonarr" in resp.data
-    assert b"when a human closes it" in resp.data
+    assert b"Rollback window open: media/sonarr" in resp.data
+    assert b'title="2026-09-23' in resp.data                         # the exact time on hover, "ago" in the text
+    assert b"closes <span title=\"\">when a human closes it</span>" in resp.data   # not a time: said as written
     assert b'data-settle-window' in resp.data and b'data-execution="aaaaaaaaaaaa"' in resp.data
 
 
@@ -1495,7 +1505,7 @@ def test_needs_you_lists_unknown_outcomes_on_other_hosts(tmp_path, monkeypatch):
          "window_held": True},
     ]]
     page = client.get("/missions/needs-you").get_data(as_text=True)
-    assert "OUTCOME UNKNOWN" in page and "pe-canary-test / canary" in page and "on casalab" in page
+    assert "Outcome unknown: update.canary pe-canary-test / canary on casalab" in page
     assert "old image is gone from casalab" in page and "still cannot tell" in page
     assert 'data-step-checked' in page and 'data-window-held="1"' in page and 'href="/executions/bbbbbbbbbbbb"' in page
 
@@ -1505,7 +1515,7 @@ def test_needs_you_says_when_it_cannot_read_unknown_outcomes(tmp_path, monkeypat
     assert login(client, now).status_code == 302
     rpc.results["execution.unknown_remote"] = OSError("core is down")
     page = client.get("/missions/needs-you").get_data(as_text=True)
-    assert "Could not read the unknown outcomes on other hosts" in page
+    assert "Unknown outcomes on other hosts could not be read" in page
 
 
 def test_marking_an_unknown_outcome_checked_needs_csrf_a_valid_id_and_an_elevated_session(chat_client):
@@ -1792,7 +1802,8 @@ def test_a_remote_row_without_a_service_label_gets_no_compose_restart(tmp_path, 
     drawer = html[html.index('data-drawer-for="casalab/arr4k"'):]
     drawer = drawer[:drawer.index("</template>")]
     assert "data-svc-restart" not in drawer and 'data-stack-act="up"' in drawer
-    assert "ATTENTION 1" in html                                                   # the idle remote tile is counted
+    # 5.1, one number per fact: a container that exited is finished, not missing, so the tile asks for no attention.
+    assert "ATTENTION 0" in html
 
 
 def test_a_network_pill_is_a_split_link(tmp_path, monkeypatch):

@@ -10,6 +10,7 @@ import secrets
 import signal
 import sys
 import time
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -138,6 +139,21 @@ def _read(path: Path) -> str:
         return ""
 
 
+def _exact_time(when) -> str:
+    """The exact local time behind an "ago" (the title on hover); '' when unreadable."""
+    try:
+        if isinstance(when, (int, float)) and not isinstance(when, bool):
+            stamp = datetime.fromtimestamp(when, tz=timezone.utc)
+        elif isinstance(when, str) and when.strip():
+            stamp = datetime.fromisoformat(when.strip().replace("Z", "+00:00"))
+            stamp = stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+        else:
+            return ""
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return stamp.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z").strip()
+
+
 def register_template_helpers(app) -> None:
     """Everything templates/ needs beyond Flask's own globals.
 
@@ -168,6 +184,8 @@ def register_template_helpers(app) -> None:
     app.jinja_env.globals["console_enabled"] = lambda: bool(config.MISSIONS_ENABLED and config.MISSIONS.console.enabled)
     app.add_template_filter(extract_host)
     app.add_template_filter(_extra_host_count, "extra_host_count")
+    app.add_template_filter(dashboard_data.ago, "ago")
+    app.add_template_filter(_exact_time, "exact_time")
 
 
 class DashboardConfigError(RuntimeError):
@@ -977,9 +995,9 @@ def create_app(environ=None, *, rpc_call=None, clock=time.time, host_cache=None)
     def execution_page(execution_id):
         return render_template("execution.html", execution_id=execution_id)
 
-    register_mission_pages(app, core)
+    register_mission_pages(app, core, fleet_cache)
     register_console_pages(app, core)
-    app.add_url_rule("/", "index", partial(index, core))
+    app.add_url_rule("/", "index", partial(index, core, fleet_cache))
     app.add_url_rule("/hosts", "hosts", partial(hosts, fleet_cache, core))
     app.add_url_rule("/api/widget", view_func=widget)
     return app
@@ -1166,7 +1184,7 @@ class WaitingMissions(list):
 
 # The mission states that wait on the operator, listed and counted under Missions > NEEDS YOU (rc14.7.4). A legacy
 # paused_tripwire mission moves on only by an operator's hand too.
-def register_mission_pages(app, core) -> None:
+def register_mission_pages(app, core, fleet_cache=None) -> None:
     """The Missions and Memory pages (v4 S4). Server-rendered; every mutation is a form POST that the
     before-request hook has already CSRF-checked and authenticated, and the acting operator is always the
     signed-in session's (`g.operator`), never a form field. Core answers "disabled" while missions are off."""
@@ -1210,12 +1228,18 @@ def register_mission_pages(app, core) -> None:
         return waiting
 
     def needs_count(needs=_UNREAD):
-        """What NEEDS YOU counts: Core's `count` (plans waiting, held rollback windows, missions and conversations waiting on you).
-        Incidents and findings are not decisions. Unknown is no number, never zero."""
+        """What NEEDS YOU counts (5.1): Core's decisions (plans waiting, held rollback windows, unknown outcomes, missions and
+        conversations waiting on you, memory candidates) plus the faults Overview lists. Unknown is no number, never zero."""
         if needs is _UNREAD:
             needs = needs_read()
         count = needs.get("count") if needs else None
-        return count if isinstance(count, int) else None
+        if not isinstance(count, int):
+            return None
+        try:
+            return count + len(needs_faults(core, fleet_cache))
+        except Exception:  # the badge falls back to the decisions; the page itself lists the faults
+            current_app.logger.warning("Could not count the faults for NEEDS YOU", exc_info=True)
+            return count
 
     @app.get("/missions")
     def missions_page():
@@ -1258,23 +1282,14 @@ def register_mission_pages(app, core) -> None:
     def needs_you_page():
         """The old dashboard Actions tab (rc14.7.3): plans to authorise, open rollback windows, incidents and hull
         findings. Works with missions off: none of it needs them."""
-        needs = needs_read()
-        waiting = waiting_missions(needs)
-        live = {"findings": dashboard_data.summarize_findings(), "rollback_candidates": [], "waiting_missions": waiting,
-                "unknown_steps": []}
-        try:
-            # Core's database holds the windows; this process may not read it (web_access.py). Core down empties
-            # the panel, it never fails the page.
-            live["rollback_candidates"] = core("canary.candidates", {})
-        except Exception:  # noqa: BLE001 -- see above
-            current_app.logger.warning("Could not read the canary rollback windows from core")
-        try:
-            live["unknown_steps"] = core("execution.unknown_remote", {})
-        except Exception:  # noqa: BLE001 -- see above; None says "could not read", never "none"
-            live["unknown_steps"] = None
-            current_app.logger.warning("Could not read the unknown outcomes on other hosts from core")
+        # 5.1: the same list as Overview's strip (decisions and faults), in full, and nothing else; then the incident
+        # console and hull diagnostics. The past lives in the Record.
+        ctx = _overview_context(core, fleet_cache)
+        live = {"findings": dashboard_data.summarize_findings(), "bridge": ctx["bridge"],
+                "rollback_candidates": ctx["bridge"]["rollback_candidates"], "unknown_steps": ctx["bridge"]["unknown_steps"],
+                "waiting_missions": ctx["bridge"]["waiting"]}
         return shell("missions_needs_you.html", page="missions", sub="needs", disabled=False, notice=None,
-                     live=live, needs_count=needs_count(needs))
+                     live=live, needs_count=ctx["bridge"]["count"])
 
     @app.get("/missions/<mission_id>")
     def mission_page(mission_id):
@@ -1592,7 +1607,85 @@ def _host_names() -> dict:
     return {e.ssh: e.name for e in config.MULTI_HOST.hosts if e.ssh}
 
 
-def index(core=None):
+def _fleet_view(fleet_cache):
+    if fleet_cache is None:
+        return None
+    try:
+        return fleet_cache.view()
+    except Exception:  # noqa: BLE001 -- the host rows are not worth the page
+        current_app.logger.warning("Could not read the hosts for NEEDS YOU")
+        return None
+
+
+def _open_incidents(core):
+    """The open incidents (Core's cap, 100), or `INCIDENTS_UNREAD` when Core did not answer: never read as none."""
+    if core is None:
+        return None
+    try:
+        answer = core("incident.list", {"status": "open", "limit": 100})
+    except Exception:  # noqa: BLE001 -- an unread incident list leaves the other faults standing
+        current_app.logger.warning("Could not read the open incidents from core")
+        return dashboard_data.INCIDENTS_UNREAD
+    if isinstance(answer, dict):
+        answer = answer.get("incidents")
+    return answer if isinstance(answer, list) else dashboard_data.INCIDENTS_UNREAD
+
+
+def needs_faults(core, fleet_cache) -> list[dict]:
+    """The fault half of NEEDS YOU for a page that is not Overview (the Missions badge): the same rule over the same reads,
+    without the launch links and AdGuard that only Overview draws."""
+    services = dashboard_data.summarize_services()
+    tiles = dashboard_data.stack_tiles(services, dashboard_data.summarize_remote_stacks())
+    ctx = {"stack_tiles": tiles, "services": services, "traefik": casa_scruffy_net.fetch_traefik_routers()}
+    hosts_rows = dashboard_data.summarize_hosts_table(_fleet_view(fleet_cache), tiles, local_read=services["available"])
+    return dashboard_data.summarize_faults(ctx, hosts_rows, incidents=_open_incidents(core))
+
+
+def _bridge(core, fleet_cache, ctx: dict, owners: dict, needs) -> dict:
+    """Overview's NEEDS YOU strip, four numbers and host rows (5.1, docs/designs/v5.1-overview-bridge.md). The decisions are
+    Core's rule (`needs.list`); the faults are read from what this page already has. Core down leaves the decisions unknown
+    (no number, never zero) and the faults standing."""
+    hosts_rows = dashboard_data.summarize_hosts_table(_fleet_view(fleet_cache), ctx.get("stack_tiles") or [],
+                                                      local_read=bool((ctx.get("services") or {}).get("available")))
+    incidents = _open_incidents(core)
+    rollback = None
+    unknown: list | None = None
+    if core is not None:
+        try:
+            rollback = core("canary.candidates", {})
+        except Exception:  # noqa: BLE001 -- Core's database holds the windows; this process may not read it
+            current_app.logger.warning("Could not read the canary rollback windows from core")
+        try:
+            unknown = core("execution.unknown_remote", {})
+        except Exception:  # noqa: BLE001 -- None says "could not read", never "none"
+            current_app.logger.warning("Could not read the unknown outcomes on other hosts from core")
+    faults = dashboard_data.summarize_faults(ctx, hosts_rows, incidents=incidents, owners=owners)
+    decisions = needs.get("count") if isinstance(needs, dict) and isinstance(needs.get("count"), int) else None
+    waiting = None
+    if isinstance(needs, dict) and isinstance(needs.get("missions"), list) and needs.get("missions_readable", True):
+        waiting = WaitingMissions(m for m in needs["missions"] if isinstance(m, dict))
+        waiting.truncated = bool(needs.get("truncated"))
+    memory = needs.get("memory_candidates") if isinstance(needs, dict) else None
+    return {
+        "hosts": hosts_rows or [], "faults": faults, "decisions": decisions, "waiting": waiting,
+        "plans": needs.get("plans") if isinstance(needs, dict) else None,
+        "memory_candidates": memory if isinstance(memory, int) else 0,
+        "rollback_candidates": rollback or [], "unknown_steps": unknown,
+        "count": None if decisions is None else decisions + len(faults),
+        # Unknown decisions are never "all clear": at least warn.
+        "level": "crit" if any(f["level"] == "crit" for f in faults) else "warn" if faults or decisions != 0 else "ok",
+        "numbers": dashboard_data.summarize_bridge_numbers(ctx, hosts_rows, ctx.get("overview_tiles") or {}),
+    }
+
+
+def index(core=None, fleet_cache=None):
+    ctx = _overview_context(core, fleet_cache)
+    ctx["telegram_bot_username"] = config.telegram_bot_username()
+    ctx["professor_lines"] = dashboard_data.build_professor_lines(ctx)
+    return render_template("dashboard.html", ctx=ctx)
+
+
+def _overview_context(core=None, fleet_cache=None):
     # Live network pollers merged in separately from build_dashboard_context()'s
     # file-based state -- keeps the file-vs-live-HTTP boundary explicit here, in the
     # one route allowed to do this kind of I/O, rather than folding it into
@@ -1615,6 +1708,7 @@ def index(core=None):
                     "scan's own, the rest to this process's config)",
                     ", ".join(sorted(refused)))
     ctx = dashboard_data.build_dashboard_context(enforced, core=core)       # the pipeline from Core's own view (rc14.7.9)
+    needs = None
     if core is not None:
         # The open canary rollback windows are read on Missions > NEEDS YOU now (rc14.7.3), not here.
         try:
@@ -1661,15 +1755,14 @@ def index(core=None):
     casa_scruffy_net.link_pills(ctx["router_zones"], ctx["traefik"]["routers"],
                                 lan_domain=config.LAN_ONLY_DOMAIN, detail_for=detail_for,
                                 icon_for=icon_for)
-    casa_scruffy_net.name_remote_pills(ctx["router_zones"], remote, _host_names(), hosts_href=url_for("hosts"))
+    casa_scruffy_net.name_remote_pills(ctx["router_zones"], remote, _host_names(), hosts_href=url_for("index") + "#drawer=host:{host}")
     ctx["adguard"] = casa_scruffy_net.fetch_adguard_stats()
     ctx["adguard_stats"] = dashboard_data.summarize_adguard(ctx["adguard"])
     ctx["overview_tiles"] = dashboard_data.summarize_overview_tiles(
         ctx, ctx["traefik"], ctx["adguard"]
     )
-    ctx["telegram_bot_username"] = config.telegram_bot_username()
-    ctx["professor_lines"] = dashboard_data.build_professor_lines(ctx)
-    return render_template("dashboard.html", ctx=ctx)
+    ctx["bridge"] = _bridge(core, fleet_cache, ctx, owners, needs)
+    return ctx
 
 
 def widget():
@@ -1677,13 +1770,8 @@ def widget():
 
 
 def hosts(fleet_cache, core=None):
-    """Other hosts, rendered inside the dashboard shell. `ctx` carries only what the shared header
-    reads (the pipeline pill); the rest of the dashboard context is not built for this page."""
-    ctx = {
-        "health": dashboard_data.summarize_health(),
-        "pipeline_status": dashboard_data.summarize_pipeline_status(core),
-    }
-    return render_template("hosts.html", fleet=fleet_cache.view(), ctx=ctx)
+    """5.1: the Hosts tab folded into Overview (a row per host, each opening its drawer). Old links land there."""
+    return redirect(url_for("index"))
 
 
 def main() -> None:

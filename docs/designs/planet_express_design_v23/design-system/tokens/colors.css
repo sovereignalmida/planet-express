@@ -16,8 +16,8 @@
   --pe-ink-body:   #9fb3c8;  /* body copy */
   --pe-ink-muted:  #8fa3ba;  /* secondary copy */
   --pe-ink-dim:    #7f95a8;  /* tertiary values */
-  --pe-ink-label:  #5f7391;  /* mono labels */
-  --pe-ink-faint:  #4f6684;  /* micro labels */
+  --pe-ink-label:  #7189a3;  /* mono labels (5.1: 4.5:1 or better on every surface) */
+  --pe-ink-faint:  #6f87a2;  /* micro labels (5.1: 4.5:1 or better on every surface) */
   --pe-ink-ghost:  #3f5470;  /* no-data placeholders */
 
   /* ---------- 4. STATUS RAMP ----------
@@ -40,7 +40,7 @@
   --pe-crit-line:  #8a221a;   --pe-crit-bg:  rgba(239,60,46,.06);
   --pe-crit-glow:  rgba(239,60,46,.55);
 
-  --pe-idle:       #3f5470;   --pe-idle-ink: #5f7391;
+  --pe-idle:       #3f5470;   --pe-idle-ink: #7189a3;
   --pe-idle-bg:    #08101c;
 
   /* ---------- 5. ACCENT (navigational, never status) ---------- */

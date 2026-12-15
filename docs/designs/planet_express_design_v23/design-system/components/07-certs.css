@@ -2,7 +2,7 @@
    Source: sovereignalmida/planet-express static/cockpit.css (main @3c11d659). Verbatim; split by section. */
 /* certificate vault */
 .cert-expiring-chip {
-  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 600; color: var(--cp-amber-text);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 600; color: var(--cp-amber-text);
   background: rgba(245,184,32,.12); border: 1px solid rgba(245,184,32,.35); border-radius: 20px; padding: 2px 9px;
 }
 .cert-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
@@ -26,7 +26,7 @@
 .cert-card.error .cert-domain { color: var(--cp-crit-text); }
 .cert-error-msg { margin: 0 0 9px; font-size: 12.5px; line-height: 1.6; color: #e8b3ac; }
 .cert-badge {
-  font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 700; letter-spacing: .04em;
+  font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 700; letter-spacing: .04em;
   border-radius: 20px; padding: 2px 9px; color: var(--cp-green-text); background: rgba(111,207,95,.12);
   border: 1px solid rgba(111,207,95,.35);
 }
@@ -41,14 +41,14 @@
 .cert-card.renew_soon .cert-countdown { color: var(--cp-amber-text); }
 .cert-card.expiring .cert-countdown, .cert-card.expired .cert-countdown { color: var(--cp-crit-text); }
 .cert-countdown-label {
-  font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 600; color: var(--faint2);
+  font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 600; color: var(--faint2);
   letter-spacing: .06em; margin-left: 6px;
 }
 .cert-bar-track { height: 5px; border-radius: 20px; background: var(--cp-inset-bg); border: 1px solid var(--cp-panel-border); overflow: hidden; margin-bottom: 12px; }
 .cert-bar-fill { height: 100%; border-radius: 20px; background: var(--cp-green); box-shadow: 0 0 10px rgba(111,207,95,.5); }
 .cert-card.renew_soon .cert-bar-fill { background: var(--cp-amber); box-shadow: 0 0 10px rgba(245,184,32,.5); }
 .cert-card.expiring .cert-bar-fill, .cert-card.expired .cert-bar-fill { background: var(--cp-crit); box-shadow: 0 0 10px rgba(239,60,46,.5); }
-.cert-stats { display: flex; flex-direction: column; gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; padding-top: 9px; border-top: 1px dashed var(--border-hair); }
+.cert-stats { display: flex; flex-direction: column; gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; padding-top: 9px; border-top: 1px dashed var(--border-hair); }
 .cert-card.error .cert-stats { border-top-color: rgba(239,60,46,.25); }
 .cert-stat-row { display: flex; justify-content: space-between; gap: 10px; color: var(--faint2); letter-spacing: .04em; }
 .cert-stat-row span:last-child { color: var(--text2); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 65%; letter-spacing: normal; }

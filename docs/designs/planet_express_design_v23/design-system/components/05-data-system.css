@@ -2,7 +2,7 @@
    Source: sovereignalmida/planet-express static/cockpit.css (main @3c11d659). Verbatim; split by section. */
 /* generic data tables (grid-based, not <table>) */
 .grid-head {
-  display: grid; gap: 14px; font-family: 'JetBrains Mono', monospace; font-size: 11px;
+  display: grid; gap: 14px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px;
   color: var(--faint2); letter-spacing: .08em; padding-bottom: 10px; border-bottom: 1px solid var(--border-hair);
 }
 
@@ -30,7 +30,7 @@
 
 .findings-collapse { margin-top: 4px; }
 .findings-collapse summary {
-  cursor: pointer; font-family: 'JetBrains Mono', monospace; font-size: 11.5px;
+  cursor: pointer; font-family: 'JetBrains Mono', monospace; font-size: 12.5px;
   color: var(--faint2); padding: 8px 0; user-select: none;
 }
 .findings-collapse summary:hover { color: var(--muted2); }
@@ -55,7 +55,7 @@
 .cell-text2 { color: var(--text2); }
 
 .status-ok {
-  font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; color: var(--green-text);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 600; color: var(--green-text);
   display: inline-flex; align-items: center; gap: 6px;
 }
 
@@ -79,12 +79,12 @@
 
 /* system panel */
 .system-stat-label {
-  font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--faint2);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--faint2);
   letter-spacing: .08em; margin-bottom: 8px;
 }
 
 .system-online-chip {
-  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--green-text);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--green-text);
   border: 1px solid rgba(70,201,90,.3); border-radius: 5px; padding: 2px 7px;
   background: rgba(70,201,90,.08); display: inline-flex; align-items: center; gap: 6px;
 }
@@ -95,12 +95,12 @@
 .stat-tiles { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; margin: 16px 0 18px; }
 .stat-tile { border: 1px solid var(--cp-panel-border); border-radius: 10px; background: var(--cp-inset-bg); padding: 13px 15px; }
 .stat-tile-eyebrow {
-  font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--faint2);
+  font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--faint2);
   letter-spacing: .1em; margin-bottom: 7px;
 }
 .stat-tile-value { font-family: 'Chakra Petch', sans-serif; font-weight: 600; font-size: 19px; color: var(--text); }
 .stat-tile-value .dim { color: var(--faint); font-size: 14px; }
-.stat-tile-sub { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--faint); margin-top: 4px; min-height: 1em; }
+.stat-tile-sub { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--faint); margin-top: 4px; min-height: 1em; }
 
 .mem-label-row { margin-bottom: 6px; display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
 .mem-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: #0e1622; margin-bottom: 10px; }
@@ -108,7 +108,7 @@
 .mem-bar-buffcache { background: rgba(86,182,224,.5); }
 .mem-legend {
   display: flex; gap: 18px; flex-wrap: wrap; font-family: 'JetBrains Mono', monospace;
-  font-size: 11px; color: var(--muted2);
+  font-size: 12.5px; color: var(--muted2);
 }
 .mem-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .mem-swatch { width: 8px; height: 8px; border-radius: 2px; }
@@ -122,13 +122,13 @@
   padding: 20px 22px;
 }
 .errors-count-pill {
-  font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; color: var(--amber);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 600; color: var(--amber);
   background: rgba(244,185,66,.14); border: 1px solid rgba(244,185,66,.4); border-radius: 20px; padding: 2px 10px;
 }
 .errors-diagnosis { margin: 0 0 14px; font-size: 12.5px; color: #c3b48a; line-height: 1.55; }
 .errors-terminal {
   background: #03130f; border: 1px solid var(--cp-reactor-border); border-radius: 10px; padding: 12px 14px;
-  font-family: 'JetBrains Mono', monospace; font-size: 11.5px; line-height: 1.75; color: var(--muted);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.75; color: var(--muted);
   overflow-x: auto; position: relative;
   background-image: repeating-linear-gradient(180deg, transparent 0 2px, rgba(0,0,0,.18) 2px 4px);
 }

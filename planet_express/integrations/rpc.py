@@ -1059,11 +1059,11 @@ def build_core_handlers(
 
     def needs_build():
         """NEEDS YOU, the one rule (4.2, docs/designs/missions-memory.md §5): plans waiting for approval, canary rollback windows held
-        for a human, and missions and Console conversations waiting on the operator. The NEEDS YOU badge, its page and the Overview
+        for a human, missions and Console conversations waiting on the operator, and (5.1) memory candidates to review. The NEEDS YOU badge, its page and the Overview
         all read this; the Console's rail groups by the same grouping. `count` is None when a part could not be read: unknown,
         never zero."""
         out: dict[str, Any] = {"plans": None, "held_windows": None, "unknown_steps": 0, "missions": [], "missions_readable": True,
-                               "truncated": False}
+                               "truncated": False, "memory_candidates": 0}
         try:
             out["plans"] = len(store.list_pending())
         except Exception:  # one unreadable part leaves the others standing
@@ -1088,8 +1088,15 @@ def build_core_handlers(
             except Exception:
                 log.warning("NEEDS YOU: missions unreadable", exc_info=True)
                 out["missions_readable"] = False
+            try:
+                # 5.1: lessons waiting for the operator to keep or discard. A candidate is never given to a session until
+                # confirmed, so an unreviewed one is a decision only the operator can make.
+                out["memory_candidates"] = int(missions.memory_candidates(limit=1, offset=0)["total"])
+            except Exception:
+                out["memory_candidates"] = None
+                log.warning("NEEDS YOU: memory candidates unreadable", exc_info=True)
         # Missions that could not be read leave out only themselves (the page says so); unknown plans or windows make the count unknown.
-        parts = (out["plans"], out["held_windows"], out["unknown_steps"])
+        parts = (out["plans"], out["held_windows"], out["unknown_steps"], out["memory_candidates"])
         out["count"] = None if None in parts else sum(parts) + len(out["missions"])
         return out
 

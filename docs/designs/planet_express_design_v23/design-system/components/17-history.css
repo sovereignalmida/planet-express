@@ -18,12 +18,12 @@
 .deploy-run-led { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--pe-ok); }
 .deploy-run.alert .deploy-run-led { background: var(--pe-crit); }
 .deploy-run-stack { color: var(--pe-ink); font: 700 14px var(--pe-font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.deploy-run-date { color: var(--pe-ink-label); font: 9.5px var(--pe-font-mono); }
+.deploy-run-date { color: var(--pe-ink-label); font: 12px var(--pe-font-mono); }
 .deploy-run-figures { display: flex; align-items: baseline; gap: 7px; }
 .deploy-run-n { color: var(--pe-ok-ink); font: 700 22px/1 var(--pe-font-display); }
 .deploy-run.alert .deploy-run-n { color: var(--pe-crit-ink); }
-.deploy-run-n-label { color: var(--pe-ink-faint); font: 9.5px var(--pe-font-mono); }
-.deploy-run-span { color: var(--pe-ink-dim); font: 9.5px var(--pe-font-mono); }
+.deploy-run-n-label { color: var(--pe-ink-faint); font: 12px var(--pe-font-mono); }
+.deploy-run-span { color: var(--pe-ink-dim); font: 12px var(--pe-font-mono); }
 .deploy-run-bars { display: flex; gap: 3px; }
 .deploy-run-bar { flex: 1; max-width: 28px; height: 4px; border-radius: 2px; background: var(--pe-ok); }
 .deploy-run-bar.alert { background: var(--pe-crit); }
@@ -35,17 +35,17 @@
   background: linear-gradient(180deg, var(--pe-accent-bg), var(--pe-panel));
 }
 .run-detail-head { display: flex; align-items: center; gap: 9px; }
-.run-detail-eyebrow { color: var(--pe-accent-ink); font: 9.5px var(--pe-font-mono); letter-spacing: .12em; }
+.run-detail-eyebrow { color: var(--pe-accent-ink); font: 12px var(--pe-font-mono); letter-spacing: .12em; }
 .run-detail-badge {
   padding: 2px 8px; border: 1px solid var(--pe-ok-line); border-radius: var(--pe-r-pill);
-  color: var(--pe-ok-ink); font: 700 9px var(--pe-font-mono); letter-spacing: .1em;
+  color: var(--pe-ok-ink); font: 700 12px var(--pe-font-mono); letter-spacing: .1em;
 }
 .run-detail-badge.alert { border-color: var(--pe-crit-line); color: var(--pe-crit-ink); }
 .run-detail-title { color: var(--pe-ink); font: 700 20px var(--pe-font-display); overflow-wrap: anywhere; }
-.run-detail-range { margin-top: 3px; color: var(--pe-ink-label); font: 10.5px var(--pe-font-mono); }
+.run-detail-range { margin-top: 3px; color: var(--pe-ink-label); font: 12.5px var(--pe-font-mono); }
 .run-detail-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .run-detail-well { padding: 9px 11px; border: 1px solid var(--pe-border-dash); border-radius: 9px; background: var(--pe-well); }
-.run-detail-well-label { color: var(--pe-ink-faint); font: 9px var(--pe-font-mono); }
+.run-detail-well-label { color: var(--pe-ink-faint); font: 12px var(--pe-font-mono); }
 .run-detail-well-value { margin-top: 2px; color: var(--pe-ink); font: 700 18px var(--pe-font-display); }
 .run-detail-well-value.ok { color: var(--pe-ok-ink); }
 .run-detail-well-value.alert { color: var(--pe-crit-ink); }
@@ -57,15 +57,15 @@
 .run-timeline-tick {
   width: 16px; height: 16px; display: flex; align-items: center; justify-content: center;
   border: 1px solid var(--pe-ok-line); border-radius: 50%; background: var(--pe-ok-bg);
-  color: var(--pe-ok-ink); font-size: 9px;
+  color: var(--pe-ok-ink); font-size: 12px;
 }
 .run-timeline-row.alert .run-timeline-tick { border-color: var(--pe-crit-line); background: var(--pe-crit-bg); color: var(--pe-crit-ink); }
-.run-timeline-service { color: var(--pe-ink-2); font: 11px var(--pe-font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run-timeline-time { color: var(--pe-ink-label); font: 10px var(--pe-font-mono); }
+.run-timeline-service { color: var(--pe-ink-2); font: 12.5px var(--pe-font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-timeline-time { color: var(--pe-ink-label); font: 12px var(--pe-font-mono); }
 .run-detail-note {
   display: flex; align-items: center; gap: 10px; padding: 10px 12px;
   border: 1px dashed var(--pe-border-strong); border-radius: 10px; background: var(--pe-well);
-  color: var(--pe-ink-label); font: 10px var(--pe-font-mono);
+  color: var(--pe-ink-label); font: 12px var(--pe-font-mono);
 }
 .run-detail-note img { width: 26px; height: 26px; flex: none; border-radius: 50%; object-fit: cover; }
 

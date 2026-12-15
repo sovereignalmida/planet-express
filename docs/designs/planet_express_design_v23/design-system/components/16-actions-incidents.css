@@ -31,7 +31,7 @@
 .incident-filter-btn {
   appearance: none; cursor: pointer; padding: 4px 9px; border-radius: var(--pe-r-sm);
   border: 1px solid var(--pe-border-strong); background: transparent; color: var(--pe-ink-dim);
-  font: 9.5px var(--pe-font-mono); letter-spacing: .08em;
+  font: 12px var(--pe-font-mono); letter-spacing: .08em;
 }
 .incident-filter-btn.is-active {
   color: var(--pe-accent-hi); border-color: var(--pe-accent); background: var(--pe-accent-bg);
@@ -47,19 +47,19 @@
 .incident-row:hover { background: var(--pe-panel); }
 .incident-row-main { min-width: 0; }
 .incident-row-title { color: var(--pe-ink-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.incident-row-where { margin-top: 2px; color: var(--pe-ink-faint); font: 9.5px var(--pe-font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.incident-row-when { color: var(--pe-ink-label); font: 9.5px var(--pe-font-mono); text-align: right; }
+.incident-row-where { margin-top: 2px; color: var(--pe-ink-faint); font: 12px var(--pe-font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.incident-row-when { color: var(--pe-ink-label); font: 12px var(--pe-font-mono); text-align: right; }
 .incident-row-tick { color: var(--pe-ok-ink); font-size: 12px; text-align: right; }
 .incident-row .incident-severity {
   padding: 2px 0; border-radius: var(--pe-r-pill); text-align: center;
-  font: 700 9px var(--pe-font-mono); letter-spacing: .08em;
+  font: 700 12px var(--pe-font-mono); letter-spacing: .08em;
 }
 .incident-detail { display: none; padding: 0 13px 13px; background: var(--pe-well); }
 .incident-row.is-open + .incident-detail { display: block; }
 /* display:flex beats the hidden attribute, so the rollup stayed visible as a lone
    portrait under an empty list. */
 .incident-rollup[hidden] { display: none; }
-.incident-rollup { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--pe-ink-label); font: 10px var(--pe-font-mono); }
+.incident-rollup { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--pe-ink-label); font: 12px var(--pe-font-mono); }
 .incident-rollup img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: var(--pe-panel); }
 
 @media (max-width: 720px) {
@@ -67,7 +67,7 @@
   .incident-row-when { grid-column: 2 / -1; text-align: left; }
 }
 .approval-empty-copy { min-width: 0; }
-.approval-recent-label { margin-top: 4px; color: var(--pe-ink-faint); font: 9.5px var(--pe-font-mono); letter-spacing: .1em; }
+.approval-recent-label { margin-top: 4px; color: var(--pe-ink-faint); font: 12px var(--pe-font-mono); letter-spacing: .1em; }
 .approval-recent {
   display: flex; align-items: center; gap: 12px; padding: 12px 14px;
   border: 1px solid var(--pe-border); border-left: 3px solid var(--pe-idle); border-radius: 11px;
@@ -82,10 +82,10 @@
 .approval-recent.crit .approval-recent-led { background: var(--pe-crit); box-shadow: 0 0 8px var(--pe-crit-glow); }
 .approval-recent-main { flex: 1; min-width: 0; }
 .approval-recent-title { color: var(--pe-ink); font: 700 14px var(--pe-font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.approval-recent-meta { margin-top: 2px; color: var(--pe-ink-label); font: 10px var(--pe-font-mono); }
+.approval-recent-meta { margin-top: 2px; color: var(--pe-ink-label); font: 12px var(--pe-font-mono); }
 .approval-recent-badge {
   flex: none; padding: 2px 8px; border: 1px solid var(--pe-ok-line); border-radius: var(--pe-r-pill);
-  color: var(--pe-ok-ink); font: 700 9px var(--pe-font-mono); letter-spacing: .1em;
+  color: var(--pe-ok-ink); font: 700 12px var(--pe-font-mono); letter-spacing: .1em;
 }
 .approval-recent.crit .approval-recent-badge { border-color: var(--pe-crit-line); color: var(--pe-crit-ink); }
 .approval-recent-more { flex: none; border-bottom: 0; color: var(--pe-accent-ink); font-size: 12px; }

@@ -913,8 +913,7 @@ def test_a_compose_container_with_an_unusable_project_name_is_still_compose():
 def test_the_hosts_tab_is_the_inventory_and_the_controls_live_in_the_overview_drawer():
     # docs/designs/multi-host-level-3-ui.md: no one-off control set; the Overview drawer's buttons carry data-host.
     root = Path(__file__).resolve().parent.parent
-    hosts = (root / "templates" / "hosts.html").read_text()
-    assert "data-remote-" not in hosts and "remote_controls.js" not in hosts and "READ-ONLY" not in hosts
+    assert not (root / "templates" / "hosts.html").exists()          # 5.1: the Hosts tab folded into Overview
     assert not (root / "static" / "remote_controls.js").exists()
     overview = (root / "templates" / "dashboard.html").read_text()
     assert 'data-drawer-for="{{ stack.key }}"' in overview and 'data-host="{{ stack.ssh }}"' in overview

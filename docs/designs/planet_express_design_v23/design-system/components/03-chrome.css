@@ -82,14 +82,14 @@ body {
 }
 
 .tagline {
-  font: 9px var(--pe-font-mono); color: var(--pe-ink-faint); letter-spacing: .06em;
+  font: 12px var(--pe-font-mono); color: var(--pe-ink-faint); letter-spacing: .06em;
 }
 
 .topbar-spacer { flex: 1; }
 
 .header-status {
   display: flex; align-items: center; gap: 7px;
-  color: var(--pe-ink-label); font: 10px var(--pe-font-mono);
+  color: var(--pe-ink-label); font: 12px var(--pe-font-mono);
 }
 
 .led-dot {
@@ -125,7 +125,7 @@ body {
 
 .topbar .refresh-btn {
   height: 32px; min-height: 32px; box-sizing: border-box; padding: 0 14px; border-radius: 7px;
-  font-family: var(--pe-font-display); font-size: 11.5px; letter-spacing: .08em;
+  font-family: var(--pe-font-display); font-size: 12.5px; letter-spacing: .08em;
   box-shadow: none;
 }
 .topbar .refresh-btn:active { transform: none; box-shadow: none; }
@@ -148,7 +148,7 @@ body {
 .topbar .scan-btn[disabled]:hover { filter: none; }
 .scan-note {
   font-family: var(--pe-font-mono, ui-monospace, monospace);
-  font-size: 10.5px; letter-spacing: .04em; color: var(--pe-warn, #f4b942);
+  font-size: 12.5px; letter-spacing: .04em; color: var(--pe-warn, #f4b942);
   /* Wide enough for the longest real refusal ("maintenance in progress (<reason>)"); the
      full text is on the title attribute too, because an ellipsised reason is no reason. */
   max-width: 38ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

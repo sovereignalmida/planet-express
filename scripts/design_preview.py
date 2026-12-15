@@ -3,6 +3,11 @@
 
     venv/bin/python scripts/design_preview.py                # generated fixtures
     venv/bin/python scripts/design_preview.py --state ./snap  # a copied state directory
+    venv/bin/python scripts/design_preview.py --live-copy DIR # a copy of a host: DIR/config.yaml, planetexpress.db, state/
+
+`--live-copy` (5.1) answers the pages from Core's own READ handlers over a further copy of that database, so design work
+runs on real decisions, missions and memory. Every other method (anything that would change something) gets the
+preview's stub; nothing reaches the copy but reads, and the copy given is itself copied first.
 
 Why this exists: checking a layout change against the live host means either deploying it or
 reading a screenshot someone else took. This runs the actual templates, the actual stylesheet
@@ -39,6 +44,29 @@ from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+
+def _live_copy_arg(argv) -> Path | None:
+    """--live-copy must be known before config is imported: config reads CASA_CONFIG at import."""
+    for i, arg in enumerate(argv):
+        if arg == "--live-copy" and i + 1 < len(argv):
+            return Path(argv[i + 1]).resolve()
+        if arg.startswith("--live-copy="):
+            return Path(arg.split("=", 1)[1]).resolve()
+    return None
+
+
+_LIVE_SOURCE = _live_copy_arg(sys.argv[1:])
+_LIVE_WORK = None
+if _LIVE_SOURCE is not None:
+    if not (_LIVE_SOURCE / "config.yaml").is_file() or not (_LIVE_SOURCE / "planetexpress.db").is_file():
+        sys.exit(f"--live-copy: {_LIVE_SOURCE} needs config.yaml and planetexpress.db (and state/)")
+    # Copied again, so even the read handlers' own housekeeping (a migration on open) never touches what was given.
+    _LIVE_WORK = Path(tempfile.mkdtemp(prefix="pe-design-live-"))
+    shutil.copy2(_LIVE_SOURCE / "config.yaml", _LIVE_WORK / "config.yaml")
+    shutil.copy2(_LIVE_SOURCE / "planetexpress.db", _LIVE_WORK / "planetexpress.db")
+    os.environ["CASA_CONFIG"] = str(_LIVE_WORK / "config.yaml")
+    os.environ["CASA_DATA_DIR"] = str(_LIVE_WORK)
 os.environ.setdefault("CASA_CONFIG", str(ROOT / "config.example.yaml"))
 
 from planet_express.application import web_auth
@@ -475,13 +503,64 @@ class OfflineRpc:
         return {"ok": True, "result": self.EMPTY.get(method, {})}
 
 
+# The methods a --live-copy preview lets through to Core's real handlers: reads only.
+LIVE_READS = frozenset({
+    "needs.list", "record.list", "approval.list_recent", "approval.get", "pipeline.status", "proposal.list_pending",
+    "execution.get_status", "incident.list", "incident.get", "canary.candidates", "execution.unknown_remote",
+    "config.enforced", "mission.get", "mission.events", "mission.approval_card", "mission.provider_usage",
+    "memory.cards", "memory.candidates", "memory.review_due", "console.list", "console.status", "console.feed",
+})
+
+
+class _Quiet:
+    def notify(self, *args, **kwargs):
+        return None
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+def live_copy_rpc():
+    """Core's read handlers over the copied database; the stub for everything else."""
+    from planet_express.agents.farnsworth import PipelineState
+    from planet_express.application.command_service import CommandService
+    from planet_express.application.mission_service import MissionService
+    from planet_express.core.store import Store
+    from planet_express.integrations.rpc import build_core_handlers
+
+    config.ACTIONS_DB = _LIVE_WORK / "planetexpress.db"
+    store = Store(config.ACTIONS_DB)
+    state = PipelineState()
+    commands = CommandService(store, _Quiet(), state)
+    missions = MissionService(store, enabled=lambda: config.MISSIONS_ENABLED, budgets=lambda: config.MISSIONS.budgets)
+    handlers = build_core_handlers(commands, store, _Quiet(), missions=missions, pipeline_status=state.snapshot)
+    offline, stubbed = OfflineRpc(), set()
+
+    def call(method, params):
+        if method in LIVE_READS and method in handlers:
+            try:
+                return {"ok": True, "result": handlers[method](params)}
+            except Exception as exc:  # noqa: BLE001 -- shown, not hidden: the page then shows its own unavailable state
+                print(f"[rpc] {method} failed: {exc!r}", file=sys.stderr)
+                return {"ok": False, "error": {"message": str(exc), "code": "error"}}
+        if method not in stubbed:
+            stubbed.add(method)
+            print(f"[rpc] {method}: preview stub", file=sys.stderr)
+        return offline(method, params)
+    return call
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path,
                         help="a state directory to read (copied, never written); "
                              "omit to generate fixtures")
     parser.add_argument("--port", type=int, default=8773)
+    parser.add_argument("--live-copy", type=Path, metavar="DIR",
+                        help="a copy of a host (config.yaml, planetexpress.db, state/): real reads, stubbed writes")
     args = parser.parse_args()
+    if args.live_copy:
+        args.state = _LIVE_SOURCE / "state"
 
     workdir = Path(tempfile.mkdtemp(prefix="pe-design-preview-"))
     state = workdir / "state"
@@ -531,7 +610,7 @@ def main() -> int:
         f"PE_OPERATOR_{OPERATOR.upper()}_TOTP_SECRET": totp_secret,
     }
 
-    app = scruffy.create_app(env, rpc_call=OfflineRpc())
+    app = scruffy.create_app(env, rpc_call=live_copy_rpc() if _LIVE_WORK else OfflineRpc())
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
     @app.after_request
@@ -547,7 +626,7 @@ def main() -> int:
     print(f"  operator:   {OPERATOR}")
     print(f"  passphrase: {passphrase}")
     print(f"  auth code:  {code}  (30s; next with: "
-          f"venv/bin/python -c \"import time, web_auth; "
+          f"venv/bin/python -c \"import time; from planet_express.application import web_auth; "
           f"print(web_auth.totp_at('{totp_secret}', int(time.time()//30)))\")\n")
     # Jinja caches templates unless debug is on, and this harness exists to show a template
     # edit without a deploy -- without this, editing dashboard.html and reloading the page

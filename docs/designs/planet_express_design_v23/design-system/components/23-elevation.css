@@ -13,7 +13,7 @@
   border-radius: 22px; }
 #elevate-dialog h2 { margin: 0; }
 
-.elevate-label { display: block; font-family: var(--pe-font-mono); font-size: 10px;
+.elevate-label { display: block; font-family: var(--pe-font-mono); font-size: 12px;
                  letter-spacing: .12em; color: var(--pe-ink-label); margin-bottom: 6px; }
 #elevate-passphrase {
   width: 100%; box-sizing: border-box; margin-bottom: 14px;

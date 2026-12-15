@@ -24,11 +24,11 @@
 }
 
 .panel-head-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-.panel-head-summary { margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--faint2); }
-.panel-head-note { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--faint2); }
+.panel-head-summary { margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--faint2); }
+.panel-head-note { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--faint2); }
 
 .status-chip {
-  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--amber);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--amber);
   border: 1px solid rgba(244,185,66,.3); border-radius: 5px; padding: 2px 7px;
   background: rgba(244,185,66,.08);
 }
@@ -42,7 +42,7 @@
 /* fleet hero */
 .fleet-label {
   position: absolute; right: 16px; top: 16px; font-family: 'JetBrains Mono', monospace;
-  font-size: 11px; color: var(--green-dim2); letter-spacing: .1em;
+  font-size: 12.5px; color: var(--green-dim2); letter-spacing: .1em;
 }
 
 .fleet-row { display: flex; align-items: flex-end; gap: 26px; flex-wrap: wrap; }
@@ -84,7 +84,7 @@
 
 .reactor-legend {
   display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px;
-  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--cp-dim1);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--cp-dim1);
 }
 .reactor-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .reactor-legend-swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
@@ -158,7 +158,7 @@
 .alarm-banner.none .alarm-sub { color: var(--muted2); }
 
 .alarm-chip {
-  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 700; border-radius: 20px; padding: 3px 10px;
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 700; border-radius: 20px; padding: 3px 10px;
 }
 .alarm-chip.crit { color: #ef8478; background: rgba(239,60,46,.1); border: 1px solid rgba(239,60,46,.35); }
 .alarm-chip.high { color: #f4ad63; background: rgba(240,134,74,.1); border: 1px solid rgba(240,134,74,.35); }
@@ -183,13 +183,13 @@
 .hull-card.sev-high .hull-dot { background: var(--cp-orange); box-shadow: 0 0 8px var(--cp-orange); }
 .hull-card-body { flex: 1; }
 .hull-card-sev {
-  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 700; letter-spacing: .06em;
 }
 .hull-card.sev-critical .hull-card-sev { color: var(--cp-crit-text); }
 .hull-card.sev-high .hull-card-sev { color: var(--cp-orange-text); }
 .hull-card.sev-medium .hull-card-sev { color: var(--cp-amber-text); }
 .hull-card.sev-unknown .hull-card-sev { color: var(--faint); }
-.hull-card-resource { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--cp-teal-text); margin: 2px 0 4px; }
+.hull-card-resource { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--cp-teal-text); margin: 2px 0 4px; }
 .hull-card-desc { font-size: 12.5px; color: var(--text2); line-height: 1.5; margin: 0; }
 
 .hull-drawer {
@@ -197,7 +197,7 @@
 }
 .hull-drawer-toggle {
   appearance: none; cursor: pointer; width: 100%; text-align: left; border: none; background: transparent;
-  font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--cp-dim1);
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--cp-dim1);
   padding: 10px 14px; display: flex; align-items: center; gap: 8px;
 }
 .hull-drawer-toggle:hover { color: var(--text2); }
@@ -221,7 +221,7 @@
 .findings-pills { display: flex; gap: 7px; flex-wrap: wrap; }
 
 .fpill {
-  font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 600;
+  font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 600;
   border-radius: 20px; padding: 3px 11px;
 }
 

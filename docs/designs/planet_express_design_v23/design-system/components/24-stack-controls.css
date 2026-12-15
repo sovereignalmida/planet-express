@@ -5,7 +5,7 @@
    stack down; the difference is carried by the warn colour and the passphrase prompt, not by
    making the button loud. */
 .pe-stack-act, .pe-svc-act {
-  font-family: var(--pe-font-mono); font-size: 11px; letter-spacing: .08em;
+  font-family: var(--pe-font-mono); font-size: 12.5px; letter-spacing: .08em;
   padding: 4px 9px; border-radius: var(--pe-r-sm); cursor: pointer;
   border: 1px solid var(--pe-border-strong); background: var(--pe-well);
   color: var(--pe-ink-2);
@@ -21,7 +21,7 @@
 /* ---------- other hosts (T48 S5) ---------- */
 /* Unknown cards carry their diagnosis and must not inherit the no-data fade. */
 .pe-card.none.reasoned { opacity: 1; }
-.pe-link-out { font: 10px var(--pe-font-mono); letter-spacing: .08em;
+.pe-link-out { font: 12px var(--pe-font-mono); letter-spacing: .08em;
                color: var(--pe-accent-ink); text-decoration: none; border-bottom: 0; white-space: nowrap; }
 .pe-link-out:hover { color: var(--pe-accent-hi); border-bottom: 0; }
 .pe-card-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

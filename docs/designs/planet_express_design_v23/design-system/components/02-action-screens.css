@@ -35,7 +35,7 @@
             overflow: hidden; display: flex; flex-direction: column; }
 .pe-statusbar { display: flex; justify-content: space-between; align-items: center;
                 padding: 12px 22px 0; font-family: var(--pe-font-mono);
-                font-size: 11px; color: var(--pe-ink-label); }
+                font-size: 12.5px; color: var(--pe-ink-label); }
 
 /* ---------- screen header + bottom bar ---------- */
 .pe-screen-head { display: flex; align-items: center; gap: 12px;
@@ -44,7 +44,7 @@
 .pe-screen-title { font-family: var(--pe-font-display); font-weight: 700; font-size: 17px;
                    color: var(--pe-ink); letter-spacing: .02em;
                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pe-screen-sub   { font-family: var(--pe-font-mono); font-size: 10px; color: var(--pe-ink-faint); }
+.pe-screen-sub   { font-family: var(--pe-font-mono); font-size: 12px; color: var(--pe-ink-faint); }
 
 .pe-actionbar { display: flex; gap: 10px; padding: 14px 18px 22px;
                 border-top: 1px solid var(--pe-border); background: var(--pe-surface); }
@@ -73,7 +73,7 @@
                       font-size: 12px; letter-spacing: .1em; color: var(--pe-ink-2); }
 .pe-logwell-body { flex: 1; overflow: hidden; padding: 11px 13px;
                    display: flex; flex-direction: column; gap: 5px;
-                   font-family: var(--pe-font-mono); font-size: 10.5px; line-height: 1.5; }
+                   font-family: var(--pe-font-mono); font-size: 12.5px; line-height: 1.5; }
 .pe-logline  { color: var(--pe-ink-faint); white-space: pre;
                overflow: hidden; text-overflow: ellipsis; }
 .pe-logline > span      { color: var(--pe-ink-dim); }
@@ -85,7 +85,7 @@
 .pe-output { border-radius: var(--pe-r-md); border: 1px solid var(--pe-border-dash);
              background: var(--pe-well); padding: 10px 11px; margin-top: 8px;
              display: flex; flex-direction: column; gap: 4px;
-             font-family: var(--pe-font-mono); font-size: 10px; line-height: 1.5;
+             font-family: var(--pe-font-mono); font-size: 12px; line-height: 1.5;
              color: var(--pe-ink-dim); }
 .pe-output.crit { border-color: rgba(239,60,46,.3); background: #100809; }
 
@@ -112,7 +112,7 @@
                   font-size: 14px; letter-spacing: .03em; color: var(--pe-ink-2); }
 .pe-attrib.ok   .pe-attrib-name { color: var(--pe-ok-ink); }
 .pe-attrib.crit .pe-attrib-name { color: var(--pe-crit-ink); }
-.pe-attrib-meta { font-family: var(--pe-font-mono); font-size: 10.5px;
+.pe-attrib-meta { font-family: var(--pe-font-mono); font-size: 12.5px;
                   color: var(--pe-ink-label); margin-top: 2px; }
 /* denial reason, verbatim — the most useful field on a denied card */
 .pe-attrib-quote { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5;
@@ -123,14 +123,14 @@
            border-radius: var(--pe-r-lg); border: 1px dashed rgba(245,184,32,.35);
            background: rgba(245,184,32,.05); padding: 13px 14px; }
 .pe-hint img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
-.pe-hint-kicker { font-family: var(--pe-font-mono); font-size: 9.5px;
+.pe-hint-kicker { font-family: var(--pe-font-mono); font-size: 12px;
                   letter-spacing: .1em; color: var(--pe-warn-ink); }
 .pe-hint p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: #c3b48a; }
 
 /* ---------- fix steps (descriptions only — never a command) ---------- */
 .pe-steps { display: flex; flex-direction: column; gap: 9px; }
 .pe-step  { display: flex; gap: 11px; align-items: flex-start; }
-.pe-step-idx { font-family: var(--pe-font-mono); font-size: 10px;
+.pe-step-idx { font-family: var(--pe-font-mono); font-size: 12px;
                color: var(--pe-warn-ink); flex: none; margin-top: 2px; }
 .pe-step-text { font-size: 12.5px; line-height: 1.5; color: var(--pe-ink-body); text-wrap: pretty; }
 .pe-steps.is-resolved .pe-step-idx  { color: var(--pe-ink-faint); }
@@ -155,7 +155,7 @@
 
 .pe-marker { width: 20px; height: 20px; border-radius: 50%; flex: none;
              display: flex; align-items: center; justify-content: center;
-             font-size: 11px; border: 1px dashed var(--pe-border-strong); }
+             font-size: 12.5px; border: 1px dashed var(--pe-border-strong); }
 .pe-marker.done { background: rgba(111,207,95,.15); border: 1px solid rgba(111,207,95,.5);
                   color: var(--pe-ok-ink); border-style: solid; }
 .pe-marker.active { background: rgba(245,184,32,.15); border: 1px solid rgba(245,184,32,.55); }
@@ -166,7 +166,7 @@
 .pe-rail-text { font-size: 13px; line-height: 1.45; color: var(--pe-ink); text-wrap: pretty; }
 .pe-rail-item.is-done    .pe-rail-text { color: var(--pe-ok-ink); }
 .pe-rail-item.is-pending .pe-rail-text { color: var(--pe-ink-label); }
-.pe-rail-meta { font-family: var(--pe-font-mono); font-size: 10px;
+.pe-rail-meta { font-family: var(--pe-font-mono); font-size: 12px;
                 color: var(--pe-ink-faint); margin-top: 3px; }
 
 /* ---------- verification check list ---------- */
@@ -178,7 +178,7 @@
 .pe-check.failed  { border: 1px solid rgba(239,60,46,.3); background: rgba(239,60,46,.05); opacity: 1; }
 .pe-check-label { flex: 1; font-size: 13px; color: var(--pe-ink-2); }
 .pe-check.is-pending .pe-check-label { color: var(--pe-ink-label); }
-.pe-check-meta  { font-family: var(--pe-font-mono); font-size: 10.5px; color: var(--pe-ink-faint); }
+.pe-check-meta  { font-family: var(--pe-font-mono); font-size: 12.5px; color: var(--pe-ink-faint); }
 
 /* ---------- TOTP input ---------- */
 .pe-totp      { display: flex; gap: 8px; }
@@ -190,7 +190,7 @@
 .pe-totp.is-rejected .pe-totp-cell { border-color: rgba(239,60,46,.5); background: rgba(239,60,46,.06); }
 
 .pe-field       { display: flex; flex-direction: column; gap: 7px; }
-.pe-field label { font-family: var(--pe-font-mono); font-size: 9.5px;
+.pe-field label { font-family: var(--pe-font-mono); font-size: 12px;
                   letter-spacing: .1em; color: var(--pe-ink-faint); }
 .pe-field.is-rejected label { color: var(--pe-crit-ink); }
 .pe-input { height: 52px; border-radius: 11px; border: 1px solid var(--pe-border-strong);

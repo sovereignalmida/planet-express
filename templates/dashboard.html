@@ -35,70 +35,52 @@
 
       <!-- ═══ OVERVIEW ═══ -->
       <div class="tab-panel active" data-tab-panel="overview">
-        {% set tiles = ctx.overview_tiles %}
-        <section class="overview-tiles" aria-label="System summary">
-          {% set fleet = tiles.fleet %}
-          {# Inert, like SYSTEM: Overview is already the tab you are on, and a control that
-             does nothing is worse than no control -- keyboard users reach it for no reason. #}
-          <div class="overview-tile {{ fleet.level }}">
-            <span class="overview-tile-head"><span>FLEET</span><span>{{ fleet.note }}</span></span>
-            <span class="overview-tile-line">
-              <span class="overview-tile-hero">{{ fleet.hero }}</span><span class="overview-tile-sub">{{ fleet.sub }}</span>
-            </span>
-            {% if fleet.cells %}<span class="overview-fleet-dots" aria-label="{{ fleet.total }} containers">
-              {% for state in fleet.cells %}<span class="overview-dot {{ state }}"></span>{% endfor %}
-            </span>{% endif %}
-            {% if fleet.remote %}<a class="overview-tile-sub overview-fleet-remote" href="/hosts">{{ fleet.remote }} ›</a>{% endif %}
-          </div>
-
-          {% set hull = tiles.hull %}
-          <a class="overview-tile overview-hull-tile {{ hull.level }}" href="/missions/needs-you">
-            <span class="overview-tile-head"><span>HULL</span><span>{{ hull.note }}</span></span>
-            <span class="overview-tile-hero">{{ hull.hero }}</span>
-            {% if not hull.show_pills %}<span class="overview-tile-sub">{{ hull.sub }}</span>{% else %}
-            <span class="overview-hull-pills">
-              <span>{{ hull.critical }} CRIT</span><span>{{ hull.high }} HIGH</span><span>{{ hull.plans }} NEED YOU</span>
-            </span>{% endif %}
-          </a>
-
-          {% set backup = tiles.backups %}
-          <button class="overview-tile {{ backup.level }}" type="button" data-tile-tab="backups">
-            <span class="overview-tile-head"><span>BACKUPS</span><span>{{ backup.note }}</span></span>
-            <span class="overview-tile-line">
-              <span class="overview-tile-hero">{{ backup.hero }}</span><span class="overview-tile-sub">{{ backup.sub }}</span>
-            </span>
-            {% if backup.level != 'none' %}<span class="overview-tile-detail">next {{ backup.next }} · {{ backup.cert_count }} certs · soonest {{ backup.soonest }}</span>{% endif %}
-          </button>
-
-          {% set network = tiles.network %}
-          <button class="overview-tile {{ network.level }}" type="button" data-tile-tab="network">
-            <span class="overview-tile-head"><span>NETWORK</span><span>{{ network.note }}</span></span>
-            <span class="overview-tile-line">
-              <span class="overview-tile-hero">{{ network.hero }}</span><span class="overview-tile-sub">{{ network.sub }}</span>
-            </span>
-            {% if network.detail %}<span class="overview-tile-detail">{{ network.detail }}</span>{% endif %}
-          </button>
-
-          {% set system_tile = tiles.system %}
-          <div class="overview-tile {{ system_tile.level }}">
-            <span class="overview-tile-head"><span>SYSTEM</span><span>{{ system_tile.note }}</span></span>
-            <span class="overview-tile-line">
-              <span class="overview-tile-hero">{{ system_tile.hero }}</span><span class="overview-tile-sub">{{ system_tile.sub }}{% if system_tile.load5 != '—' %} · {{ system_tile.load5 }} · {{ system_tile.load15 }}{% endif %}</span>
-            </span>
-            {% if system_tile.show_memory %}<span class="overview-memory">
-              <span>MEM</span><span class="overview-memory-track"><span style="width: {{ system_tile.memory.get('used_pct', 0) }}%"></span></span>
-              <span>{{ system_tile.memory.get('used', '—') }} / {{ system_tile.memory.get('total', '—') }}</span>
-            </span>{% endif %}
-          </div>
+        {# 5.1 the bridge (docs/designs/v5.1-overview-bridge.md §4.3): NEEDS YOU, four numbers, a row per host, the stacks. #}
+        {% with full = false %}{% include "_needs_strip.html" %}{% endwith %}
+        {% set nums = ctx.bridge.numbers %}
+        <section class="pe-numbers" aria-label="At a glance">
+          <div class="pe-number {{ nums.hosts.level }}"><span class="pe-number-label">Hosts reporting</span>
+            <span class="pe-number-hero">{{ nums.hosts.hero }}{% if nums.hosts.of %}<small> / {{ nums.hosts.of }}</small>{% endif %}</span>
+            <span class="pe-number-words">{{ nums.hosts.words }}</span></div>
+          <div class="pe-number {{ nums.containers.level }}"><span class="pe-number-label">Containers up</span>
+            {% if nums.containers.available %}<span class="pe-number-hero">{{ nums.containers.hero }}<small> / {{ nums.containers.of }}</small></span>
+            <span class="pe-number-words">{{ nums.containers.words }}</span>
+            {% else %}<span class="pe-number-hero">—</span><span class="pe-number-words">The last scan did not read the containers</span>{% endif %}</div>
+          <button type="button" class="pe-number {{ nums.backups.level }}" data-tile-tab="backups"><span class="pe-number-label">Backups</span>
+            <span class="pe-number-hero">{{ nums.backups.hero }}</span>
+            <span class="pe-number-words">{{ nums.backups.words or 'Not read yet' }}</span></button>
+          <div class="pe-number {{ nums.disk.level }}"><span class="pe-number-label">Fullest disk</span>
+            <span class="pe-number-hero">{{ nums.disk.hero }}</span>
+            <span class="pe-number-words">{{ nums.disk.words }}</span></div>
         </section>
 
-        <div class="overview-control-grid">
+        {% if ctx.bridge.hosts %}
+        <section class="panel pe-hosts" aria-label="Hosts">
+          <div class="pe-hosts-head" role="presentation"><span>Host</span><span>Running</span><span>CPU</span><span>Memory</span><span>Disk</span><span>Load</span></div>
+          {% for h in ctx.bridge.hosts %}
+          <article class="pe-host-row {{ h.level }}{{ ' silent' if h.state != 'current' }}{{ ' link' if h.state == 'link' }}" data-drawer-open="{{ h.key }}">
+            <div class="pe-host-name">
+              <button type="button" class="pe-stack-open" aria-label="{{ h.name }}: open the host drawer">{{ h.name }}</button>
+              <span class="pe-host-status {{ h.level }}">{{ 'This host · ' if h.local }}{{ h.status }}{% if h.why %} · {{ h.why.badge | lower }}{% endif %}</span>
+            </div>
+            <div class="pe-host-cell" data-label="Running">{% if h.state == 'link' %}<span class="pe-host-dim">not read</span>{% elif not h.docker %}<span class="pe-host-dim">no Docker</span>{% elif h.stacks is none %}<span class="pe-host-dim">not read</span>{% elif h.stacks %}<span class="pe-host-fig">{{ h.running }}<small>/{{ h.expected }}</small></span>{% if h.idle %}<span class="pe-host-dim">+{{ h.idle }} finished</span>{% endif %}{% else %}<span class="pe-host-dim">none</span>{% endif %}</div>
+            {% for k, label in [("cpu", "CPU"), ("mem", "Memory"), ("disk", "Disk")] %}
+            <div class="pe-host-cell" data-label="{{ label }}">{% if h[k] is none %}<span class="pe-host-dim">—</span>{% else %}<span class="pe-host-fig {{ h[k ~ '_level'] if h.state == 'current' }}">{{ h[k] }}%</span>
+              <span class="pe-bar"><span class="{{ h[k ~ '_level'] if h.state == 'current' else 'none' }}" style="width: {{ h[k] }}%"></span></span>{% endif %}</div>
+            {% endfor %}
+            <div class="pe-host-cell" data-label="Load">{% if h.load is none %}<span class="pe-host-dim">—</span>{% else %}<span class="pe-host-fig">{{ '%.2f' | format(h.load) }}</span>{% endif %}</div>
+          </article>
+          {% endfor %}
+        </section>
+        {% endif %}
+
+        <div class="overview-stacks">
           <section class="panel pe-services-panel overview-services is-density-dots" aria-label="Services" data-services-panel
                    data-attention-count="{{ ctx.stack_attention }}">
             <div class="pe-services-head">
               <h2>SERVICES</h2>
               {% if ctx.services.available %}
-              <span class="pe-services-summary">{{ ctx.services.total_stacks }} stacks · {{ ctx.services.up }} of {{ ctx.services.total }} online{% if ctx.services.launchable %} · {{ ctx.services.launchable }} launchable{% endif %}{% if ctx.remote_stacks %} · + {{ ctx.remote_stacks|length }} stacks on other hosts{% endif %} · worst first</span>
+              <span class="pe-services-summary">{{ ctx.stack_tiles|length }} stack{{ '' if ctx.stack_tiles|length == 1 else 's' }}{% if ctx.remote_stacks %} on {{ ctx.bridge.hosts|selectattr('docker')|list|length }} hosts{% endif %}{% if ctx.services.launchable %} · {{ ctx.services.launchable }} launchable{% endif %} · worst first</span>
               <span class="pe-services-spacer"></span>
               <span class="overview-attention">ATTENTION {{ ctx.stack_attention }}</span>
               {% elif ctx.remote_stacks %}
@@ -127,7 +109,7 @@
                      is a mouse convenience, so the dots stay ordinary links to container detail. #}
                   {% if stack.members %}<button type="button" class="pe-stack-name pe-stack-open" aria-label="{{ stack.name }}: open the stack drawer">{{ stack.name }}</button>{% else %}<span class="pe-stack-name">{{ stack.name }}</span>{% endif %}<span class="pe-stack-spacer"></span>
                   {% if stack.launchable %}<span class="pe-tile-links" title="{{ stack.launchable }} launchable">↗ {{ stack.launchable }}</span>{% endif %}
-                  <span class="pe-stack-tally {{ stack.level }}">{{ stack.up }}/{{ stack.total }}</span>
+                  <span class="pe-stack-tally {{ stack.level }}" title="{{ stack.up }} running of {{ stack.expected }} expected{{ ' · ' ~ stack.idle ~ ' finished or paused on purpose' if stack.idle }}">{{ stack.up }}/{{ stack.expected }}{% if stack.idle %}<small> +{{ stack.idle }}</small>{% endif %}</span>
                 </div>
                 {% if stack.members %}
                 <div class="pe-service-dots">
@@ -144,11 +126,11 @@
                 <div class="pe-stack-head">
                   <button type="button" class="pe-stack-name pe-stack-open" aria-label="{{ stack.name }} on {{ stack.host }}: open the stack drawer">{{ stack.name }}</button><span class="pe-stack-spacer"></span>
                   {% if stack.launchable %}<span class="pe-tile-links" title="{{ stack.launchable }} launchable">↗ {{ stack.launchable }}</span>{% endif %}
-                  <span class="pe-stack-tally {{ stack.level }}">{{ stack.up }}/{{ stack.total }}</span>
+                  <span class="pe-stack-tally {{ stack.level }}" title="{{ stack.up }} running of {{ stack.expected }} expected{{ ' · ' ~ stack.idle ~ ' finished or paused on purpose' if stack.idle }}">{{ stack.up }}/{{ stack.expected }}{% if stack.idle %}<small> +{{ stack.idle }}</small>{% endif %}</span>
                 </div>
                 {# The host sits on the dots' line, so a remote tile is as tall as its neighbours. #}
                 <div class="pe-service-dots">
-                  {% for member in stack.members %}<a class="pe-dot-svc {{ member.level }}" href="/hosts#host-{{ stack.ssh }}" title="{{ member.name }}{{ ' · ' ~ member.issue if member.issue }}" aria-label="{{ member.name }}"></a>{% endfor %}<span class="pe-stack-host">{{ stack.host }}</span>
+                  {% for member in stack.members %}<a class="pe-dot-svc {{ member.level }}" href="#drawer=host:{{ stack.ssh }}" title="{{ member.name }}{{ ' · ' ~ member.issue if member.issue }}" aria-label="{{ member.name }}"></a>{% endfor %}<span class="pe-stack-host">{{ stack.host }}</span>
                 </div>
               </article>
               {% endif %}
@@ -160,7 +142,7 @@
               <div class="pe-drawer-head">
                 <span class="pe-drawer-led head {{ stack.level }}"></span>
                 <div class="pe-drawer-title"><strong>{{ stack.name }}</strong>
-                  <span>{{ stack.total }} container{{ '' if stack.total == 1 else 's' }} · {{ stack.launchable }} launchable · {{ stack.up }}/{{ stack.total }} online</span></div>
+                  <span>{{ stack.up }} of {{ stack.expected }} running{{ ' · ' ~ stack.idle ~ ' finished' if stack.idle }} · {{ stack.launchable }} launchable</span></div>
                 <button class="pe-drawer-close" type="button" data-drawer-close aria-label="Close">×</button>
               </div>
               <div class="pe-drawer-filters">
@@ -218,7 +200,7 @@
               <div class="pe-drawer-head">
                 <span class="pe-drawer-led head {{ stack.level }}"></span>
                 <div class="pe-drawer-title"><strong>{{ stack.name }}</strong>
-                  <span>{{ stack.host }} · {{ stack.total }} container{{ '' if stack.total == 1 else 's' }}{{ ' · ' ~ stack.launchable ~ ' launchable' if stack.launchable }} · {{ stack.up }}/{{ stack.total }} online</span></div>
+                  <span>{{ stack.host }} · {{ stack.up }} of {{ stack.expected }} running{{ ' · ' ~ stack.idle ~ ' finished' if stack.idle }}{{ ' · ' ~ stack.launchable ~ ' launchable' if stack.launchable }}</span></div>
                 <button class="pe-drawer-close" type="button" data-drawer-close aria-label="Close">×</button>
               </div>
               <div class="pe-drawer-filters">
@@ -241,7 +223,7 @@
                 {% for member in stack.members %}
                 <div class="pe-drawer-row {{ member.level }}" data-launchable="{{ 'yes' if member.lan or member.web else 'no' }}">
                   <span class="pe-icon sm"><span class="pe-icon-mono">{{ member.mono }}</span><span class="pe-icon-led {{ member.level }}"></span></span>
-                  <a class="pe-drawer-name" href="/hosts#host-{{ stack.ssh }}">
+                  <a class="pe-drawer-name" href="#drawer=host:{{ stack.ssh }}">
                     <span>{{ member.service or member.name }}</span>
                     <span class="pe-drawer-host {{ '' if member.lan or member.web else 'none' }}">{{ member.issue or member.name }}</span>
                   </a>
@@ -272,37 +254,20 @@
             {% endif %}
           </section>
 
-          <div class="overview-side">
-            <section class="panel overview-disk">
-              <div class="overview-panel-head"><h3>DISK</h3><span>{{ ctx.disk.list|length }} mounts · fullest first</span></div>
-              {% if ctx.disk.available %}
-                {# An unreadable used_pct is not 0%. Coercing it to zero drew an empty bar,
-                   which reads as "this filesystem is completely free". #}
-                {% for d in ctx.disk.list %}{% set pct = d.get('used_pct') %}
-                <div class="overview-disk-row">
-                  <span title="{{ d.get('source', '?') }}">{{ d.get('mount', '?') }}</span>
-                  <span class="overview-disk-track">{% if d.level != 'none' %}<span class="{{ d.level }}" style="width: {{ pct }}%"></span>{% endif %}</span>
-                  <span class="{{ d.level }}">{{ (pct ~ '%') if d.level != 'none' else '—' }}</span>
-                </div>{% endfor %}
-              {% else %}<p class="muted-body">Mode {{ ctx.health.last_scan_mode or "?" }} did not collect disk data.</p>{% endif %}
-            </section>
-
-            <section class="panel overview-errors">
-              <div class="overview-panel-head"><h3>RECENT ERRORS</h3><span></span>
-                {% if ctx.system_and_backups.available and not ctx.system_and_backups.system.get('recent_errors') %}<span>none in the last hour</span>{% endif %}
-              </div>
-              {% if ctx.system_and_backups.available and ctx.system_and_backups.system.get('recent_errors') %}
-              {% set sys = ctx.system_and_backups.system %}<p class="errors-diagnosis">{{ sys.diagnosis }}</p>
-              <div class="errors-terminal">{% for e in sys.parsed_errors[:8] %}<div class="errors-terminal-line"><span class="ts">{{ e.ts }}</span> <span class="host">{{ e.host }}</span> <span class="proc">{{ e.proc }}</span> <span class="msg">{{ e.msg }}</span></div>{% endfor %}</div>
-              {% elif not ctx.system_and_backups.available %}<p class="muted-body">Mode {{ ctx.health.last_scan_mode or "?" }} did not collect system errors.</p>{% endif %}
-            </section>
-
-            <aside class="overview-professor">
-              <img src="{{ url_for('static', filename='characters/futurama/avatar/farnsworth.png') }}" alt="Professor Farnsworth">
-              <p>{{ ctx.professor_lines.overview }}</p>
-            </aside>
-          </div>
         </div>
+        {% set sys = ctx.system_and_backups.system if ctx.system_and_backups.available else {} %}
+        {% if sys.get('recent_errors') %}
+        <section class="panel overview-errors">
+          <div class="overview-panel-head"><h3>RECENT ERRORS</h3><span>this host · the last hour</span></div>
+          <p class="errors-diagnosis">{{ sys.diagnosis }}</p>
+          <div class="errors-terminal">{% for e in sys.parsed_errors[:8] %}<div class="errors-terminal-line"><span class="ts">{{ e.ts }}</span> <span class="host">{{ e.host }}</span> <span class="proc">{{ e.proc }}</span> <span class="msg">{{ e.msg }}</span></div>{% endfor %}</div>
+        </section>
+        {% endif %}
+        <aside class="overview-professor">
+          <img src="{{ url_for('static', filename='characters/futurama/avatar/farnsworth.png') }}" alt="Professor Farnsworth">
+          <p>{{ ctx.professor_lines.overview }}</p>
+        </aside>
+        {% include "_host_drawers.html" %}
 
       </div>
 
@@ -754,5 +719,8 @@
   <script src="{{ asset('elevate.js') }}"></script>
   <script src="{{ asset('stacks.js') }}"></script>
   <script src="{{ asset('config.js') }}"></script>
+  {# 5.1: NEEDS YOU on Overview acts in place: plan cards (approvals.js), SETTLE and CHECKED (panels.js). #}
+  <script src="{{ asset('panels.js') }}"></script>
+  <script src="{{ asset('approvals.js') }}"></script>
 </body>
 </html>

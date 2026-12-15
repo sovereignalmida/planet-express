@@ -16,7 +16,7 @@ import pytest
 from scan_helpers import as_scan
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_scruffy_routes import _hosts_page
+from test_scruffy_routes import _host_drawer, _hosts_page
 
 from planet_express.application import fleet_collector as fc
 from planet_express.application.multi_host import Fleet, remote_summary, ssh_card
@@ -259,8 +259,9 @@ def test_the_hosts_page_lists_every_container_of_an_ssh_host_and_says_why_one_ca
                       1800000000.0))
     page = _hosts_page(cards).get_data(as_text=True)
     assert all(f"svc{i:02d}" in page for i in range(9)) and "more containers" not in page
-    assert "the SSH key was refused" in page and "ssh unraid docker info" in page
-    assert "read over SSH by Core" in page and "BESZEL" not in page
+    unraid = _host_drawer(page, "host:unraid")
+    assert "the SSH key was refused" in unraid and "ssh unraid docker info" in unraid
+    assert "Read by Core over <code>ssh casalab</code>" in _host_drawer(page, "host:casalab") and "BESZEL" not in page
 
 
 # ── Codex, release A ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -351,11 +352,13 @@ def test_link_only_hosts_do_not_count_as_hosts_that_failed_to_read_and_this_host
     entry = HostEntry(name="CASALAB", ssh="casalab")
     link = HostCard("SOLAR", "SOLAR", "http://192.168.1.154", True, Liveness("unknown", "link only"), source="link")
     page = _hosts_page((ssh_card(entry, _record(1800000000.0 - 5), 1800000000.0), link)).get_data(as_text=True)
-    assert "1 HOST READING" in page and "NOT READING" not in page and "LINK ONLY" in page
+    assert '1<small> / 1</small>' in page and "All reporting" in page and 'data-needs-kind="host"' not in page
+    assert "LINK ONLY" in _host_drawer(page, "host:SOLAR")
     me = ssh_card(entry, {**_record(None, error=fc.THIS_HOST, cause="this_host", attempted=1800000000.0 - 5), "containers": None},
                   1800000000.0)
     page = _hosts_page((me,)).get_data(as_text=True)
-    assert "THIS HOST" in page and "Remove this entry from multi_host.hosts" in page and "NOT PERMITTED" not in page
+    drawer = _host_drawer(page, "host:casalab")
+    assert "THIS HOST" in drawer and "Remove this entry from multi_host.hosts" in drawer and "NOT PERMITTED" not in drawer
 
 
 def test_a_failed_try_shows_even_while_the_last_reading_is_still_current():
@@ -613,7 +616,8 @@ def test_a_metrics_only_host_shows_metrics_counts_as_reading_and_raises_no_conta
     page = _hosts_page((ssh_card(HostEntry(name="SOLAR", ssh="solar", docker=False),
                                  {**solar, "read_at": 1800000000.0 - 5, "attempted_at": 1800000000.0 - 5}, 1800000000.0),)
                        ).get_data(as_text=True)
-    assert "No Docker on this host" in page and "<span class=\"cell-dim\">no Docker</span>" in page and "unreadable" not in page
+    drawer = _host_drawer(page, "host:solar")
+    assert "No Docker here" in drawer and '<span class="pe-host-dim">no Docker</span>' in page and "could not be read" not in drawer
     silent = {**solar, "read_at": 0.0, "attempted_at": 990.0, "error": "no SSH contact"}
     path.write_text(json.dumps({"hosts": [silent]}))
     (h,) = remote_health.assess(_inventory({"name": "SOLAR", "ssh": "solar", "docker": False}), path, now=1000.0)

@@ -11,7 +11,7 @@ Start here, then read `system/README.md`.
 - **Not built yet:** `V3.2-SETUP-WIZARD.md` (first-run browser setup; spec source `../installer-brief.md`).
 - **Branches:** v3 work lives on `v3-next` and is promoted to `v3-production`; `main` is still the v2.x line.
 - **The code is authoritative.** Three decisions in the V2.2/V2.3 handoffs were reverted for security and are now corrected in the handoffs themselves (PNG-only icons, slug-only `planetexpress.icon`, the four-part widget-key guard). Each cites the code that enforces it.
-- **The seal.** The first 582 lines of `static/cockpit.css` are sealed (sha256 `aa913168cde1ff5d`). When a design copy and the repo disagree, the design copy is changed to match the repo, never the reverse.
+- **The seal.** The first 585 lines of `static/cockpit.css` are sealed (sha256 `33d9a1fd0e361e4a`; re-cut in 5.1 for the readable inks and the type scale, `docs/designs/v5.1-overview-bridge.md`). When a design copy and the repo disagree, the design copy is changed to match the repo, never the reverse.
 
 ## What's in the box
 
@@ -92,6 +92,6 @@ These are design artefacts, not source. Open them in a browser to read exact spa
 ## Deferred: optional token cleanup
 `design-system/components/23-elevation.css` hardcodes a hex border and an rgba backdrop. Two tokens
 would replace them: `--pe-warn-line-deep` and `--pe-scrim`. Deliberately not done: it changes
-`static/cockpit.css` (outside the sealed first 582 lines, so allowed) and the design system with it,
+`static/cockpit.css` (outside the sealed first 585 lines, so allowed) and the design system with it,
 and nothing needs it yet. Do it if a new screen reuses either value, then regenerate the split and run
 `scripts/check_design_system.py`.

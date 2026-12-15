@@ -277,9 +277,8 @@
   // Fetch this same page again and swap in the panels that show live data. Each swap is by id, so a
   // page that does not carry a panel simply skips it.
   // mc-subtabs carries the NEEDS YOU count, which changes when a plan is approved or a window settled.
-  var LIVE_PANELS = ["mc-subtabs", "waiting-missions-panel", "hull-diagnostics-panel", "unknown-steps-panel",
-                     "rollback-candidates-panel",
-                     "manifest-panel"];
+  // 5.1: NEEDS YOU is one list (#needs-head, #needs-list); its approval dock is left alone (approvals.js owns it).
+  var LIVE_PANELS = ["mc-subtabs", "needs-head", "needs-list", "hull-diagnostics-panel", "manifest-panel"];
 
   function refreshPanels() {
     // An open findings drawer would snap shut under the reader; wait for the next interval.
@@ -305,6 +304,9 @@
           var current = document.getElementById(id);
           if (next && current) current.innerHTML = next.innerHTML;
         });
+        // The strip's colour is on its section, which is not swapped: copy the fresh one (review).
+        var strip = document.getElementById("needs-strip"), freshStrip = fresh.getElementById("needs-strip");
+        if (strip && freshStrip) strip.className = freshStrip.className;
         bind();
         return true;
       })
@@ -324,5 +326,8 @@
   }
 
   bind();
-  pollWhileVisible(refreshPanels, REFRESH_INTERVAL_MS);
+  // On Overview the dashboard's own 60s swap refreshes the strip and calls this after it; a second poll would fetch the
+  // whole page twice a minute.
+  window.peBindPanels = bind;
+  if (!document.getElementById("dashboard-live")) pollWhileVisible(refreshPanels, REFRESH_INTERVAL_MS);
 })();

@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-15
+
+5.1 makes Overview the bridge (docs/designs/v5.1-overview-bridge.md): what needs you first, with its action where you
+see it, then four numbers, a row per host and the stacks, in bigger type that reads at a glance.
+
+### Added
+- **NEEDS YOU on Overview.** One list of decisions (plans to authorise, held rollback windows, unknown outcomes on other
+  hosts, missions and conversations waiting on you, and now memory candidates to review) and faults (a container down or
+  unhealthy, a router down, a host not reporting, an open incident). Each item has its action inline: AUTHORISE/DENY,
+  SETTLE, CHECKED, OPEN, REVIEW, or the drawer of the stack or host it concerns. Nothing to do is one calm line. The
+  Overview tab carries the count.
+- **Four numbers:** hosts reporting, containers up, backups, fullest disk, each with one line of words (naming what is
+  down or not healthy, and saying so when a scan did not read this host's stacks).
+- **A row per host** with CPU, memory, disk and load (amber at 70%, red at 90%) and its status in words; a row opens the
+  host's drawer (figures, OS, kernel, CPU, temperature, mounts, routes, containers, and why it is not reporting).
+- `scripts/design_preview.py --live-copy DIR`: the preview on a copy of a host's database, config and state.
+
+### Changed
+- **One number per fact.** A container that finished on purpose (exited 0, or paused by config) is neither running nor
+  missing: the stack cards, host rows, Containers number and the professor all count up / expected.
+- **The NEEDS YOU page** shows the same list in full, then incidents and hull diagnostics. Recent decisions left it (they
+  are in the Record).
+- **Readability, everywhere:** body text 15px, no text under 12px, label inks at 4.5:1 or better on every surface; times as
+  "4 min ago" with the exact time on hover. `scripts/check_design_system.py` enforces the size and contrast rules. The
+  design seal is re-cut once for this (first 585 lines, `33d9a1fd0e361e4a`).
+- A Console conversation that has answered says YOUR TURN TO REPLY on its mission page, not AWAITING DECISION.
+- Phone: the strip first with full-width buttons, the numbers 2×2, host rows as cards, LOG OUT on the header row, and the
+  nav keeps the page's own tab in view.
+
+### Removed
+- **The Hosts tab.** Its content is the host rows and drawers on Overview; `/hosts` redirects there.
+- The FLEET, HULL, NETWORK and SYSTEM tiles and the DISK panel on Overview (load is in the host rows, routers down are
+  faults, this host's mounts are in its drawer). RECENT ERRORS shows only when there are any.
+
 ## [5.0.0] - 2026-12-15
 
 5.0 removes the compatibility names 4.7 to 4.9 kept alive (docs/designs/v5.0-remove-the-compatibility-names.md). Nothing a

@@ -201,7 +201,7 @@ user it runs as, connects to an alias in its own `~/.ssh/config` and sends only 
 read-only commands: `docker info`, a `docker inspect` of every container (never their
 environment variables) and a short metrics script (load, memory, CPU, disk, temperature). It
 never changes another host. Problems there are reported in the scan's Telegram message ("Other
-hosts"), recorded as incidents and listed on the Hosts tab; they are never planned, because PE
+hosts"), recorded as incidents and listed in NEEDS YOU and on the host's row on Overview; they are never planned, because PE
 acts on this host only.
 
 For each host, as the user Core runs as (for example `casaroot`):
@@ -258,7 +258,7 @@ directory (your own files there are never written). A route is written only if i
 anything that already works: its rule names a `Host(...)` that nothing here already serves, every entry
 point, middleware and certificate resolver it names exists here, and the port is published on the host.
 Router names are prefixed `pe-<alias>-`. Each change is checked against Traefik's API and put back if
-Traefik refuses it, and announced on Telegram. The Hosts tab shows each host's routes and every labelled
+Traefik refuses it, and announced on Telegram. Each host's drawer on Overview shows its routes and every labelled
 router that was not routed, with why ("port 8080 is not published on the host", "already served on this
 host: ...").
 

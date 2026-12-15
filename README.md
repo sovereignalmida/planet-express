@@ -32,7 +32,7 @@ See [CHANGELOG.md](CHANGELOG.md).
 <td width="50%"><a href="docs/screenshots/missions.png"><img src="docs/screenshots/missions.png" alt="Missions"></a><br><sub><b>Missions</b>: the record of everything PE changed or looked into, newest first, whatever started it: conversations and their runs, approved plans, canary updates, safe prunes. NEEDS YOU holds what wants a decision. The provider's credit and spend are shown; nothing stops at any figure, you decide.</sub></td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/screenshots/hosts.png"><img src="docs/screenshots/hosts.png" alt="Hosts"></a><br><sub><b>Hosts</b>: this host and every other one: CPU, memory, disk, temperature, containers and their routes. Read over SSH with three fixed read-only commands; an appliance without Docker gets metrics only. Their stacks are on Overview with this host's, in the same drawer and with the same controls.</sub></td>
+<td width="50%"><a href="docs/screenshots/hosts.png"><img src="docs/screenshots/hosts.png" alt="Hosts"></a><br><sub><b>Hosts</b> (5.1: a row per host on Overview, details in its drawer): this host and every other one: CPU, memory, disk, temperature, containers and their routes. Read over SSH with three fixed read-only commands; an appliance without Docker gets metrics only. Their stacks are on Overview with this host's, in the same drawer and with the same controls.</sub></td>
 <td width="50%"><a href="docs/screenshots/network.png"><img src="docs/screenshots/network.png" alt="Network"></a><br><sub><b>Network</b>: every Traefik route as a tile you can open, tagged with where it lives (another host, a file route, the LAN), plus AdGuard's numbers.</sub></td>
 </tr>
 <tr>

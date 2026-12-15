@@ -9,6 +9,7 @@ Network tab instead of taking down the whole dashboard.
 
 import logging
 import re
+from urllib.parse import quote
 
 import requests
 import urllib3
@@ -365,7 +366,7 @@ def link_pills(zones: dict, routers: list, *, lan_domain: str, detail_for=None,
 def name_remote_pills(zones: dict, remote: dict, host_names: dict, *, hosts_href: str | None = None) -> None:
     """Routes PE wrote for another host's containers (multi-host release D) are shown as the app they serve, not as PE's
     generated file-provider name: the router name from the container's own label, tagged with its host in place of FILE, and
-    a DOWN one links to the Hosts page (there is no detail page here for a container on another host). Mutates `zones`."""
+    a DOWN one links to its host (there is no detail page here for a container on another host). Mutates `zones`."""
     if not remote:
         return
     for zone in zones.get("zones", []):
@@ -379,7 +380,8 @@ def name_remote_pills(zones: dict, remote: dict, host_names: dict, *, hosts_href
             pill["tag"] = str(host_names.get(info["host"], info["host"])).upper()[:24]
             pill["filter_text"] = f'{pill.get("filter_text", "")} {info["container"]} {info["host"]}'.lower()
             if pill.get("down") and not pill.get("detail") and hosts_href:
-                pill["detail"] = hosts_href
+                # 5.1: `{host}` in the link names the host's drawer on Overview (review), the alias URL-quoted.
+                pill["detail"] = hosts_href.replace("{host}", quote(str(info["host"]), safe=""))
 
 
 def container_urls(routers: list, owners: dict, *, lan_domain: str) -> dict:

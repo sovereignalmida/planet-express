@@ -290,8 +290,10 @@ def test_the_hosts_page_shows_each_hosts_routes_and_what_was_not_routed(tmp_path
     inv = MultiHostConfig(hosts=[HostEntry(name="UNRAID", ssh="unraid")], ingress={"enabled": True, "directory": "/x"})
     card = Fleet(inv, tmp_path / "hosts.json", wall=lambda: 1000.0).view().cards[1]
     assert card.routes[0]["url"] == "http://192.168.1.171:3000" and card.unrouted[0]["container"] == "airconnect"
-    page = _hosts_page((card,)).get_data(as_text=True)
-    assert "app.casaalmida.com → http://192.168.1.171:3000" in page and "NOT ROUTED" in page and "airconnect" in page
+    from test_scruffy_routes import _host_drawer
+    drawer = _host_drawer(_hosts_page((card,)).get_data(as_text=True), "host:unraid")
+    assert "app.casaalmida.com" in drawer and "→ http://192.168.1.171:3000" in drawer
+    assert "airconnect" in drawer and "not routed: no traefik.http.routers labels" in drawer
     off = MultiHostConfig(hosts=[HostEntry(name="UNRAID", ssh="unraid")])
     assert Fleet(off, tmp_path / "hosts.json", wall=lambda: 1000.0).view().cards[1].routes == ()
 

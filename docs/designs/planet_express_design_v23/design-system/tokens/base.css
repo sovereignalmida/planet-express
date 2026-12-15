@@ -6,7 +6,7 @@ body {
   background: var(--pe-bg);
   color: var(--pe-ink);
   font-family: var(--pe-font-body);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.6;
 }
 a { color: var(--pe-accent-ink); text-decoration: none; border-bottom: 1px solid rgba(95,214,232,.3); }

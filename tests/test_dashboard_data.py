@@ -918,6 +918,10 @@ def test_backup_job_subset_and_legacy_template(tmp_path, monkeypatch):
         ctx['router_zones'] = scruffy_net.group_routers(ctx['traefik']['routers'])
         ctx['adguard_stats'] = dashboard_data.summarize_adguard(ctx['adguard'])
         ctx['professor_lines'] = dashboard_data.build_professor_lines(ctx)
+        # 5.1: the route adds the bridge (NEEDS YOU, the four numbers, the host rows) too.
+        ctx['bridge'] = {'hosts': [], 'faults': [], 'decisions': 0, 'count': 0, 'level': 'ok', 'waiting': [],
+                         'memory_candidates': 0, 'rollback_candidates': [], 'unknown_steps': [],
+                         'numbers': dashboard_data.summarize_bridge_numbers(ctx, [], ctx['overview_tiles'])}
         summary = ctx['system_and_backups']
         assert list(summary['backups']) == names
         if names:

@@ -37,6 +37,16 @@
   // silently bounce the view back to Overview.
   function applyHashTab() {
     var hashTab = window.location.hash.slice(1);
+    // 5.1: "#drawer=<key>" is Overview with that stack's or host's drawer open (NEEDS YOU links here from other pages, and a
+    // remote stack's dots open their host). The hash is put back to Overview so a refresh or Back does not reopen it.
+    if (hashTab.indexOf("drawer=") === 0) {
+      var key;
+      try { key = decodeURIComponent(hashTab.slice(7)); } catch (e) { key = hashTab.slice(7); }   // a bad "%" escape (review)
+      history.replaceState(null, "", window.location.pathname + "#overview");
+      setActiveTab("overview");
+      openDrawer(key, null);
+      return;
+    }
     if (Object.prototype.hasOwnProperty.call(MOVED_TABS, hashTab)) {
       // Chat's replacement is the Console, which may be off; then there is nowhere better than Overview.
       if (hashTab === "chat" && !document.querySelector('a.tab[href="/console"]')) {
@@ -74,6 +84,12 @@
         window.location.hash = btn.dataset.tab;
       });
     });
+
+    // NEEDS YOU (5.1): a fault's action opens the drawer of the stack or host it concerns, here, without leaving Overview.
+    document.querySelectorAll("button[data-drawer-open]").forEach(function (btn) {
+      btn.addEventListener("click", function () { openDrawer(btn.dataset.drawerOpen, btn); });
+    });
+    if (window.peBindPanels) window.peBindPanels();     // SETTLE / CHECKED in the strip (panels.js), fresh after a swap
 
     document.querySelectorAll("[data-tile-tab]").forEach(function (tile) {
       tile.addEventListener("click", function () {
@@ -143,6 +159,7 @@
     document.querySelectorAll("article[data-drawer-open]").forEach(function (tile) {
       tile.addEventListener("click", function (e) {
         if (e.target.closest("a")) return;       // a dot is its own link to container detail
+        if (e.target.closest("button[data-drawer-open]")) return;
         var opener = tile.querySelector(".pe-stack-open") || tile;
         openDrawer(tile.dataset.drawerOpen, opener);
       });
@@ -344,7 +361,12 @@
         var freshLive = fresh.getElementById("dashboard-live");
         var currentLive = document.getElementById("dashboard-live");
         if (!freshLive || !currentLive) return;
+        // The approval dock (inside NEEDS YOU) is owned by approvals.js, which polls it on its own: keep the same node across
+        // the swap, or a card someone is reading would vanish until its next poll.
+        var dock = document.getElementById("approval-panel");
         currentLive.innerHTML = freshLive.innerHTML;
+        var freshDock = document.getElementById("approval-panel");
+        if (dock && freshDock) freshDock.replaceWith(dock);
         // The Crew tab's ship's-computer log sits outside the live region because nothing in it
         // holds operator state, but its lines come straight out
         // of build_professor_lines() and would otherwise contradict a dashboard that has

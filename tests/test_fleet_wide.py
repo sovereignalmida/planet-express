@@ -20,6 +20,7 @@ from test_fleet_ssh import (
     _inventory,
     _record,
 )
+from test_scruffy_routes import _host_drawer
 
 from planet_express.application import fleet_collector as fc
 from planet_express.application.multi_host import (
@@ -48,7 +49,8 @@ def test_the_architecture_is_not_said_twice_and_unknown_cores_are_not_printed():
     assert card.details.os_name == "Unraid OS 7.3" and card.details.arch == "x86_64"
     page = _hosts_page((ssh_card(HostEntry(name="CASALAB", ssh="casalab"), _record(1800000000.0 - 5), 1800000000.0),)
                        ).get_data(as_text=True)
-    assert "not reportedC" not in page and "4T" in page
+    drawer = _host_drawer(page, "host:casalab")
+    assert "? cores" not in drawer and "4 threads" in drawer and "x86_64 · x86_64" not in drawer
 
 
 def test_the_collector_reads_this_hosts_metrics_locally_and_keeps_the_last_good_on_failure(tmp_path, monkeypatch):
@@ -101,8 +103,9 @@ def test_the_this_host_card_renders_wide_with_a_link_to_overview():
     rec = {"read_at": 1800000000.0 - 5, "attempted_at": 1800000000.0 - 5, "error": None,
            "metrics": ssh_hosts.parse_metrics(LINUX_METRICS), "engine": {"name": "casamediaserver"}}
     page = _hosts_page((local_card(rec, 1800000000.0, name="casamediaserver", containers=87),)).get_data(as_text=True)
-    assert "THIS HOST" in page and "grid-column:1/-1" in page and "on Overview" in page and ">87 " in page
-    assert "Planet Express runs here" in page
+    assert "This host · Healthy" in page
+    drawer = _host_drawer(page, "host:local")
+    assert "87 containers" in drawer and "Planet Express runs here" in drawer
 
 
 def test_the_other_hosts_stacks_are_grouped_by_compose_project_worst_first(tmp_path):

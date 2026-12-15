@@ -7,6 +7,9 @@
   --pe-font-display: 'Chakra Petch', system-ui, sans-serif; /* headings, hero numbers, nav */
   --pe-font-body:    'Space Grotesk', system-ui, sans-serif; /* prose */
   --pe-font-mono:    'JetBrains Mono', ui-monospace, monospace; /* every machine value */
+  /* 5.1 type scale (docs/designs/v5.1-overview-bridge.md §4.1): nothing under 12px. */
+  --pe-text-xs: 12px;  --pe-text-sm: 13px;  --pe-text-body: 15px;
+  --pe-text-lead: 17px;  --pe-text-h: 20px;  --pe-text-hero: 44px;
 
 }
 

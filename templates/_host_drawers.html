@@ -1,0 +1,65 @@
+{# 5.1 host drawer (docs/designs/v5.1-overview-bridge.md §4.4): what the Hosts tab showed for one host, opened from its row on
+   Overview. The same drawer frame as a stack's; cloned in by dashboard.js. A host that is not reporting shows its last known
+   figures, marked as such, and why it is not reporting. #}
+{% for h in ctx.bridge.hosts %}{% set c = h.card %}{% set d = c.details %}{% set m = c.metrics %}{% set live = h.state == 'current' %}
+<template data-drawer-for="{{ h.key }}">
+  <div class="pe-drawer-head">
+    <span class="pe-drawer-led head {{ h.level }}"></span>
+    <div class="pe-drawer-title"><strong>{{ h.name }}</strong>
+      <span>{{ 'This host · ' if h.local }}{{ h.status }}{% if h.read_at %} · read <span title="{{ h.read_at | exact_time }}">{{ h.read_at | ago }}</span>{% endif %}</span></div>
+    {% if c.link %}<a class="pe-launch neutral" href="{{ c.link }}" target="_blank" rel="noopener noreferrer">OPEN ↗</a>{% endif %}
+    <button class="pe-drawer-close" type="button" data-drawer-close aria-label="Close">×</button>
+  </div>
+  <div class="pe-host-drawer">
+    {% if h.state == 'link' %}
+    <p class="pe-host-why none"><span class="pe-host-badge">LINK ONLY</span> PE does not read this host: it has no ssh alias, so its containers are not read. Add an ssh alias in multi_host to read it.</p>
+    {% elif not live %}
+    <p class="pe-host-why {{ h.level }}"><span class="pe-host-badge">{{ h.why.badge }}</span> <strong>{{ h.why.title }}</strong> {{ c.liveness.reason or 'No reading yet.' }}{% if h.cpu is not none %} The figures below are the last known; none of them is live.{% endif %}{% if h.why.check %}<br>{{ h.why.check }}{% endif %}</p>
+    {% endif %}
+    <div class="pe-host-figs">
+      {% for k, label, used, total in [("cpu", "CPU", none, none), ("mem", "Memory", h.mem_used, h.mem_total), ("disk", "Disk /", h.disk_used, h.disk_total)] %}
+      <div class="pe-host-fig-block">
+        <span class="pe-number-label">{{ label }}</span>
+        <span class="pe-host-big {{ h[k ~ '_level'] if live }}">{{ (h[k] ~ '%') if h[k] is not none else '—' }}</span>
+        {% if h[k] is not none %}<span class="pe-bar"><span class="{{ h[k ~ '_level'] if live else 'none' }}" style="width: {{ h[k] }}%"></span></span>{% endif %}
+        {% if used is not none and total is not none %}<span class="pe-host-dim">{{ '%.1f' | format(used) }} / {{ '%.1f' | format(total) }} GiB</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <dl class="pe-host-facts">
+      <dt>Load 1 · 5 · 15</dt><dd>{{ m.load | map('round', 2) | join(' · ') if m and m.load else '—' }}</dd>
+      {% if m and m.temps %}<dt>Temperature</dt><dd>{{ m.temps.values() | max | round(1) }} °C max · {{ m.temps | length }} sensor{{ '' if m.temps | length == 1 else 's' }}</dd>{% endif %}
+      <dt>OS</dt><dd>{{ d.os_name if d and d.os_name else '—' }}</dd>
+      <dt>Kernel · arch</dt><dd>{{ d.kernel if d and d.kernel else '—' }} · {{ d.arch if d and d.arch else '—' }}</dd>
+      <dt>CPU</dt><dd>{{ d.cpu_model if d and d.cpu_model else '—' }}{% if d and d.cores %} · {{ d.cores }} cores{% endif %}{% if d and d.threads %} · {{ d.threads }} threads{% endif %}</dd>
+      <dt>Containers</dt><dd>{% if not h.docker %}No Docker here: PE reads its figures only{% elif h.stacks is none %}The last scan did not read this host's stacks; a full scan does{% elif h.stacks %}{{ h.running }} of {{ h.expected }} running{{ ' · ' ~ h.idle ~ ' finished or paused on purpose' if h.idle }} · {{ h.stacks }} stack{{ '' if h.stacks == 1 else 's' }} below on Overview{% elif h.local and c.local_containers is not none %}{{ c.local_containers }} containers{% elif live %}None{% else %}Not read{% endif %}</dd>
+    </dl>
+    {% if not h.local and c.containers %}
+    <h4 class="pe-host-sub">Containers{{ ' · last known' if not live }}</h4>
+    <div class="pe-host-chips">{% for k in c.containers %}{% set bad = k.health == 'unhealthy' or k.status in ('dead', 'restarting') %}
+      <span class="pe-host-chip {{ 'crit' if bad else 'idle' if k.status in ('exited', 'created', 'paused') else 'ok' }}" title="{{ k.status or 'not reported' }} · {{ k.health or 'no healthcheck' }}{{ ' · ' ~ k.restarts ~ ' restarts' if k.restarts }}{{ ' · update available' if k.updatable }}">{{ k.name }}</span>
+    {% endfor %}</div>
+    {% elif not h.local and h.docker and c.containers == () and live %}
+    <p class="pe-host-dim">No containers on this host. It runs none; that is normal here, not a failed read.</p>
+    {% elif not h.local and h.docker and c.containers is none and h.state != 'link' %}
+    <p class="pe-host-dim">Its containers could not be read.</p>
+    {% endif %}
+    {% if h.local and ctx.disk.available and ctx.disk.list %}
+    <h4 class="pe-host-sub">Mounts</h4>
+    {% for disk in ctx.disk.list %}{% set pct = disk.get('used_pct') %}
+    <div class="pe-host-mount">
+      <span title="{{ disk.get('source', '?') }}">{{ disk.get('mount', '?') }}</span>
+      <span class="pe-bar">{% if disk.level != 'none' %}<span class="{{ disk.level }}" style="width: {{ pct }}%"></span>{% endif %}</span>
+      <span class="pe-host-fig {{ disk.level }}">{{ (pct ~ '%') if disk.level != 'none' else '—' }}</span>
+    </div>
+    {% endfor %}
+    {% endif %}
+    {% if c.routes or c.unrouted %}
+    <h4 class="pe-host-sub">Routes</h4>
+    {% for r in c.routes %}<div class="pe-host-route"><span>{{ (r.hosts or ['?']) | join(', ') }}</span><span class="pe-host-dim">→ {{ r.url }}{{ ' · kept' if r.kept }}</span></div>{% endfor %}
+    {% for u in c.unrouted %}<div class="pe-host-route"><span>{{ u.container }}</span><span class="pe-host-dim">not routed: {{ u.reason }}</span></div>{% endfor %}
+    {% endif %}
+  </div>
+  <div class="pe-drawer-foot">{% if h.local %}Planet Express runs here.{% elif h.state == 'link' %}A link to the host's own page.{% else %}Read by Core over <code>ssh {{ c.ssh }}</code> every minute.{% if not c.locality_checked %} Not yet compared with this host's own Docker engine.{% endif %}{% endif %}{% if c.status and not h.local %} Last try failed: {{ c.status }}{% endif %}</div>
+</template>
+{% endfor %}

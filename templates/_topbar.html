@@ -8,25 +8,30 @@
     <nav class="tabs">
       {# Overview, Network, Backups, Config and Crew are panels of the dashboard: there they switch in place
          (dashboard.js, data-tab), anywhere else they are links back to the dashboard at that tab. Console,
-         Hosts, Missions and Memory are pages of their own. Missions is always shown: the record, NEEDS YOU and UPDATES
-         work with missions off. Memory only exists with missions on (4.1: its DEPLOYMENTS moved to Missions › UPDATES). #}
-      {% for name, label in [("overview", "Overview"), ("console", "Console"), ("network", "Network"), ("hosts", "Hosts"), ("backups", "Backups"), ("missions", "Missions"), ("memory", "Memory"), ("config", "Config"), ("crew", "Crew")] %}
+         Missions and Memory are pages of their own. Missions is always shown: the record, NEEDS YOU and UPDATES
+         work with missions off. Memory only exists with missions on (4.1: its DEPLOYMENTS moved to Missions › UPDATES).
+         5.1: Hosts folded into Overview (a row per host); Overview carries the NEEDS YOU count where the page knows it. #}
+      {% set bridge = ctx.bridge if ctx.bridge is defined and ctx.bridge else none %}
+      {% set badge = bridge.count if bridge else (needs_count if needs_count is defined else none) %}
+      {% set badge_level = bridge.level if bridge else 'warn' %}
+      {% for name, label in [("overview", "Overview"), ("console", "Console"), ("network", "Network"), ("backups", "Backups"), ("missions", "Missions"), ("memory", "Memory"), ("config", "Config"), ("crew", "Crew")] %}
       {% if name == "console" %}{% if console_enabled() %}
       <a class="tab{{ ' active' if page == 'console' }}" href="{{ url_for('console_page') }}">Console</a>
       {% endif %}
-      {% elif name == "hosts" %}<a class="tab{{ ' active' if page == 'hosts' }}" href="{{ url_for('hosts') }}">Hosts</a>
       {% elif name == "missions" %}<a class="tab{{ ' active' if page == 'missions' }}" href="/missions">Missions</a>
       {% elif name == "memory" %}{% if missions_enabled() %}<a class="tab{{ ' active' if page == 'memory' }}" href="/memory">Memory</a>{% endif %}
-      {% elif page == "dashboard" %}<button class="tab{{ ' active' if loop.first }}" data-tab="{{ name }}" type="button">{{ label }}</button>
-      {% else %}<a class="tab" href="{{ url_for('index') }}#{{ name }}">{{ label }}</a>
+      {% elif page == "dashboard" %}<button class="tab{{ ' active' if loop.first }}" data-tab="{{ name }}" type="button">{{ label }}{% if name == "overview" and badge %} <span class="tab-badge {{ badge_level }}" title="{{ badge }} waiting on you">{{ badge }}</span>{% endif %}</button>
+      {% else %}<a class="tab" href="{{ url_for('index') }}#{{ name }}">{{ label }}{% if name == "overview" and badge %} <span class="tab-badge {{ badge_level }}" title="{{ badge }} waiting on you">{{ badge }}</span>{% endif %}</a>
       {% endif %}{% endfor %}
     </nav>
+    {# 5.1 phone: the nav scrolls sideways; keep the page's own tab in view. #}
+    <script>(function () { var t = document.querySelector(".topbar .tabs .tab.active"); if (t && t.scrollIntoView) t.scrollIntoView({ block: "nearest", inline: "center" }); })();</script>
 
     <div class="topbar-spacer"></div>
     <div class="header-status">
       <span class="led-dot status-{{ ctx.health.status }}"></span>
       {# rc14.7.9: Core's own view when it answers: a change holding the host lock, or maintenance, is said, not "idle". #}
-      <span>{% if ctx.pipeline_status.maintenance %}maintenance: {{ ctx.pipeline_status.maintenance }} · {% endif %}{% if ctx.pipeline_status.changing %}{% if ctx.pipeline_status.state == "running" %}scanning · {% endif %}changing the host: {{ ctx.pipeline_status.changing }}{% else %}pipeline {{ ctx.pipeline_status.state }}{% endif %} · scanned {{ ctx.health.last_scan or "never" }}</span>
+      <span>{% if ctx.pipeline_status.maintenance %}maintenance: {{ ctx.pipeline_status.maintenance }} · {% endif %}{% if ctx.pipeline_status.changing %}{% if ctx.pipeline_status.state == "running" %}scanning · {% endif %}changing the host: {{ ctx.pipeline_status.changing }}{% else %}pipeline {{ ctx.pipeline_status.state }}{% endif %} · scanned {% if ctx.health.last_scan %}<span title="{{ ctx.health.last_scan | exact_time }}">{{ ctx.health.last_scan | ago }}</span>{% else %}never{% endif %}</span>
     </div>
     {% if page == "dashboard" %}
     {# Server-rendered from the live pipeline state, so the 60s swap of #dashboard-live is

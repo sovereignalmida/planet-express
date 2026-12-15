@@ -1,0 +1,99 @@
+{# 5.1 NEEDS YOU (docs/designs/v5.1-overview-bridge.md §4.2): decisions (Core's rule, `needs.list`) and faults (what the scan,
+   the hosts, Traefik and the incident list say is wrong now), each with its action where it is shown. Rendered at the top of
+   Overview and as the body of Missions › NEEDS YOU (`full`). Needs ctx.bridge. On Overview a fault opens its drawer in place;
+   on the NEEDS YOU page it goes to Overview with that drawer open. The approval dock sits outside the two swapped regions
+   (#needs-head, #needs-list), so a refresh never wipes a card someone is deciding on. #}
+{% set b = ctx.bridge %}
+{% set on_overview = not full %}
+{% macro act(item) -%}
+  {%- if item.open -%}
+    {%- if on_overview -%}<button type="button" class="pe-needs-act" data-drawer-open="{{ item.open }}">{{ item.action }}</button>
+    {%- else -%}<a class="pe-needs-act" href="{{ url_for('index') }}#drawer={{ item.open | urlencode }}">{{ item.action }}</a>{%- endif -%}
+  {%- elif item.tab -%}
+    {%- if on_overview -%}<button type="button" class="pe-needs-act" data-tile-tab="{{ item.tab }}">{{ item.action }}</button>
+    {%- else -%}<a class="pe-needs-act" href="{{ url_for('index') }}#{{ item.tab }}">{{ item.action }}</a>{%- endif -%}
+  {%- elif item.href -%}<a class="pe-needs-act" href="{{ item.href }}">{{ item.action }}</a>
+  {%- endif -%}
+{%- endmacro %}
+<section class="pe-needs {{ b.level }}" id="needs-strip" aria-label="Needs you">
+  <div id="needs-head">
+    <div class="pe-needs-head">
+      <h2>NEEDS YOU</h2>
+      <span class="pe-needs-count {{ b.level }}">{{ b.count if b.count is not none else '?' }}</span>
+      <span class="pe-needs-sub">{% if b.decisions is none %}decisions unreadable · {{ b.faults | length }} fault{{ '' if b.faults | length == 1 else 's' }}{% else %}{{ b.decisions }} decision{{ '' if b.decisions == 1 else 's' }} · {{ b.faults | length }} fault{{ '' if b.faults | length == 1 else 's' }}{% endif %}</span>
+      <span class="pe-needs-spacer"></span>
+      {% if on_overview %}<a class="pe-needs-more" href="/missions/needs-you">Incidents and hull diagnostics ›</a>{% endif %}
+    </div>
+    {# Calm only when nothing at all is listed below: not an unreadable list, nor an open rollback window (review). #}
+    {% if b.count == 0 and b.waiting is not none and b.unknown_steps is not none and not b.rollback_candidates %}
+    <p class="pe-needs-calm"><span class="led-dot status-ok"></span>Nothing needs you. {{ b.numbers.hosts.words }}; {{ b.numbers.containers.words | lower }}.</p>
+    {% elif b.decisions is none %}
+    <p class="pe-needs-calm warn">Core did not answer, so the decisions waiting on you are unknown. The faults below are from the last scan.</p>
+    {% endif %}
+  </div>
+
+  <div class="pe-needs-approvals" id="approval-panel" data-api="/api/approvals" hidden>
+    <p id="approval-message" class="pe-needs-note" role="status"></p>
+    <div id="approval-cards" class="approval-cards" aria-live="polite"></div>
+  </div>
+
+  <ul class="pe-needs-list" id="needs-list">
+    {% for f in b.faults %}
+    <li class="pe-needs-item {{ f.level }}" data-needs-kind="{{ f.kind }}">
+      <span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>{{ f.title }}</strong><span>{{ f.why }}</span></div>
+      {{ act(f) }}
+    </li>
+    {% endfor %}
+
+    {% if b.waiting is none and b.decisions is not none %}
+    <li class="pe-needs-item warn"><span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>Missions waiting on you could not be read</strong><span>Open Missions to see them.</span></div>
+      <a class="pe-needs-act" href="/missions">Open Missions</a></li>
+    {% endif %}
+    {% for m in b.waiting or [] %}
+    <li class="pe-needs-item warn" data-needs-kind="mission">
+      <span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>{{ m.id }} · {{ m.title }}</strong><span>{{ m.meta or ((m.status | replace('_', ' ')) ~ ' · ' ~ m.tier) }}</span></div>
+      <a class="pe-needs-act" href="{{ m.href or ('/missions/' ~ m.id) }}">Open</a>
+    </li>
+    {% endfor %}
+    {% if b.waiting and b.waiting.truncated %}<li class="pe-needs-item none"><span class="pe-needs-led"></span><div class="pe-needs-text"><span>Core's list was cut short; open Missions for all of them.</span></div></li>{% endif %}
+
+    {% if b.memory_candidates %}
+    <li class="pe-needs-item warn" data-needs-kind="memory">
+      <span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>{{ b.memory_candidates }} memory candidate{{ '' if b.memory_candidates == 1 else 's' }} to review</strong><span>Lessons a mission proposed. None reaches a session until you confirm it.</span></div>
+      <a class="pe-needs-act" href="/memory">Review</a>
+    </li>
+    {% endif %}
+
+    {# 4.13.1: a change on another host whose outcome PE could not read. It never guesses; what it cannot settle waits here. #}
+    {% if b.unknown_steps is none %}
+    <li class="pe-needs-item warn"><span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>Unknown outcomes on other hosts could not be read</strong><span>Core did not answer; they are not zero.</span></div></li>
+    {% endif %}
+    {% for u in b.unknown_steps or [] %}
+    <li class="pe-needs-item warn" data-needs-kind="unknown-step">
+      <span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>Outcome unknown: {{ u.type }} {{ u.stack }}{% if u.target %} / {{ u.target }}{% endif %} on {{ u.host }}</strong>
+        <span>{{ u.reason }} {% if u.checked %}PE read {{ u.host }} at {{ u.checked_at }} and still cannot tell: check it there, then mark it checked.{% else %}PE checks it on {{ u.host }}'s next good read.{% endif %}{% if u.window_held %} Its rollback window closes with it.{% endif %} <a href="/executions/{{ u.execution_id }}">run {{ u.execution_id }}</a></span></div>
+      <button type="button" class="pe-needs-act" data-step-checked
+              data-execution="{{ u.execution_id }}" data-step="{{ u.step_n }}" data-window-held="{{ '1' if u.window_held else '0' }}"
+              data-label="{{ u.stack }}{{ ' / ' ~ u.target if u.target }} on {{ u.host }}">Checked</button>
+    </li>
+    {% endfor %}
+
+    {% for r in b.rollback_candidates %}
+    <li class="pe-needs-item {{ 'warn' if r.held else 'none' }}" data-needs-kind="rollback-window">
+      <span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>Rollback window open: {{ r.stack }}/{{ r.service }}{% if r.host %} on {{ r.host }}{% endif %}</strong>
+        {% set recorded, closes = r.recorded_at | ago, r.expires_at | ago %}
+        <span>Updated <span title="{{ r.recorded_at | exact_time }}">{{ recorded or r.recorded_at }}</span>, closes <span title="{{ r.expires_at | exact_time }}">{{ closes or r.expires_at }}</span>. Settle it once the service is healthy: its old image is released.</span></div>
+      {% if r.held %}<button type="button" class="pe-needs-act" data-settle-window
+              data-execution="{{ r.execution_id }}" data-step="{{ r.step_n }}"
+              data-label="{{ r.stack }}/{{ r.service }}{{ ' on ' ~ r.host if r.host }}">Settle</button>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>

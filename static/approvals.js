@@ -202,63 +202,6 @@
     return item.status === "pending" ? pendingCard(item) : resolvedCard(item);
   }
 
-  // Nothing pending is the normal state of this panel, so it gets a compact strip rather
-  // than a panel-sized blank. The recent decisions below it carry the "what happened" that
-  // the old empty card was trying to squeeze in.
-  function emptyStrip() {
-    const strip = node("div", "approval-empty");
-    const portrait = document.createElement("img");
-    portrait.src = "/static/characters/futurama/avatar/bender.png";
-    portrait.alt = "";
-    const copy = node("div", "approval-empty-copy");
-    copy.append(node("div", "approval-empty-title", "NOTHING TO AUTHORISE"),
-                node("div", "approval-empty-sub", "Plans land here the moment one is proposed."));
-    strip.append(portrait, copy);
-    return strip;
-  }
-
-  // A decision already made is a one-line receipt, not a card: title, who and when, outcome.
-  // The full record is still one click away behind the chevron.
-  function renderRecentRow(item) {
-    const execution = item.execution || (item.executions && item.executions[0]) || {};
-    // The field is execution.status, and "passed" is one of six terminal statuses. Testing
-    // `state !== "failed"` made undefined pass, so a failed, aborted or still-running
-    // execution rendered green and said PASSED.
-    const status = item.status || "expired";
-    const outcome = status === "approved"
-      ? (execution.status ? execution.status.toUpperCase().replace(/_/g, " ") : "AUTHORISED")
-      : status.toUpperCase();
-    const passed = status === "approved" && execution.status === "passed";
-    const level = passed ? "ok"
-      : (status === "approved" && !execution.status) ? "none"
-      : (status === "approved" || status === "denied") ? "crit" : "none";
-    const row = node("div", "approval-recent " + level);
-    row.append(node("span", "approval-recent-led"));
-
-    const middle = node("div", "approval-recent-main");
-    // summary is the human-readable action text; there is no title field, so the previous
-    // fallback showed every decision as an opaque "Plan <id>".
-    middle.append(node("div", "approval-recent-title", item.summary || ("Plan " + item.id)));
-    const steps = Array.isArray(item.steps) ? item.steps.length : item.step_count;
-    const parts = [item.decided_by || "system"];
-    if (item.decided_at) parts.push(new Date(item.decided_at * 1000).toLocaleDateString());
-    if (steps) parts.push(steps + " step" + (steps === 1 ? "" : "s"));
-    middle.append(node("div", "approval-recent-meta", parts.join(" · ")));
-    row.append(middle);
-
-    row.append(node("span", "approval-recent-badge", outcome));
-    const href = execution.id ? "/executions/" + encodeURIComponent(execution.id) : targetUrl(item);
-    if (href) {
-      const link = document.createElement("a");
-      link.className = "approval-recent-more";
-      link.href = href;
-      link.textContent = "›";
-      link.setAttribute("aria-label", "Open " + (item.title || item.id));
-      row.append(link);
-    }
-    return row;
-  }
-
   function updateCountdowns() {
     cards.querySelectorAll("[data-expires-at]").forEach(item => {
       if (!state.submitting.has(item.dataset.approvalId)) item.textContent = formatRemaining(Number(item.dataset.expiresAt));
@@ -272,23 +215,22 @@
     try {
       const data = await request(root.dataset.api);
       if (revision !== state.revision || state.submitting.size) return;
-      cards.replaceChildren();
+      // 5.1: pending plans only. Past decisions are in the Record; NEEDS YOU is what waits on you now. A card just decided
+      // shows its outcome (refreshCard) until this next load.
       const pending = Array.isArray(data.pending) ? data.pending : [];
-      const recent = Array.isArray(data.recent) ? data.recent : [];
-      if (!pending.length) cards.append(emptyStrip());
+      cards.replaceChildren();
       pending.forEach(item => cards.append(renderCard(item)));
-      if (recent.length) {
-        // data.recent holds every resolved approval, denied and expired included. Calling the
-        // whole list "recently authorised" contradicts the rows underneath it.
-        cards.append(node("div", "approval-recent-label", "RECENT DECISIONS"));
-        recent.forEach(item => cards.append(renderRecentRow(item)));
-      }
       const count = document.getElementById("approval-count");
       if (count) count.textContent = pending.length + " pending";
       message.textContent = "";
+      // Inside NEEDS YOU (5.1): the dock shows only while a plan waits; the list around it says when nothing does.
+      root.hidden = !pending.length;
       updateCountdowns();
     } catch (error) {
-      if (revision === state.revision && !state.submitting.size) message.textContent = error.message;
+      if (revision === state.revision && !state.submitting.size) {
+        message.textContent = error.message;
+        root.hidden = false;
+      }
     } finally {
       state.busy = false;
     }

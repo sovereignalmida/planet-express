@@ -67,6 +67,7 @@ class Core:
             "mission.provider_usage": {"source": "none", "available": False, "state": "off"},
             "record.list": self.record_page,
             "needs.list": self.needs_page,
+            "incident.list": {"incidents": []},     # 5.1: an unanswered list is a NEEDS YOU item, never "none"
         }
         self.waiting = []                       # what Core's NEEDS YOU rule answers for missions (tested in test_mission_service)
         self.waiting_readable = True
@@ -123,11 +124,18 @@ def web(monkeypatch):
     monkeypatch.setattr(config, "MISSIONS_ENABLED", True, raising=False)
     core = Core()
     now = [1800000000.0]
-    app = scruffy.create_app(ENV, rpc_call=core, clock=lambda: now[0])
+    app = scruffy.create_app(ENV, rpc_call=core, clock=lambda: now[0], host_cache=NoHosts())
     app.testing = True
     client = app.test_client()
     assert login(client, now).status_code == 302
     return client, core, now
+
+
+class NoHosts:
+    """No other hosts: a host that is not reporting is a NEEDS YOU fault (5.1), which these tests do not count."""
+    def view(self):
+        from planet_express.application.multi_host import FleetView
+        return FleetView(())
 
 
 def token(client):
@@ -192,7 +200,7 @@ def test_needs_you_holds_the_old_actions_panels(web):
     core.results["canary.candidates"] = [{"execution_id": "a" * 12, "step_n": 1, "held": True, "stack": "media",
                                           "service": "sonarr", "recorded_at": "x", "expires_at": "when a human closes it"}]
     page = client.get("/missions/needs-you").get_data(as_text=True)
-    for panel in ("approval-panel", "rollback-candidates-panel", "incident-panel", "hull-diagnostics-panel"):
+    for panel in ("approval-panel", "needs-list", "incident-panel", "hull-diagnostics-panel"):
         assert f'id="{panel}"' in page, panel
     assert "sonarr" in page and "data-settle-window" in page
     assert 'class="mc-subtab is-active" href="/missions/needs-you" aria-current="page">NEEDS YOU' in page
@@ -258,7 +266,8 @@ def test_needs_you_lists_and_counts_the_missions_waiting_on_you(web):
                     {"id": "Console", "title": "Update immich", "href": "/console/c-plan", "meta": "Needs your call",
                      "status": "console", "tier": "console"}]
     page = client.get("/missions/needs-you").get_data(as_text=True)
-    panel = page[page.index('id="waiting-missions-panel"'):page.index('id="approval-panel"')]
+    panel = page[page.index('id="needs-list"'):]
+    panel = panel[:panel.index("</ul>")]
     assert 'href="/missions/M-5"' in panel and 'href="/missions/M-6"' in panel and 'href="/console/c-plan"' in panel
     assert "Approve &lt;b&gt;this&lt;/b&gt;" in panel and "needs operator" in panel and "Needs your call" in panel
     assert '<span class="mc-subtab-count">3</span>' in page
@@ -273,7 +282,7 @@ def test_needs_you_says_so_when_it_cannot_read_the_missions(web):
     core.results["proposal.list_pending"] = [{"id": "p1"}]
     core.calls.clear()
     page = client.get("/missions/needs-you").get_data(as_text=True)
-    assert "Could not read the missions waiting for you" in page
+    assert "Missions waiting on you could not be read" in page
     assert '<span class="mc-subtab-count">1</span>' in page
     assert core.methods().count("needs.list") == 1                    # one read serves the list and the badge
 
@@ -289,7 +298,7 @@ def test_needs_you_says_when_cores_list_was_cut_short(web):
     core.waiting = [waiting("M-5", "Approve"), waiting("M-9", "Legacy pause", status="paused_tripwire")]
     core.waiting_truncated = True
     page = client.get("/missions/needs-you").get_data(as_text=True)
-    assert "2+ ·" in page and "Core's list was cut short" in page
+    assert "Core's list was cut short" in page
     assert 'href="/missions/M-9"' in page                       # a legacy paused mission waits on you too
 
 
@@ -316,7 +325,7 @@ def test_the_missions_pages_carry_the_build_their_refresh_compares(web):
 
 def test_the_needs_you_count_refreshes_with_the_panels():
     script = (Path(__file__).resolve().parent.parent / "static" / "panels.js").read_text()
-    assert 'var LIVE_PANELS = ["mc-subtabs", "waiting-missions-panel",' in script
+    assert 'var LIVE_PANELS = ["mc-subtabs", "needs-head", "needs-list",' in script
     assert "window.pePollWhileVisible" in script and "function pollWhileVisible" not in script
 
 
@@ -362,8 +371,8 @@ def test_the_tabs_run_in_the_operators_order(web):
     page = web[0].get("/missions").get_data(as_text=True)
     import re
     labels = re.findall(r'class="tab(?: active)?"[^>]*>([A-Za-z]+)<', page)
-    assert labels == ["Overview", "Console", "Network", "Hosts", "Backups", "Missions", "Memory", "Config", "Crew"] or \
-        labels == ["Overview", "Network", "Hosts", "Backups", "Missions", "Memory", "Config", "Crew"]
+    assert labels == ["Overview", "Console", "Network", "Backups", "Missions", "Memory", "Config", "Crew"] or \
+        labels == ["Overview", "Network", "Backups", "Missions", "Memory", "Config", "Crew"]
 
 
 # ── Missions ──────────────────────────────────────────────────────────────────
@@ -374,7 +383,8 @@ def test_the_record_renders_rows_and_escapes(web):
     core.record[0].update(calls=3, cost_usd=0.4182, unpriced=1)
     r = client.get("/missions")
     page = r.get_data(as_text=True)
-    assert r.status_code == 200 and core.methods() == ["record.list", "mission.provider_usage", "needs.list"]
+    # needs.list and the open incidents make the NEEDS YOU count (5.1: decisions and faults).
+    assert r.status_code == 200 and core.methods() == ["record.list", "mission.provider_usage", "needs.list", "incident.list"]
     assert [p for m, p in core.calls if m == "record.list"] == [{"limit": 50, "offset": 0}]
     assert "Why is &lt;script&gt;x&lt;/script&gt; slow" in page and "<script>x</script>" not in page
     assert "Restart &lt;b&gt;plex&lt;/b&gt;" in page and 'href="/missions/M-9"' in page and "rolled back" in page
@@ -437,7 +447,7 @@ def test_the_record_filters_and_pages(web):
 def test_detail_shows_events_artifacts_result_and_cancel(web):
     client, core, _ = web
     page = client.get("/missions/M-2").get_data(as_text=True)
-    assert [m for m in core.methods()] == ["mission.get", "mission.events", "needs.list"]
+    assert [m for m in core.methods()] == ["mission.get", "mission.events", "needs.list", "incident.list"]
     assert "Find &lt;b&gt;why&lt;/b&gt;" in page and "<b>why</b>" not in page
     assert "report.md" in page and "operator:alice" in page and "done" in page
     assert 'action="/missions/M-2/cancel"' in page and 'name="csrf_token"' in page

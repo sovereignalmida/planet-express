@@ -404,6 +404,8 @@ def stack_tiles(services: dict, remote: list) -> list[dict]:
     others = list(remote or [])
     for stack in others:
         stack["remote"] = True
+    for stack in local + others:
+        tally_stack(stack)
     return sorted(local + others, key=lambda s: (_SERVICE_LEVEL_RANK.get(s["level"], 0), -s["total"], s["remote"],
                                                  s.get("host") or "", s["name"]))
 
@@ -1132,6 +1134,11 @@ def build_professor_lines(ctx: dict) -> dict:
     healthy = containers["healthy"] + ((remote.get("containers", 0) - remote.get("problems", 0)) if other else 0)
     down = containers["down"] + (cells.count("down") if other else 0)
     degraded = containers["degraded"] + (cells.count("degraded") if other else 0)
+    tiles = ctx.get("stack_tiles")
+    if tiles and containers["available"] and (ctx.get("services") or {}).get("available"):
+        # 5.1, one number per fact: the same running / expected as the Containers number and the stack cards (a container
+        # that finished on purpose is neither up nor missing).
+        healthy, total = sum(t["up"] for t in tiles), sum(t.get("expected", t["total"]) for t in tiles)
     where = f" across {1 + other} hosts" if other else ""
     unread = remote.get("unknown", 0)
     tail = (f" ({unread} host{'s' if unread != 1 else ''} not reading, not counted.)" if unread else "")
@@ -1438,10 +1445,277 @@ def build_dashboard_context(enforced: dict | None = None, core=None) -> dict:
     }
     ctx["stack_tiles"] = stack_tiles(ctx["services"], ctx["remote_stacks"])
     # The header counts every tile in the grid it heads: a crit tile from another host is never under "ATTENTION 0".
-    ctx["stack_attention"] = sum(1 for tile in ctx["stack_tiles"] if tile["level"] != "ok")
+    ctx["stack_attention"] = sum(1 for tile in ctx["stack_tiles"] if tile["level"] in ("crit", "warn"))
     # Live network values are intentionally unavailable here; the route replaces
     # these placeholders after its explicit Traefik/AdGuard fetches.
     ctx["overview_tiles"] = summarize_overview_tiles(
         ctx, {"available": False, "routers": []}, {"available": False}
     )
     return ctx
+
+
+# ── 5.1: the bridge (docs/designs/v5.1-overview-bridge.md) ─────────────────────────────────────────────────────────────────
+# One number per fact: a container that is not running on purpose (exited 0, or paused by config: the `idle` level) is not
+# expected to run, so it is neither "up" nor missing. The stack card, the host row and the Containers number all count this way.
+
+def tally_stack(stack: dict) -> dict:
+    """Add `idle` and `expected` to a stack card and judge its level by the members expected to run. A stack whose members are
+    all idle stays `idle`. Changes the dict in place (the drawer templates read the same one) and returns it."""
+    members = stack.get("members") or []
+    idle = sum(1 for m in members if m.get("level") == "idle")
+    stack["idle"] = idle
+    stack["expected"] = max(stack.get("total", len(members)) - idle, 0)
+    running = [m["level"] for m in members if m.get("level") != "idle"]
+    if running:
+        stack["level"] = min(running, key=_SERVICE_LEVEL_RANK.get)
+    return stack
+
+
+def ago(when, now: float | None = None, *, suffix: bool = True) -> str:
+    """'just now', '4 min ago', '3 h ago', '2 days ago' (or 'in 3 h' ahead) for an epoch, an ISO time or a datetime; '' when unreadable.
+    `suffix=False` gives the age alone ('2 days')."""
+    if isinstance(when, datetime):
+        stamp = when.timestamp() if when.tzinfo else when.replace(tzinfo=timezone.utc).timestamp()
+    elif isinstance(when, (int, float)) and not isinstance(when, bool):
+        stamp = float(when)
+    elif isinstance(when, str) and when.strip():
+        try:
+            parsed = datetime.fromisoformat(when.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return ""
+        stamp = parsed.timestamp() if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc).timestamp()
+    else:
+        return ""
+    delta = (time.time() if now is None else now) - stamp
+    future, seconds = delta < -60, abs(delta)          # a minute of clock skew is "just now", not "in 0 min"
+    if seconds < 60 or (delta < 0 and not future):
+        return "just now" if suffix else "under a minute"
+    if seconds < 3600:
+        text = f"{int(seconds // 60)} min"
+    elif seconds < 48 * 3600:
+        text = f"{int(seconds // 3600)} h"
+    else:
+        text = f"{int(seconds // 86400)} days"
+    if not suffix:
+        return text
+    return f"in {text}" if future else f"{text} ago"
+
+
+def _host_cards(fleet) -> list:
+    """The configured hosts: this host first, then the hosts PE reads, then link-only entries (PE does not read them)."""
+    cards = [c for c in (getattr(fleet, "cards", None) or []) if c.configured]
+    return sorted(cards, key=lambda c: (c.source == "link", c.source != "local", c.name.lower()))
+
+
+def _pct(value):
+    return None if value is None else max(0, min(100, round(value)))
+
+
+def _bar_level(pct) -> str:
+    return "none" if pct is None else "crit" if pct >= 90 else "warn" if pct >= 70 else "ok"
+
+
+def _why_silent(card) -> dict:
+    """What the old Hosts page said for a host PE cannot read now: a badge from the typed cause (never from the reason's
+    wording), one line, and what to check."""
+    check = f"Check: ssh {card.ssh} docker info, as the PE user on this host." if card.ssh else ""
+    if card.source == "local":
+        return {"badge": "THIS HOST", "title": "Core has not read this host's figures recently.",
+                "check": "Check: casa-planetexpress is running."}
+    if card.problem == "this_host":
+        return {"badge": "THIS HOST", "title": "This alias reaches PE's own Docker engine.",
+                "check": "Remove this entry from multi_host.hosts: this host is on Overview."}
+    if card.problem == "not_trying":
+        return {"badge": "NOT COLLECTING", "title": "Core is not reading the other hosts.",
+                "check": "Check: casa-planetexpress is running."}
+    if card.liveness.cause == "not_permitted":
+        return {"badge": "NOT PERMITTED", "title": "The host refused PE's SSH key or its Docker.", "check": check}
+    return {"badge": "NO CONTACT", "title": "Core cannot read this host over SSH.", "check": check}
+
+
+def summarize_hosts_table(fleet, tiles: list, *, now: float | None = None, local_read: bool = True) -> list[dict] | None:
+    """One row per host for Overview: figures, the stacks' tally on that host, and its status in words. A link-only entry
+    gets a row that says PE does not read it (state `link`); it is never counted as a host that failed to report.
+    `local_read` False (the last scan was status or updates) says this host's stacks were not read, never "Healthy".
+    None when the hosts could not be read at all, which is not the same as none configured."""
+    if fleet is None:
+        return None
+    now = time.time() if now is None else now
+    rows = []
+    for card in _host_cards(fleet):
+        local, link_only = card.source == "local", card.source == "link"
+        stacks = [] if link_only else [t for t in tiles if (not t.get("remote") if local else t.get("ssh") == card.ssh)]
+        metrics = card.metrics
+        age = card.liveness.age if isinstance(card.liveness.age, (int, float)) else None
+        row = {
+            "key": "host:" + ("local" if local else (card.ssh or card.id)), "name": card.name, "local": local, "card": card,
+            "link": card.link, "state": "link" if link_only else card.liveness.state,
+            "docker": not link_only and (bool(card.docker) or local),
+            "cpu": _pct(getattr(metrics, "cpu_pct", None)), "mem": _pct(getattr(metrics, "mem_pct", None)),
+            "disk": _pct(getattr(metrics, "disk_pct", None)),
+            "mem_used": getattr(metrics, "mem_used_gib", None), "mem_total": getattr(metrics, "mem_total_gib", None),
+            "disk_used": getattr(metrics, "disk_used_gib", None), "disk_total": getattr(metrics, "disk_total_gib", None),
+            "load": (metrics.load[0] if metrics is not None and getattr(metrics, "load", None) else None),
+            "running": sum(t["up"] for t in stacks), "expected": sum(t.get("expected", t["total"]) for t in stacks),
+            "idle": sum(t.get("idle", 0) for t in stacks), "stacks": len(stacks),
+            "read_at": None if age is None else now - age, "why": None,
+        }
+        for k in ("cpu", "mem", "disk"):
+            row[k + "_level"] = _bar_level(row[k])
+        trouble = [t for t in stacks if t["level"] in ("crit", "warn")]
+        if link_only:
+            row["status"], row["level"] = "Link only · PE does not read this host", "none"
+        elif card.liveness.state != "current":
+            since = row["read_at"]
+            row["status"] = "not reporting" + (
+                f" since {datetime.fromtimestamp(since, tz=timezone.utc).astimezone().strftime('%H:%M')}" if since else "")
+            row["level"] = "crit"
+            row["why"] = _why_silent(card)
+        elif trouble:
+            row["status"] = " · ".join(f"{t['name']} {t['up']}/{t.get('expected', t['total'])}" for t in trouble[:2]) + \
+                ("" if len(trouble) <= 2 else f" · +{len(trouble) - 2}")
+            row["level"] = "crit" if any(t["level"] == "crit" for t in trouble) else "warn"
+        elif local and not local_read:
+            row["status"], row["level"] = "Stacks not read by the last scan · a full scan reads them", "warn"
+            row["running"] = row["expected"] = row["idle"] = row["stacks"] = None
+        else:
+            row["status"] = "Healthy" if row["docker"] else "No Docker · metrics only"
+            row["level"] = "ok"
+        rows.append(row)
+    return rows
+
+
+def summarize_bridge_numbers(ctx: dict, hosts: list[dict], tiles_out: dict) -> dict:
+    """The four numbers at the top of Overview, each with one line of words."""
+    out = {}
+    unreadable = hosts is None
+    hosts = [h for h in hosts or [] if h["state"] != "link"]
+    reading = [h for h in hosts if h["state"] == "current"]
+    silent = [h["name"] for h in hosts if h["state"] != "current"]
+    if unreadable:
+        out["hosts"] = {"hero": "—", "of": "", "level": "warn", "words": "The hosts could not be read: see the dashboard log"}
+    elif not hosts:
+        out["hosts"] = {"hero": "—", "of": "", "level": "none",
+                        "words": "No hosts configured: add them under multi_host in config.yaml"}
+    else:
+        out["hosts"] = {"hero": str(len(reading)), "of": str(len(hosts)), "level": "crit" if silent else "ok",
+                        "words": "All reporting" if not silent else ", ".join(silent[:2]) + (f" +{len(silent) - 2}" if len(silent) > 2 else "")
+                        + (" is not reporting" if len(silent) == 1 else " are not reporting")}
+    tiles = ctx.get("stack_tiles") or []
+    running, expected = sum(t["up"] for t in tiles), sum(t.get("expected", t["total"]) for t in tiles)
+    idle = sum(t.get("idle", 0) for t in tiles)
+    crit = [t for t in tiles if t["level"] == "crit"]
+    warn = [t for t in tiles if t["level"] == "warn"]
+    if crit or warn:
+        worst = (crit or warn)[0]
+        words = _trouble_words(worst)
+        words += f" · +{len(crit) + len(warn) - 1} more" if len(crit) + len(warn) > 1 else ""
+    else:
+        words = "All up" + (f" · {idle} finished or paused on purpose" if idle else "")
+    level = "crit" if crit else "warn" if warn else "ok"
+    if tiles and not (ctx.get("services") or {}).get("available", True):
+        # A scan that did not read this host's stacks (status, updates): the number is the other hosts' alone, and says so.
+        words, level = "Other hosts only: the last scan did not read this host's stacks. " + words, "warn" if level == "ok" else level
+    out["containers"] = {"hero": str(running), "of": str(expected), "words": words, "level": level, "available": bool(tiles)}
+    backup = tiles_out.get("backups") or {}
+    out["backups"] = {"hero": backup.get("hero", "—"), "level": backup.get("level", "none"),
+                      "words": (backup.get("sub", "") + (f" · next {backup['next']}" if backup.get("next") not in (None, "", "—") else "")).strip(" ·")}
+    candidates = []
+    local_name = next((h["name"] for h in hosts if h["local"]), "this host")
+    for d in (ctx.get("disk") or {}).get("list", []) if (ctx.get("disk") or {}).get("available") else []:
+        if isinstance(d.get("used_pct"), (int, float)):
+            candidates.append((round(d["used_pct"]), f"{d.get('mount', '?')} on {local_name}"))
+    for h in hosts:
+        if not h["local"] and h["state"] == "current" and h["disk"] is not None:
+            candidates.append((h["disk"], f"/ on {h['name']}"))
+    if candidates:
+        pct, where = max(candidates)
+        out["disk"] = {"hero": f"{pct}%", "words": where, "level": _bar_level(pct)}
+    else:
+        out["disk"] = {"hero": "—", "words": "no disk reading yet", "level": "none"}
+    return out
+
+
+def _trouble_words(t: dict) -> str:
+    """'media: radarr down', 'arr4k on LAB: sonarr not healthy', or the summariser's own note when no member says why."""
+    bad = [m for m in t.get("members") or [] if m.get("level") in ("crit", "warn")]
+    where = f" on {t['host']}" if t.get("remote") else ""
+    if not bad:
+        return f"{t['name']}{where}: {t.get('note') or 'not all up'}"
+    names = ", ".join((m.get("service") or m.get("name") or "?") for m in bad[:3]) + (f" +{len(bad) - 3}" if len(bad) > 3 else "")
+    return f"{t['name']}{where}: {names} {'down' if t['level'] == 'crit' else 'not healthy'}"
+
+
+INCIDENTS_UNREAD = object()      # Core was asked for the open incidents and did not answer: said, never read as "none"
+
+
+def summarize_faults(ctx: dict, hosts: list[dict] | None, *, incidents=None, owners: dict | None = None,
+                     now: float | None = None) -> list[dict]:
+    """What is wrong right now, from what the dashboard already read: stacks with a member down or degraded, hosts not
+    reporting, routers down, open incidents. Each item says what, why in one line, and where to act. Crit first.
+    An incident about a container or host already listed here is not listed twice (review); `INCIDENTS_UNREAD` adds
+    one item that says the incidents could not be read."""
+    items = []
+    hosts = hosts or []
+    covered = set()                    # incident resources a stack or host item already says
+    for t in ctx.get("stack_tiles") or []:
+        if t["level"] not in ("crit", "warn"):
+            continue
+        for m in t.get("members") or []:
+            if t.get("remote") and t.get("ssh") and m.get("name"):
+                covered.add(f"{t['ssh']}/{m['name']}")
+            elif not t.get("remote") and m.get("container"):
+                covered.add(m["container"])
+        drawer = bool(t.get("members"))           # a stack with no readable members has no drawer to open (Codex)
+        items.append({"kind": "stack", "level": t["level"], "title": _trouble_words(t),
+                      "why": f"{t['up']} of {t.get('expected', t['total'])} up."
+                      + (f" {t['note']}." if t.get("note") and not t.get("remote") else "")
+                      + ("" if drawer else " Run a full scan to read its containers."),
+                      "open": (t.get("key") or t["name"]) if drawer else None, "action": ("Open " + t["name"]) if drawer else None})
+    silent = [h for h in hosts if h["state"] not in ("current", "link")]
+    covered.update(h["key"].removeprefix("host:") for h in silent)
+    idle = [h for h in silent if (h.get("why") or {}).get("badge") == "NOT COLLECTING"]
+    if len(idle) > 1:
+        # Core itself is not collecting: one cause, one item, not one per host.
+        names = ", ".join(h["name"] for h in idle[:3]) + (f" +{len(idle) - 3}" if len(idle) > 3 else "")
+        items.append({"kind": "host", "level": "crit", "title": f"Core is not reading the other hosts ({len(idle)})",
+                      "why": f"{names}: nothing about them is live. Check: casa-planetexpress is running.",
+                      "open": idle[0]["key"], "action": "Open " + idle[0]["name"]})
+        silent = [h for h in silent if h not in idle]
+    for h in silent:
+        why = h.get("why") or {}
+        items.append({"kind": "host", "level": "crit", "title": f"{h['name']} is {h['status']}",
+                      "why": " ".join(x for x in (why.get("title"), why.get("check")) if x)
+                      or "Nothing about it is live until it reports again.",
+                      "open": h["key"], "action": "Open " + h["name"]})
+    routers = (ctx.get("traefik") or {}).get("routers") or []
+    if (ctx.get("traefik") or {}).get("available"):
+        by_router = (owners or {}).get("routers") or {}
+        stack_of = {m.get("container"): t.get("key") or t["name"] for t in ctx.get("stack_tiles") or [] if not t.get("remote")
+                    for m in t.get("members") or [] if m.get("container")}
+        for r in routers:
+            if r.get("status") in ("enabled", "?"):
+                continue
+            short, _, provider = str(r.get("name", "?")).partition("@")
+            container = by_router.get(short) if provider == "docker" else None
+            stack = stack_of.get(container)
+            items.append({"kind": "router", "level": "crit", "title": f"The route {short} is down",
+                          "why": f"Traefik reports it as {r.get('status')}" + (f"; it belongs to {container}." if container else "."),
+                          "open": stack, "tab": None if stack else "network",
+                          "action": ("Open " + stack) if stack else "Show routes"})
+    if incidents is INCIDENTS_UNREAD:
+        items.append({"kind": "incident", "level": "warn", "title": "The open incidents could not be read",
+                      "why": "Core did not answer; anything open is not counted here.",
+                      "href": "/missions/needs-you#incident-panel", "action": "Show incidents"})
+        incidents = None
+    for inc in incidents or []:
+        if not isinstance(inc, dict) or inc.get("status", "open") != "open":
+            continue
+        if inc.get("kind") in ("container_health", "remote_container", "remote_host") and inc.get("resource") in covered:
+            continue
+        sev = str(inc.get("severity") or "").upper()
+        items.append({"kind": "incident", "level": "crit" if sev in ("CRITICAL", "HIGH") else "warn",
+                      "title": str(inc.get("summary") or inc.get("resource") or "An open incident")[:200],
+                      "why": f"{sev.title() or 'Open'} incident · first seen {ago(inc.get('first_seen'), now)}".strip(),
+                      "href": "/missions/needs-you#incident-panel", "action": "Open incident"})
+    return sorted(items, key=lambda i: 0 if i["level"] == "crit" else 1)
