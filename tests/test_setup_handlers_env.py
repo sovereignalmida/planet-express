@@ -20,7 +20,7 @@ ENV = {"CASA_CONFIG": "/etc/pe/config.yaml", "CASA_DATA_DIR": DATA}
 def host_with_checkout(**over):
     host = fresh_host()
     host.add_dir(INSTALL, uid=0, gid=0)
-    host.add_file(f"{INSTALL}/requirements.txt", b"flask\n")
+    host.add_file(f"{INSTALL}/requirements.lock", b"flask==3.1.3 \\\n    --hash=sha256:00\n")
     host.add_dir(f"{INSTALL}/scripts")
     host.add_file(f"{INSTALL}/scripts/state_snapshot.py", b"# stdlib only\n")
     return host
@@ -34,6 +34,11 @@ def snapshot_plan(**over):
 def env_plan(**over):
     params = {"install_dir": INSTALL, "venv_dir": VENV, "run_user": "svc", **over}
     return make_plan([step(1, "python.env", VENV, **params)])
+
+
+PIP = [PY, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"]
+LOCKED_INSTALL = PIP + ["--require-hashes", "--no-deps", "-r", f"{INSTALL}/requirements.lock"]
+OWN_INSTALL = PIP + ["--no-deps", "--no-build-isolation", "--no-index", "-e", INSTALL]
 
 
 SNAPSHOT_CMD = ("python3", f"{INSTALL}/scripts/state_snapshot.py", "create", "--label", "pre-setup")
@@ -111,10 +116,10 @@ def test_a_fresh_environment_is_created_then_filled_by_the_service_user_with_a_f
     assert apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan).status == "done"
     assert [c[:3] for c in host.commands if c[0] == "python3" and "venv" in c] == [["python3", "-m", "venv"]]
     pip = [c for c in host.commands if c[:3] == [PY, "-m", "pip"] and "install" in c]
-    assert pip == [[PY, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-e", INSTALL]]   # 4.9: the checkout
+    assert pip == [LOCKED_INSTALL, OWN_INSTALL]          # 4.14: the lock, hash-checked, then the checkout with no network
     assert set(host.run_as) == {"svc"}                                  # never root
     creating = host.commands.index(["python3", "-m", "venv", VENV])
-    assert host.umasks[creating] == 0o022 and host.umasks[host.commands.index(pip[0])] == 0o022
+    assert host.umasks[creating] == 0o022 and all(host.umasks[host.commands.index(c)] == 0o022 for c in pip)
     from planet_express.setup.journal import Journal
     evidence = Journal(tmp_path / "j", plan.to_public()["plan_id"]).steps()["s01"].evidence
     assert any(e.get("created_venv") == VENV and "ino" in e for e in evidence)
@@ -150,7 +155,7 @@ def test_a_missing_requirements_file_refuses(tmp_path):
     host.add_dir(INSTALL)
     plan = env_plan()
     result = apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan)
-    assert result.status == "stopped" and "requirements.txt is missing" in result.reason
+    assert result.status == "stopped" and "requirements.lock is missing" in result.reason
 
 
 def fetches_pip(argv):
@@ -189,11 +194,21 @@ def test_a_failed_requirements_install_stops_and_reports_the_tail_of_pip_output(
     host = host_with_checkout()
     healthy_checks(host)
     host.command_results[("python3", "-m", "venv", VENV)] = venv_cmd
-    host.command_results[(PY, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-e",
-                          INSTALL)] = RunResult(1, "", "ERROR: No matching distribution found for flask")
+    host.command_results[tuple(LOCKED_INSTALL)] = RunResult(1, "", "ERROR: THESE PACKAGES DO NOT MATCH THE HASHES")
     plan = env_plan()
     result = apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan)
-    assert result.status == "stopped" and "No matching distribution" in result.reason
+    assert result.status == "stopped" and "requirements.lock" in result.reason and "DO NOT MATCH" in result.reason
+    assert OWN_INSTALL not in host.commands                             # nothing built on a refused lock
+
+
+def test_a_failed_offline_build_of_the_checkout_stops_with_its_own_reason(tmp_path):
+    host = host_with_checkout()
+    healthy_checks(host)
+    host.command_results[("python3", "-m", "venv", VENV)] = venv_cmd
+    host.command_results[tuple(OWN_INSTALL)] = RunResult(1, "", "ModuleNotFoundError: No module named 'editables'")
+    plan = env_plan()
+    result = apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan)
+    assert result.status == "stopped" and "Planet Express (editable)" in result.reason and "editables" in result.reason
 
 
 def test_an_environment_that_cannot_import_after_installing_is_not_reported_as_built(tmp_path):
@@ -221,7 +236,7 @@ def test_the_venv_check_runs_in_the_venv_and_carries_every_requirement(tmp_path)
     plan = env_plan()
     assert apply(plan, host=host, journal_root=tmp_path / "j", replan=lambda: plan).status == "done"
     script, wanted = seen[0][2], seen[0][3]
-    assert "sys.version_info < (3, 11)" in script and "flask" in wanted
+    assert "sys.version_info < (3, 11)" in script and json.loads(wanted) == ["flask==3.1.3 \\"]   # no --hash lines
     assert not any("install" in c for c in host.commands)
 
 
@@ -282,6 +297,48 @@ def test_the_real_check_script_accepts_a_good_environment_and_rejects_a_missing_
     assert run_check(["pydantic>=2.0", "pyyaml>=6.0", "# comment-free", "pytest>=1.0"], checkout, site) == 0
     assert run_check(["definitely-not-installed-pkg>=1"], checkout, site) == 3
     assert run_check(["pydantic>=999.0"], checkout, site) == 4
+
+
+def test_the_real_check_script_reads_lock_lines_exactly_and_honours_their_markers(tmp_path):
+    """4.14: requirements.lock's lines, continuation backslash and --hash lines included. `==` means exactly that version;
+    a line whose marker does not hold here (a Windows-only package) is not required."""
+    from importlib import metadata
+    checkout = tmp_path / "pe"
+    checkout.mkdir()
+    site = fake_install(tmp_path / "site", checkout)
+    have = metadata.version("pydantic")
+    assert run_check([f"pydantic=={have} \\", "    --hash=sha256:00 \\", "    --hash=sha256:11"], checkout, site) == 0
+    assert run_check([f"pydantic=={have}.1 \\"], checkout, site) == 4                           # newer is not the pin
+    assert run_check(["pydantic==0.1 \\"], checkout, site) == 4                                 # older neither
+    assert run_check(["not-a-real-pkg==1.0 ; sys_platform == 'win32' \\"], checkout, site) == 0  # not for this host
+    assert run_check(["not-a-real-pkg==1.0 ; sys_platform != 'win32' \\"], checkout, site) == 3
+    assert run_check([f"pydantic=={have} ; python_full_version >= '3.0' \\"], checkout, site) == 0
+
+
+def test_the_real_check_script_says_not_built_when_a_marker_cannot_be_judged(tmp_path):
+    """Without `packaging` (a venv the lock was never installed into) a marker line cannot be judged: exit 6, so setup
+    installs the lock rather than trusting the venv."""
+    checkout = tmp_path / "pe"
+    checkout.mkdir()
+    site = fake_install(tmp_path / "site", checkout)
+    (site / "packaging").mkdir()
+    (site / "packaging" / "__init__.py").write_text("raise ImportError('hidden for this test')\n")
+    assert run_check(["colorama==0.4.6 ; sys_platform == 'win32' \\"], checkout, site) == 6
+
+
+def test_the_venv_check_accepts_this_checkouts_real_lock_in_the_test_environment():
+    """The dev box and CI install requirements-dev.lock, which holds every requirements.lock pin: the real check over
+    the real lock passes in the environment the suite runs in."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from planet_express.setup.handlers import _CHECK_ENV
+    root = Path(__file__).resolve().parents[1]
+    lines = [line.split("#")[0].strip() for line in (root / "requirements.lock").read_text().splitlines()]
+    done = subprocess.run([sys.executable, "-c", _CHECK_ENV, json.dumps([x for x in lines if x]), str(root)],
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
 
 
 def test_the_real_check_script_requires_this_checkout_installed_editable(tmp_path):

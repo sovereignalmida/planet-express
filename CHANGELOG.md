@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.14.0] - 2026-12-15
+
+A locked, hashed install: every dependency change is now a PE release (docs/designs/v4.14-locked-install.md).
+
+### Changed
+- **PE installs exactly what `requirements.lock` names, hash-checked.** Until now `pyproject.toml`'s floors were the only
+  record, so every venv held whatever was newest the day it was built: the live host, the dev box and CI each ran a
+  different set (anthropic 2.20.0, 2.3.0 and 2.21.0). Now `deploy.sh`, setup's `python.env` step, CI, the provider
+  workflow and the privileged tests all run `scripts/install_deps.sh`: the lock with `--require-hashes` (pip and the
+  build backend included), then the checkout, editable, built with no network, then `pip check`. A tampered package
+  fails its hash and nothing installs. `deploy.sh` no longer upgrades pip from the network unpinned.
+- **Rolling back rolls back the dependencies.** A tag from 4.14 on carries its own lock; checking it out and running
+  `scripts/install_deps.sh venv/bin/python` puts its exact versions back. For tags before 4.14, a snapshot now records
+  the venv's packages (`venv-freeze.txt`).
+- **Every dependency at its newest release, tested as a set** (the full suite, ruff and the privileged suite ran on it).
+  Against the live host's venv: anthropic 2.20.0 → 2.21.0, openai 3.66.0 → 3.69.1, PyYAML 6.0.4 → 6.0.5, urllib3 2.8.0
+  → 2.8.1; new on hosts: hatchling 1.33.0, editables 0.6, pathspec 1.1.1, tomlkit 0.15.3, trove-classifiers 2026.9.21.13 (the build
+  backend, so the install needs no network for it), and pip itself pinned at 26.3.1.
+
+### Added
+- `python -m planet_express deps` says whether the venv matches `requirements.lock` and names each difference. Core logs
+  the same verdict once at start-up, as a warning on a mismatch; it never stops Core.
+- `scripts/lock.sh` writes both locks (`--upgrade`, `--upgrade-package NAME`, `--check`) and prints the version changes.
+  `requirements-dev.lock` holds the dev tools at the same pins as the host lock, so the tests run on what hosts run.
+  CI fails when a lock is not what `lock.sh` would write.
+- A weekly CI job (`deps-latest.yml`) installs the newest release of everything and runs the suite: an early warning
+  that never commits.
+
 ## [4.13.1] - 2026-12-14
 
 Follow-ups from the 3B live acceptance.

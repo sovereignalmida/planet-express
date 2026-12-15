@@ -21,6 +21,8 @@ planet_express/web/**
 # that keeps them running from their checkout (docs/designs/v4.9-packaging.md).
 planet_express/__main__.py
 planet_express/checkout.py
+# 4.14: whether the venv matches requirements.lock (Core logs it at start; the deploy check reads it).
+planet_express/deps.py
 planet_express/execution/**
 planet_express/missions/**
 planet_express/core/**
@@ -74,6 +76,8 @@ setup.sh
 # --- dependencies and build configuration (supply chain) ---
 requirements*.txt
 requirements*.in
+# 4.14: the hashed dependency locks every host installs.
+requirements*.lock
 **/pyproject.toml
 config.example.yaml
 

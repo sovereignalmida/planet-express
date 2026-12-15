@@ -85,18 +85,6 @@ if [[ ! -d venv ]]; then
     $PYTHON_BIN -m venv venv
 fi
 
-info "Installing/upgrading dependencies..."
-venv/bin/pip install --quiet --upgrade pip
-# The checkout itself, editable, with its dependencies (pyproject.toml): the units run the console scripts this puts in
-# venv/bin (pe-farnsworth, pe-boot). Editable is the only supported form: the code reads templates/, static/ and scripts/
-# from this checkout (docs/designs/v4.9-packaging.md).
-venv/bin/pip install --quiet -e .
-for cmd in pe-farnsworth pe-boot pe-leela; do
-    [[ -x "venv/bin/$cmd" ]] || error "the install did not produce venv/bin/$cmd, which the units run; nothing was installed in systemd"
-done
-venv/bin/python -m planet_express --version > /dev/null || error "the planet_express package does not import from venv"
-info "Python environment ready"
-
 # ── Topology configuration (config.yaml + sudoers.d) ───────────────────────────
 section "Configuration wizard"
 
@@ -119,6 +107,19 @@ if [[ -f venv/bin/python && ( -f "$CASA_CONFIG" || -f "${CASA_DATA_DIR-$INSTALL_
         || error "Pre-deploy snapshot failed; deployment stopped."
     info "Pre-deploy snapshot: $snapshot_path"
 fi
+
+# After the snapshot, not before: on an upgrade the snapshot records the venv's packages as they were (venv-freeze.txt),
+# which is what a rollback to a release from before 4.14 reinstalls (Codex review).
+info "Installing dependencies from requirements.lock..."
+# Exactly the versions the lock names, hash-checked, pip included (4.14, docs/designs/v4.14-locked-install.md), then the
+# checkout itself, editable: the units run the console scripts this puts in venv/bin (pe-farnsworth, pe-boot). Editable
+# is the only supported form: the code reads templates/, static/ and scripts/ from this checkout (v4.9-packaging.md).
+scripts/install_deps.sh venv/bin/python requirements.lock || error "installing from requirements.lock failed (see above)"
+for cmd in pe-farnsworth pe-boot pe-leela; do
+    [[ -x "venv/bin/$cmd" ]] || error "the install did not produce venv/bin/$cmd, which the units run; nothing was installed in systemd"
+done
+venv/bin/python -m planet_express --version > /dev/null || error "the planet_express package does not import from venv"
+info "Python environment ready"
 
 # Always run the wizard, even if $CASA_CONFIG already exists -- it detects that itself
 # and reuses the existing topology config unchanged rather than re-prompting, but an

@@ -132,7 +132,7 @@ def test_overlap_and_inside():
 @pytest.mark.parametrize("path", ["casa_bender.py", "casa_farnsworth.py", "planet_express/missions/grants.py", "planet_express/execution/policy.py",
                                   "planet_express/core/redact.py", "tests/test_mission_x.py", "tests/test_dockerproxy_policy.py", "tests/conftest.py",
                                   "tests/test_oc_delegate.py", "scripts/oc_delegate.py", "scripts/run_rehearsal.sh", "systemd/x.service",
-                                  "deploy.sh", "requirements.txt", "pyproject.toml", ".github/workflows/ci.yml", "docs/private/x.md", "data/a.db",
+                                  "deploy.sh", "requirements.txt", "requirements.lock", "requirements-dev.lock", "pyproject.toml", ".github/workflows/ci.yml", "docs/private/x.md", "data/a.db",
                                   "a/b/.env", ".env", "keys/server.pem", "x/secrets.yaml", "CLAUDE.md", "docs/handoff/v4/STATE.md",
                                   "docs/designs/v4-orchestration.md", "web_auth.py", "sub/.gitattributes", "opencode.jsonc", "config.yaml",
                                   "planet_express/widgets/sonarr.py", "static/elevate.js", "templates/approvals.html", "docs/CLAUDE.md", "docs/sub/AGENTS.md",

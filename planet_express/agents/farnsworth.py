@@ -3517,6 +3517,14 @@ def main() -> None:
     # Which release and which interpreter this unit runs: after a deploy, a rollback or an OS upgrade that rebuilt the venv
     # (4.10). Once per start, before anything else is logged.
     log.info("Planet Express %s starting (Python %s, %s)", __version__, platform.python_version(), sys.executable)
+    # Whether the venv runs exactly what requirements.lock names (4.14). A warning, never a refusal: the deploy check
+    # reads it here.
+    try:
+        from planet_express import deps
+        verdict = deps.check()
+        (log.info if verdict.ok else log.warning)("%s", verdict.line)
+    except Exception:  # a check that cannot run must not stop Core
+        log.warning("dependencies: could not compare the venv with requirements.lock", exc_info=True)
 
     parser = argparse.ArgumentParser(description="Farnsworth — Planet Express orchestrator")
     parser.add_argument("--debug", action="store_true")

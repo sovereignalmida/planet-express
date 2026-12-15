@@ -10,7 +10,7 @@
 #   1. refuse to start unless the host is exactly where you think it is
 #   2. keep the current code on a branch, and snapshot config + DB
 #   3. stop the dashboard FIRST, then core
-#   4. check out the tag, replay the host-only commit, restore the local note
+#   4. check out the tag, replay the host-only commit, restore the local note, install its requirements.lock
 #   5. start core, then the dashboard
 #   6. verify — and verify the things THIS release could have broken, not a fixed list
 #
@@ -80,6 +80,10 @@ ok "previous code kept on branch $BACKUP ($(git log --oneline -1 "$BACKUP"))"
 info "snapshotting config + DB before the swap"
 venv/bin/python scripts/state_snapshot.py create --label "pre-${TAG//./-}"
 SNAPSHOT="$(ls data/snapshots | tail -1)"
+# The venv's packages as they are now, written here rather than left to the snapshot script: a pre-4.14 checkout's
+# script does not record them, and the rollback below reinstalls exactly this file when the old code has no lock (Codex).
+[[ -f "data/snapshots/$SNAPSHOT/venv-freeze.txt" ]] \
+    || venv/bin/python -m pip freeze --exclude-editable --disable-pip-version-check > "data/snapshots/$SNAPSHOT/venv-freeze.txt"
 ok "snapshot: $SNAPSHOT"
 
 restore_note() {
@@ -94,6 +98,14 @@ rollback() {
     git cherry-pick --abort 2>/dev/null || true
     git reset -q --hard "$BACKUP"
     restore_note || bad "could not restore the local note; it is kept at $LOCAL_NOTE"
+    # The dependencies go back with the code (4.14): the previous release's own lock, or, before 4.14, the versions the
+    # snapshot recorded.
+    if [[ -f requirements.lock && -x scripts/install_deps.sh ]]; then
+        scripts/install_deps.sh venv/bin/python || bad "could not reinstall the previous requirements.lock"
+    elif [[ -f "data/snapshots/$SNAPSHOT/venv-freeze.txt" ]]; then
+        { venv/bin/python -m pip install -q -r "data/snapshots/$SNAPSHOT/venv-freeze.txt" \
+            && venv/bin/python -m pip install -q -e .; } || bad "could not reinstall the snapshot's venv-freeze.txt"
+    fi
     sudo systemctl reset-failed casa-planetexpress casa-dashboard 2>/dev/null || true
     sudo systemctl start casa-planetexpress casa-dashboard
     sleep 5
@@ -117,6 +129,11 @@ git reset -q --hard "$TAG"
 git -c user.name=casaroot -c user.email=casaroot@casamediaserver cherry-pick "$LOCAL_COMMIT" >/dev/null
 restore_note
 ok "code: $(git log --oneline -1)  ($(git describe --tags))"
+
+# 4.14: exactly the dependencies the release's lock names, hash-checked. Installs nothing when the lock did not change.
+info "installing requirements.lock"
+scripts/install_deps.sh venv/bin/python
+venv/bin/python -m planet_express deps || { bad "the venv does not match requirements.lock"; false; }
 
 info "starting casa-planetexpress and casa-dashboard"
 sudo systemctl start casa-planetexpress casa-dashboard

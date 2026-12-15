@@ -1,0 +1,7 @@
+# What a host needs to build and install this checkout from requirements.lock with no network (4.14,
+# docs/designs/v4.14-locked-install.md): the build backend at pyproject.toml's [build-system] range, the package its
+# editable build imports, and pip itself, so the installer is pinned and hash-checked like everything else.
+# Do not edit the locks by hand: run scripts/lock.sh.
+hatchling>=1.26,<2
+editables
+pip

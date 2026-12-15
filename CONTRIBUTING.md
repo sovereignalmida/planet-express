@@ -4,11 +4,19 @@
 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -e ".[dev]"
+scripts/install_deps.sh venv/bin/python requirements-dev.lock
 ```
 
-This installs the checkout itself, editable, with the `dev` extra from `pyproject.toml`: the runtime dependencies plus the
-setup wizard's, `ruff` and `pytest-xdist`. It also puts the `pe-*` commands in `venv/bin`. Editable is the only supported
+This installs exactly the versions `requirements-dev.lock` names, hash-checked: the runtime dependencies at the same pins
+every host runs (`requirements.lock`), plus the setup wizard's, `ruff` and `pytest-xdist`. Then the checkout itself,
+editable.
+
+**Changing a dependency** (4.14): edit `pyproject.toml` if a floor or a new package is involved, then run
+`scripts/lock.sh` (keeps every pin that still fits), `scripts/lock.sh --upgrade-package NAME` (one package) or
+`scripts/lock.sh --upgrade` (everything); it needs [uv](https://docs.astral.sh/uv/) and prints the version changes for the
+CHANGELOG. Never edit a lock by hand: CI runs `scripts/lock.sh --check`. Re-run `install_deps.sh` afterwards. A weekly CI
+job (`deps-latest.yml`) tries the newest releases of everything and fails visibly if one would break PE; it never
+commits. It also puts the `pe-*` commands in `venv/bin`. Editable is the only supported
 install, because the code reads `templates/`, `static/` and `scripts/` from the checkout. Python 3.11+ is required — the
 codebase uses newer syntax that older interpreters can't parse (see `deploy.sh`'s own preflight
 check).

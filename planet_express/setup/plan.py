@@ -294,8 +294,10 @@ def _build(b: _Builder) -> None:
         # config, and the snapshot tool records an absent config without complaint.
         b.snapshot_id = b.add(
             "state.snapshot", "Snapshot the current state first", a.install_dir,
+            # CASA_VENV_PYTHON (4.14): the service venv, whose package versions the snapshot records before python.env
+            # changes them. On MOS it lives outside the checkout, where the snapshot script would not look for it.
             {"install_dir": a.install_dir, "run_user": a.run_as,
-             "env": {"CASA_CONFIG": p["config"], "CASA_DATA_DIR": p["data"]}},
+             "env": {"CASA_CONFIG": p["config"], "CASA_DATA_DIR": p["data"], "CASA_VENV_PYTHON": f"{p['venv']}/bin/python"}},
             b.text("Takes a snapshot of the current config and state so this install can be rolled back. "
                    "It reads what is there and writes only the snapshot."))
 

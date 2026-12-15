@@ -873,8 +873,11 @@ class StateSnapshot:
 # ----------------------------------------------------------------------------------------------------------
 GET_PIP_URL = "https://raw.githubusercontent.com/pypa/get-pip/af54dfe793b24685f8dc4ebba0630d9f2d77653c/public/get-pip.py"          # an immutable commit, not the moving bootstrap.pypa.io copy
 GET_PIP_SHA256 = "fb24e693bab954209a063d90953621412ccad4a500905a726286e038f508ddf6"
-# Run by the venv's own python: version floor, then each requirement installed and at least the named version, then (4.9)
-# this checkout installed into it, editable, from argv[2]. pip records an editable install's source in the distribution's
+# Run by the venv's own python: version floor, then each requirement installed and at least (>=) or exactly (==) the named
+# version, then (4.9) this checkout installed into it, editable, from argv[2]. Since 4.14 the requirements are
+# requirements.lock's lines: `name==1.2 ; marker \` (a hashed lock's continuation backslash and its `--hash=` lines are
+# skipped). A line with an environment marker counts only where the marker holds, judged with `packaging`, which the
+# lock installs; a venv without it is not yet built (exit 6). pip records an editable install's source in the distribution's
 # direct_url.json (PEP 610): {"url": "file:///...", "dir_info": {"editable": true}}. A venv that has only the dependencies
 # (every install before 4.9) or another checkout's install exits 5.
 _CHECK_ENV = (
@@ -883,13 +886,22 @@ _CHECK_ENV = (
     "from urllib.parse import unquote, urlsplit\n"
     "if sys.version_info < (3, 11): sys.exit(2)\n"
     "def num(v): return tuple(int(x) for x in re.findall(r'\\d+', v.split('+')[0])[:4])\n"
+    "def same(a, b):\n"
+    "    try:\n"
+    "        from packaging.version import Version\n"
+    "        return Version(a) == Version(b)\n"
+    "    except Exception: return num(a) == num(b)\n"
     "for line in json.loads(sys.argv[1]):\n"
-    "    m = re.fullmatch(r'([A-Za-z0-9_.-]+)\\s*(?:(>=|==)\\s*([0-9][^,;\\s]*))?', line)\n"
+    "    m = re.fullmatch(r'([A-Za-z0-9_.-]+)\\s*(?:(>=|==)\\s*([0-9][^,;\\s\\\\]*))?\\s*(?:;\\s*([^\\\\]*?))?\\s*\\\\?', line)\n"
     "    if not m: continue\n"
+    "    if m.group(4):\n"
+    "        try: from packaging.markers import Marker\n"
+    "        except ImportError: sys.exit(6)\n"
+    "        if not Marker(m.group(4)).evaluate(): continue\n"
     "    try: have = metadata.version(m.group(1))\n"
     "    except metadata.PackageNotFoundError: sys.exit(3)\n"
     "    if m.group(2) == '>=' and num(have) < num(m.group(3)): sys.exit(4)\n"
-    "    if m.group(2) == '==' and num(have) != num(m.group(3)): sys.exit(4)\n"
+    "    if m.group(2) == '==' and not same(have, m.group(3)): sys.exit(4)\n"
     "try: dist = metadata.distribution('planet-express')\n"
     "except metadata.PackageNotFoundError: sys.exit(5)\n"
     "try: info = json.loads(dist.read_text('direct_url.json') or '{}')\n"
@@ -907,16 +919,16 @@ _FETCH = ("import hashlib, sys, urllib.request\n"
 class PythonEnv:
     """A virtualenv for the install, built by the service user (as deploy.sh does) with a fixed umask, so the
     dashboard's own account can read what it must run from. It holds this checkout, installed editable with its
-    dependencies (4.9: the units run its console scripts). Setup installs; it does not upgrade, so an environment that
-    already has both is left alone."""
+    dependencies (4.9: the units run its console scripts), exactly as requirements.lock names them (4.14). An environment
+    that already matches the lock is left alone; one that does not is brought to it."""
 
     def _python(self, p) -> str:
         return f"{p['venv_dir']}/bin/python"
 
     def _imports_ok(self, ctx) -> bool:
-        """The venv's own interpreter is new enough, every package in requirements.txt (which mirrors pyproject.toml's
-        dependencies) is installed at (at least) the version it names, and this checkout is installed editable from
-        `install_dir`. Judged by the venv, not by the system python that would build a new one."""
+        """The venv's own interpreter is new enough, every package requirements.lock names for this interpreter is
+        installed at exactly that version (4.14), and this checkout is installed editable from `install_dir`. Judged by
+        the venv, not by the system python that would build a new one."""
         p = ctx.step.params
         if ctx.host.lstat(self._python(p)) is None:
             return False
@@ -925,7 +937,9 @@ class PythonEnv:
         except (HostError, UnicodeDecodeError):
             return False
         lines = [line.split("#")[0].strip() for line in wanted.splitlines()]
-        done = ctx.host.run([self._python(p), "-c", _CHECK_ENV, json.dumps([x for x in lines if x]), p["install_dir"]],
+        # Only the requirement lines: a lock's `--hash=` lines are most of its size, and one argv string has a hard limit.
+        lines = [x for x in lines if x and not x.startswith("-")]
+        done = ctx.host.run([self._python(p), "-c", _CHECK_ENV, json.dumps(lines), p["install_dir"]],
                             as_user=p["run_user"], timeout=60)
         return done.rc == 0
 
@@ -975,13 +989,20 @@ class PythonEnv:
             if installed.rc != 0:
                 raise StepFailure(f"installing pip failed: {self._tail(installed)}", "unknown")
             ctx.log("bootstrapped pip into the virtualenv")
-        # The checkout itself, editable, with its dependencies from pyproject.toml (4.9). pip builds it with hatchling,
-        # fetched the same way as the dependencies; the editable build writes nothing into the checkout.
-        deps = ctx.host.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-e",
-                             p["install_dir"]], as_user=user, cwd=cwd, timeout=900, umask=0o022)
+        # Exactly the versions the lock names, hash-checked, pip and the build backend included (4.14,
+        # docs/designs/v4.14-locked-install.md); then the checkout itself, editable (4.9), built from that backend with no
+        # network. The same two commands as scripts/install_deps.sh; the editable build writes nothing into the checkout.
+        pip = [python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"]
+        deps = ctx.host.run(pip + ["--require-hashes", "--no-deps", "-r", f"{p['install_dir']}/{p['requirements']}"],
+                            as_user=user, cwd=cwd, timeout=900, umask=0o022)
         if deps.rc != 0:
-            raise StepFailure(f"installing Planet Express and its dependencies failed: {self._tail(deps)}", "unknown")
-        ctx.log("installed Planet Express (editable) and its dependencies")
+            raise StepFailure(f"installing the dependencies from {p['requirements']} failed: {self._tail(deps)}", "unknown")
+        ctx.log(f"installed the dependencies from {p['requirements']}")
+        own = ctx.host.run(pip + ["--no-deps", "--no-build-isolation", "--no-index", "-e", p["install_dir"]],
+                           as_user=user, cwd=cwd, timeout=300, umask=0o022)
+        if own.rc != 0:
+            raise StepFailure(f"installing Planet Express (editable) failed: {self._tail(own)}", "unknown")
+        ctx.log("installed Planet Express (editable)")
         if any("created_venv" in e for e in ctx.prior_evidence()):
             try:
                 ctx.evidence(venv_digest=ctx.host.tree_digest(p["venv_dir"]))    # the proof undo will need

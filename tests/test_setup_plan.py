@@ -416,6 +416,14 @@ def test_an_existing_install_is_snapshotted_first_and_everything_waits_for_it():
     assert "state.snapshot" not in kinds(plan(systemd_report(), answers()))
 
 
+def test_the_snapshot_records_the_service_venv_that_python_env_is_about_to_change():
+    """4.14: the snapshot's venv-freeze.txt is what a rollback to a release before the lock reinstalls, so it must read
+    the venv python.env installs into (on MOS that is outside the checkout; Codex)."""
+    p = live_plan()
+    venv = by_kind(p, "python.env")[0].params["venv_dir"]
+    assert p.steps[0].params["env"]["CASA_VENV_PYTHON"] == f"{venv}/bin/python"
+
+
 def test_the_boot_hook_is_a_merged_block_that_never_exits():
     hook = by_kind(plan(mos_report(), mos_answers()), "boot_hook.install")[0]
     assert hook.params["marker"] == "planetexpress"

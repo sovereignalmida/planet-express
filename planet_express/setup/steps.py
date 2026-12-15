@@ -77,7 +77,7 @@ class PythonEnv(_Params):
     install_dir: AbsPath
     venv_dir: AbsPath
     run_user: Name                  # the environment is built by the service user, as deploy.sh does
-    requirements: str = "requirements.txt"
+    requirements: str = "requirements.lock"     # 4.14: the hashed lock, installed with --require-hashes
     # MOS ships Python without ensurepip, so pip is fetched into the venv from the network.
     bootstrap_pip: bool = False
 

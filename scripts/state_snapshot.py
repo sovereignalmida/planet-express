@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+VENV_PYTHON = REPO / "venv" / "bin" / "python"      # the checkout's venv, as deploy.sh builds it
 # Standard library ONLY, and nothing from this repository: rollback runs this script while the
 # checkout may be an older tag, or from a copy kept outside the clone (Codex review, T23).
 _ACL_XATTR = "system.posix_acl_access"
@@ -69,6 +70,43 @@ def write_snapshot_marker(db_path, now):
     os.replace(temporary, marker)
 
 
+def venv_python():
+    """Whose packages to record: CASA_VENV_PYTHON when set (setup names the service venv; on MOS it is <home>/venv, outside
+    the checkout), else the venv this script runs in (how the runbook and deploy.sh run it), else the checkout's venv/."""
+    named = os.environ.get("CASA_VENV_PYTHON", "")
+    if named:
+        return Path(named)
+    return Path(sys.executable) if sys.prefix != sys.base_prefix else VENV_PYTHON
+
+
+def write_venv_freeze(destination):
+    """The exact package versions the checkout's venv runs, beside the state (4.14): `pip install -r venv-freeze.txt`
+    puts them back when rolling back to a release from before requirements.lock. Best effort: a venv that is not there
+    (setup snapshots before building it) or a pip that fails is reported and leaves the snapshot as it is. Returns the
+    file name, or None."""
+    python = venv_python()
+    if python is None or not python.exists():
+        return None
+    try:
+        done = subprocess.run([str(python), "-m", "pip", "freeze", "--exclude-editable", "--disable-pip-version-check"],
+                              cwd=REPO, capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"state_snapshot: could not record the venv's packages: {exc}", file=sys.stderr)
+        return None
+    if done.returncode != 0:
+        print(f"state_snapshot: could not record the venv's packages: {done.stderr.strip()[-300:]}", file=sys.stderr)
+        return None
+    target = destination / "venv-freeze.txt"
+    try:
+        target.write_text(done.stdout)
+        target.chmod(0o600)
+    except OSError as exc:
+        print(f"state_snapshot: could not record the venv's packages: {exc}", file=sys.stderr)
+        target.unlink(missing_ok=True)
+        return None
+    return target.name
+
+
 def create(label=None):
     suffix = re.sub(r"[^A-Za-z0-9_-]+", "-", label).strip("-") if label else ""
     data, sources = paths()
@@ -113,6 +151,7 @@ def create(label=None):
             manifest["git_describe"] = result.stdout.strip()
         except (OSError, subprocess.SubprocessError):
             pass
+        manifest["venv_freeze"] = write_venv_freeze(destination)
         (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         if manifest["sha256"]["planetexpress.db"] is not None:
             # Last, so a failed snapshot leaves no marker. This is core/store.py's write_snapshot_marker()

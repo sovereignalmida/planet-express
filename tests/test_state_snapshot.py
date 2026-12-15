@@ -41,6 +41,7 @@ def state(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=3, stdout="")  # 3 = service stopped on sysvinit
 
     monkeypatch.setattr(snapshot.subprocess, "run", run)
+    monkeypatch.setattr(snapshot, "venv_python", lambda: None)          # no venv; the venv tests below set their own
     return data, config
 
 
@@ -417,3 +418,86 @@ def test_restore_on_sysvinit_refuses_active_service(state, capsys, monkeypatch):
     # Should refuse because service is active
     assert snapshot.main(["restore", str(directory), "--yes"]) == 1
     assert "stop casa-planetexpress" in capsys.readouterr().err
+
+
+# -- 4.14: the venv's package versions travel with the snapshot ------------------------------------------------------
+
+
+def _venv(tmp_path, monkeypatch, result):
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    monkeypatch.setattr(snapshot, "venv_python", lambda: python)
+    real, seen = snapshot.subprocess.run, []
+
+    def run(command, **kwargs):
+        if command[0] == str(python):
+            seen.append(command)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        return real(command, **kwargs)
+    monkeypatch.setattr(snapshot.subprocess, "run", run)
+    return seen
+
+
+def test_create_records_the_venvs_exact_packages_for_a_rollback_before_the_lock(state, capsys, tmp_path, monkeypatch):
+    seen = _venv(tmp_path, monkeypatch, SimpleNamespace(returncode=0, stdout="flask==3.1.3\nopenai==3.66.0\n", stderr=""))
+    directory = create(capsys, "pre-v4-14-0")
+    assert seen == [[seen[0][0], "-m", "pip", "freeze", "--exclude-editable", "--disable-pip-version-check"]]
+    freeze = directory / "venv-freeze.txt"
+    assert freeze.read_text() == "flask==3.1.3\nopenai==3.66.0\n" and freeze.stat().st_mode & 0o777 == 0o600
+    assert json.loads((directory / "manifest.json").read_text())["venv_freeze"] == "venv-freeze.txt"
+
+
+@pytest.mark.parametrize("result", [SimpleNamespace(returncode=1, stdout="", stderr="No module named pip"),
+                                    subprocess.TimeoutExpired(["pip"], 120), OSError("exec format error")])
+def test_a_venv_that_cannot_be_read_is_reported_and_the_snapshot_still_taken(state, capsys, tmp_path, monkeypatch, result):
+    _venv(tmp_path, monkeypatch, result)
+    assert snapshot.main(["create", "--label", "x"]) == 0
+    out = capsys.readouterr()
+    directory = Path(out.out.strip().splitlines()[-1])
+    assert "could not record the venv's packages" in out.err
+    assert not (directory / "venv-freeze.txt").exists()
+    assert json.loads((directory / "manifest.json").read_text())["venv_freeze"] is None
+
+
+def test_no_venv_yet_records_nothing_and_says_nothing(state, capsys):
+    assert snapshot.main(["create"]) == 0
+    out = capsys.readouterr()
+    directory = Path(out.out.strip().splitlines()[-1])
+    assert out.err == "" and json.loads((directory / "manifest.json").read_text())["venv_freeze"] is None
+
+
+def test_the_freeze_comes_from_the_venv_running_the_script_else_the_checkouts(monkeypatch, tmp_path):
+    monkeypatch.delenv("CASA_VENV_PYTHON", raising=False)
+    monkeypatch.setattr(snapshot.sys, "prefix", "/opt/venv")
+    monkeypatch.setattr(snapshot.sys, "base_prefix", "/usr")
+    monkeypatch.setattr(snapshot.sys, "executable", "/opt/venv/bin/python")
+    assert snapshot.venv_python() == Path("/opt/venv/bin/python")
+    monkeypatch.setattr(snapshot.sys, "prefix", "/usr")
+    assert snapshot.venv_python() == snapshot.VENV_PYTHON == snapshot.REPO / "venv" / "bin" / "python"
+
+
+def test_a_freeze_that_cannot_be_written_leaves_the_snapshot_without_it(state, capsys, tmp_path, monkeypatch):
+    _venv(tmp_path, monkeypatch, SimpleNamespace(returncode=0, stdout="flask==3.1.3\n", stderr=""))
+    real_write = Path.write_text
+
+    def full_disk(self, *args, **kwargs):
+        if self.name == "venv-freeze.txt":
+            raise OSError(28, "No space left on device")
+        return real_write(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "write_text", full_disk)
+    assert snapshot.main(["create"]) == 0
+    out = capsys.readouterr()
+    directory = Path(out.out.strip().splitlines()[-1])
+    assert "No space left on device" in out.err and not (directory / "venv-freeze.txt").exists()
+    assert json.loads((directory / "manifest.json").read_text())["venv_freeze"] is None
+
+
+def test_setup_names_the_service_venv_and_that_wins(monkeypatch):
+    """Setup runs this script with the system python3; on MOS the service venv is <home>/venv, outside the checkout."""
+    monkeypatch.setenv("CASA_VENV_PYTHON", "/mnt/pool/pe/venv/bin/python")
+    monkeypatch.setattr(snapshot.sys, "prefix", "/opt/venv")
+    monkeypatch.setattr(snapshot.sys, "base_prefix", "/usr")
+    assert snapshot.venv_python() == Path("/mnt/pool/pe/venv/bin/python")

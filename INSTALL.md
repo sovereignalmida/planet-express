@@ -81,8 +81,8 @@ bash deploy.sh
 1. **Preflight** — checks `docker`, `docker compose`, and `python3` are present.
 2. **Runtime directories** — creates `state/` and `logs/` under the repo (already
    gitignored).
-3. **Python virtualenv** — creates `venv/` and installs the checkout into it, editable, with its dependencies
-   (`pip install -e .`). That gives the venv the commands the units run: `pe-farnsworth` (Core), `pe-boot` (stacks at
+3. **Python virtualenv** — creates `venv/` and installs exactly the dependency versions `requirements.lock` names,
+   hash-checked, then the checkout itself, editable (`scripts/install_deps.sh venv/bin/python`; since 4.14). That gives the venv the commands the units run: `pe-farnsworth` (Core), `pe-boot` (stacks at
    boot), and `pe-leela`, `pe-bender`, `pe-stackctl`, `pe-zoidberg`, `pe-hermes` for use by hand. `python -m
    planet_express <name>` runs the same commands. Editable is the only supported install: the code reads `templates/`,
    `static/` and `scripts/` from the checkout.
@@ -451,8 +451,8 @@ with the v3 script before the checkout does not. If you skip `deploy.sh` (it tak
 `venv/bin/python scripts/state_snapshot.py create --label pre-v4-marker` from the v4 checkout, with the units stopped,
 before you start them. Otherwise core exits with `SnapshotRequiredError` and the database is left untouched. Keep the
 first snapshot: it is the one a downgrade restores. If you only need to upgrade the code and nothing in `systemd/`,
-`deploy.sh` or the init scripts changed, `git checkout`, `venv/bin/pip install -e .`, the second snapshot and a
-restart are enough.
+`deploy.sh` or the init scripts changed, `git checkout`, `scripts/install_deps.sh venv/bin/python` (4.14 and later; before
+4.14, `venv/bin/pip install -e .`), the second snapshot and a restart are enough.
 
 ### Downgrading from v4 to v3
 
@@ -503,8 +503,15 @@ git checkout <tag>
 bash deploy.sh
 ```
 
-For a code-only upgrade (nothing in `systemd/`, `deploy.sh` or the init scripts changed), `venv/bin/pip install -e .`
-after the checkout replaces `bash deploy.sh`. From 4.9 the units run the venv's `pe-*` commands
+For a code-only upgrade (nothing in `systemd/`, `deploy.sh` or the init scripts changed),
+`scripts/install_deps.sh venv/bin/python` after the checkout replaces `bash deploy.sh`. It installs exactly what that
+release's `requirements.lock` names, hash-checked, and installs nothing when the lock did not change. Then
+`venv/bin/python -m planet_express deps` should say `dependencies: match requirements.lock`; Core logs the same line at
+start-up, as a warning when the venv does not match.
+
+**Dependencies change only in a release (4.14).** `pyproject.toml` says what PE can work with; `requirements.lock` says what
+it runs with, and every host, CI and the dev box install that lock. Upgrading a dependency means a new PE release
+(`scripts/lock.sh --upgrade` or `--upgrade-package NAME`, the full suite, a CHANGELOG entry listing the changes). From 4.9 the units run the venv's `pe-*` commands
 (`ExecStart=.../venv/bin/pe-farnsworth`); units rendered before 4.9 run the old `casa_*.py` names, which keep working
 until v5. Rerun `deploy.sh` to move them to the new commands.
 
@@ -514,7 +521,7 @@ old interpreter and stops working. Rebuild it as the core user, with both units 
 ```bash
 mv venv venv.old
 python3 -m venv venv                      # needs the python3-venv package
-venv/bin/pip install -e .
+scripts/install_deps.sh venv/bin/python   # before 4.14: venv/bin/pip install -e .
 venv/bin/python scripts/web_access.py     # re-applies the dashboard's read access (asks for sudo)
 ```
 
@@ -532,11 +539,14 @@ To roll back, select the snapshot taken before that upgrade:
 sudo systemctl stop casa-dashboard casa-planetexpress
 venv/bin/python scripts/state_snapshot.py restore <snapshot> --yes
 git checkout <old-tag>
-venv/bin/pip install -r requirements.txt
+scripts/install_deps.sh venv/bin/python   # a tag from 4.14 on: its own lock, hash-checked
 sudo systemctl start casa-planetexpress casa-dashboard
 ```
 
-That `pip install -r requirements.txt` is right for the old tag being restored. Units rendered by 4.9 or later keep
+A tag from 4.14 on carries its own `requirements.lock`, so the line above puts back exactly the versions it shipped
+with. A tag before 4.14 has no lock: install the versions the host ran on then, which the snapshot recorded
+(`venv/bin/pip install -r <snapshot>/venv-freeze.txt`, then `venv/bin/pip install -e .`; snapshots from before 4.14 have
+no such file, and `venv/bin/pip install -r requirements.txt` installs that tag's floors instead). Units rendered by 4.9 or later keep
 working on a 4.8.x checkout: the commands they run call functions 4.8.0 already has, and the editable install follows
 whatever the checkout holds. Before 4.8, re-render the units with that tag's `deploy.sh`.
 

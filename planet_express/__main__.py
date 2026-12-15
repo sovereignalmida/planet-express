@@ -27,7 +27,8 @@ def usage() -> str:
     lines = [f"planet-express {__version__}", "", "usage: python -m planet_express <command> [args...]", "",
              "commands (each is also a console script in the venv):"]
     lines += [f"  {name:<11} pe-{name}" for name in COMMANDS]
-    lines += ["", "python -m planet_express <command> --help shows a command's own options."]
+    lines += ["", "python -m planet_express <command> --help shows a command's own options.",
+              "python -m planet_express deps says whether this venv matches requirements.lock."]
     return "\n".join(lines)
 
 
@@ -39,6 +40,17 @@ def main(argv: list[str] | None = None) -> int:
     if args[0] == "--version":
         print(f"planet-express {__version__}")
         return 0
+    if args[0] == "deps":
+        # Not a console script: a check of this venv against the checkout's requirements.lock (4.14).
+        if args[1:] in (["-h"], ["--help"]):
+            print("usage: python -m planet_express deps\n\nSays whether this venv has exactly the versions "
+                  "requirements.lock names; exits 1 when it does not.")
+            return 0
+        if args[1:]:
+            print("planet_express deps: takes no arguments", file=sys.stderr)
+            return 2
+        from planet_express import deps
+        return deps.main()
     name, rest = args[0], args[1:]
     if name not in COMMANDS:
         print(f"planet_express: unknown command {name!r}\n\n{usage()}", file=sys.stderr)

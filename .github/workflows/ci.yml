@@ -35,8 +35,16 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install the project (editable, with the dev extra)
-        run: pip install -e ".[dev]"
+      # 4.14 (docs/designs/v4.14-locked-install.md): exactly the versions a host runs, hash-checked, plus the dev tools
+      # at the same pins; then the checkout, editable, with no network. The newest releases are tried weekly in
+      # deps-latest.yml instead.
+      - name: Install the project from requirements-dev.lock (hashed), editable
+        run: scripts/install_deps.sh python requirements-dev.lock
+
+      - name: The locks are what scripts/lock.sh writes
+        run: |
+          pip install --quiet "uv==0.6.5"
+          scripts/lock.sh --check
 
       # 4.9 (docs/designs/v4.9-packaging.md), criterion 2: the editable install works from outside the checkout.
       - name: Console scripts and python -m from outside the checkout

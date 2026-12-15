@@ -1,0 +1,51 @@
+name: Newest dependencies
+
+# 4.14 (docs/designs/v4.14-locked-install.md §4.5): a weekly early warning, never an upgrade. It resolves the newest
+# release of every dependency (scripts/lock.sh --upgrade) in this run's own copy of the checkout, installs that, and
+# runs ruff and the suite. Nothing is committed: a dependency upgrade is still a PE release (scripts/lock.sh --upgrade,
+# the suite, the CHANGELOG). A red run means a new upstream release would break PE; a green run with changes means a
+# refresh is safe to ship. The job summary lists the version changes.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"        # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  newest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Resolve the newest of everything
+        shell: bash        # -eo pipefail: a failed resolve must fail the step, not hide behind tee
+        run: |
+          pip install --quiet "uv==0.6.5"
+          {
+            echo "### Newest dependencies against the committed lock (Python ${{ matrix.python-version }})"
+            echo
+            scripts/lock.sh --upgrade
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install them (hashed), editable
+        run: scripts/install_deps.sh python requirements-dev.lock
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Test (pytest)
+        env:
+          CASA_CONFIG: ${{ github.workspace }}/config.example.yaml
+        run: pytest -n auto

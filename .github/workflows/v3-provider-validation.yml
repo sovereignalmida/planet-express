@@ -23,9 +23,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: scripts/install_deps.sh python requirements-dev.lock
 
       - name: Run tests (provider=${{ matrix.provider }})
         env:
@@ -62,9 +60,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: scripts/install_deps.sh python requirements-dev.lock
 
       - name: Test HostControlProvider protocol
         run: |
@@ -100,9 +96,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: scripts/install_deps.sh python requirements-dev.lock
 
       - name: Verify sudo allowlist enforcement
         env:

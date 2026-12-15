@@ -47,7 +47,7 @@ case "$MODE" in
         set -eu
         apt-get update -qq && apt-get install -y -qq sudo passwd iproute2 systemd >/dev/null
         cp -a /src /work && cd /work
-        pip install -q -e ".[dev]"
+        scripts/install_deps.sh python requirements-dev.lock
         python -m pytest '"$TESTS"' -v -p no:cacheprovider "$@"
       ' sh "$@"
     ;;
