@@ -603,9 +603,14 @@ def run_diagnostic(command: str) -> tuple[int, str, str]:
     blocklist that used to back it up — plus the sudo scope check. Raises SafetyError (never runs
     the command) if either fails; callers decide how to surface that to the model.
     """
-    _check_readonly_diagnostic(command)
-    _check_sudo_allowlist(command)
-    argv = shlex.split(command)
+    try:
+        _check_readonly_diagnostic(command)
+        _check_sudo_allowlist(command)
+        argv = shlex.split(command)
+    except ValueError as e:
+        # An unbalanced quote ("No closing quotation") is a command that cannot be read, so it is refused like any other:
+        # the model sees why and can fix it. Before 5.2.1 the ValueError escaped and ended the whole pre-check.
+        raise DiagnosticNotAllowed(f"Diagnostic command could not be parsed ({e}): '{command}'") from None
     if not argv:
         raise DiagnosticNotAllowed("Diagnostic command must not be empty")
     exit_code, stdout, stderr = run_argv(argv, timeout=COMMAND_TIMEOUT_SECONDS)

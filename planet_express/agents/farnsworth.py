@@ -871,6 +871,37 @@ class PipelineState:
         # the fixed service to settle). Requests arriving in that window join it instead of starting another. Expires,
         # so a worker that died before claiming can never stop re-scans for good.
         self._rescan_pending_since: float | None = None
+        # 5.2.1: a full scan that caught a container inside its healthcheck's start-up grace looks again once that has had
+        # time to finish, instead of leaving "starting" on screen until the next 6-hourly scan. One timer at a time, and at
+        # most STARTING_RECHECK_LIMIT in a row: a scan that sees nothing starting resets the count.
+        self._starting_timer: threading.Timer | None = None
+        self._starting_rechecks = 0
+        self._make_timer: Callable[..., threading.Timer] = threading.Timer
+
+    STARTING_RECHECK_SECONDS = 120.0
+    STARTING_RECHECK_LIMIT = 5
+
+    def recheck_starting(self, starting: list[str]) -> None:
+        """Called after every full scan with the local containers it saw still starting (inside their grace). Arms one
+        delayed re-scan; never more than one pending, never more than STARTING_RECHECK_LIMIT in a row."""
+        with self._lock:
+            if not starting:
+                self._starting_rechecks = 0
+                return
+            if self._starting_timer is not None or self._starting_rechecks >= self.STARTING_RECHECK_LIMIT:
+                return
+            self._starting_rechecks += 1
+            words = ", ".join(starting[:3]) + (f" +{len(starting) - 3}" if len(starting) > 3 else "")
+            timer = self._make_timer(self.STARTING_RECHECK_SECONDS, self._starting_due, args=(words,))
+            timer.daemon = True
+            self._starting_timer = timer
+        log.info(f"{words} still starting: looking again in {int(self.STARTING_RECHECK_SECONDS)}s")
+        timer.start()
+
+    def _starting_due(self, words: str) -> None:
+        with self._lock:
+            self._starting_timer = None
+        self.request_rescan(f"{words} was still starting")
 
     @property
     def state(self) -> str:
@@ -1611,6 +1642,10 @@ def run_pipeline(
         config.ensure_dirs()
         config.STATE_MONITOR.write_text(monitor.model_dump_json(indent=2))
         _start_icon_warm(monitor.containers)
+        if mode == "full":
+            # Inside its grace a starting container is not a problem, only not known yet: look again soon (5.2.1). One
+            # past its grace carries an issue and is reported as failing, so it does not re-arm this.
+            state.recheck_starting([c.name for c in monitor.containers if c.health == "starting" and not c.issue])
 
         if mode == "full" and incident_store is not None:
             try:

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-16
+
+### Fixed
+- **A container still starting no longer shows as "not healthy" for six hours.** A full scan that caught a container
+  inside its healthcheck's start-up grace now looks again two minutes later (one re-check at a time, at most five in a
+  row), instead of leaving the reading on screen until the next 6-hourly scan. Seen live: Tube Archivist, restarted 14
+  seconds before a scan, sat on NEEDS YOU as "media: ta not healthy" while answering on the LAN.
+- **No "stack is unknown" incident for a starting member.** A stack whose only unknown member is a container still
+  starting opens no incident. A container still starting past its grace is reported as failing, as before.
+- **NEEDS YOU skips a stack whose only trouble is a member still starting.** The stack tile still says "starting".
+- **The diagnostic pre-check no longer stops at a command it cannot read.** An unbalanced quote ("No closing quotation")
+  is refused like any other disallowed diagnostic, and the model can try again; before, it ended the pre-check.
+
 ## [5.2.0] - 2026-12-16
 
 5.2 makes PE act on what it has learned (docs/designs/v5.2-known-repairs.md), NFS first. About 60 "Stale file handle"

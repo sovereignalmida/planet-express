@@ -1675,6 +1675,11 @@ def summarize_faults(ctx: dict, hosts: list[dict] | None, *, incidents=None, own
     for t in ctx.get("stack_tiles") or []:
         if t["level"] not in ("crit", "warn"):
             continue
+        bad = [m for m in t.get("members") or [] if m.get("level") in ("crit", "warn")]
+        if bad and all(m.get("word") == "starting" for m in bad):
+            # 5.2.1: still starting is not wrong yet. The tile says "starting"; Core looks again once the healthcheck has
+            # had time, and a container still starting past its grace comes back here as a failing container incident.
+            continue
         for m in t.get("members") or []:
             if t.get("remote") and t.get("ssh") and m.get("name"):
                 covered.add(f"{t['ssh']}/{m['name']}")

@@ -62,6 +62,13 @@ def _observation(kind, resource, condition, severity, summary, details=None):
     )
 
 
+def _starting(state: str) -> bool:
+    """'running(starting)', or several components where none is worse than starting."""
+    parts = [part.strip().lower() for part in state.split(",")]
+    return (any(part == "running(starting)" for part in parts)
+            and all(part in ("running", "running(healthy)", "running(starting)") for part in parts))
+
+
 def observations_from_snapshot(monitor: MonitorSnapshot) -> list[Observation]:
     """One observation per thing a full scan judged. Read from the typed scan: each value and default below is the one the
     dict reader before 4.6 got from the saved form (docs/designs/v4.6-typed-consumers.md, golden-parity tested)."""
@@ -122,9 +129,13 @@ def observations_from_snapshot(monitor: MonitorSnapshot) -> list[Observation]:
         stack = item.stack
         if not stack:
             continue
-        has_unknown = item.status == "unknown" or any(value.status == "unknown" for value in item.services.values())
+        unknown = [value for value in item.services.values() if value.status == "unknown"]
+        has_unknown = item.status == "unknown" or bool(unknown)
+        # 5.2.1: a member whose healthcheck is still starting is not known yet, which is not a problem: the stack opens no
+        # incident for it (the container's own observation turns failing once its grace has run out).
+        starting_only = item.status != "unknown" and bool(unknown) and all(_starting(value.state) for value in unknown)
         if has_unknown:
-            condition, severity = "unknown", item.alert or "MEDIUM"
+            condition, severity = "unknown", item.alert or (None if starting_only else "MEDIUM")
         elif item.alert:
             condition, severity = "failing", item.alert
         else:
