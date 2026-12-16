@@ -92,6 +92,17 @@ host_control_provider: systemd
 #   cooldown_seconds: 1800
 #   max_attempts_per_day: 3
 
+# Known repairs (5.2). A container whose NFS folder reads "Stale file handle" is restarted
+# and the folder read again, unattended, within the autonomy cooldown and daily cap above.
+# PE reads the folders every probe_minutes between scans (0 = only at the full scan).
+# restart_only: containers whose app path is fixed, so PE does not offer to mount the
+# share root for them (the restart repair still runs).
+# incidents:
+#   auto_repair:
+#     nfs_stale: true
+#     probe_minutes: 5
+#     restart_only: []
+
 # Launch links (v2.2). The dashboard builds these from the Traefik routes it already
 # reads, so most services need nothing here. This list is for the ones whose route
 # cannot be turned into a URL honestly.

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-15
+
+5.2 makes PE act on what it has learned (docs/designs/v5.2-known-repairs.md), NFS first. About 60 "Stale file handle"
+incidents since September, a cause and a fix PE had already learned in two missions, and no repair ever proposed.
+
+### Added
+- **Known repair for stale NFS folders, unattended.** Core reads every container's NFS folders every 5 minutes. A container
+  whose folder reads "Stale file handle" is restarted and the folder read again, as a typed runbook: a third automatic
+  exception (origin `repair`, exactly a Compose restart then the new `check.nfs_path` read of the same container; local
+  only; never a network-guarded service; the autonomy cooldown and daily cap per container). A repair that worked resolves
+  its incidents at once, goes in the Record and says so on Telegram. Config: `incidents.auto_repair` (`nfs_stale`,
+  `probe_minutes`, `restart_only`).
+- **NEEDS YOU lists only what the repair did not fix** (or what its limits stopped), with **Mount the share root**: the
+  Console opens with the request written (bind the share root, change the app's paths, check the folders), for you to
+  read and send. Not offered for a container in `restart_only`.
+- **The incident page knows the kind:** "Known repair: restart the container, then read its NFS folders again. PE does it
+  on its own within minutes. Restarted 4 times in 30 days; every time it worked."
+- **Lessons by kind.** A memory card can be scoped `incident:<kind>`; a mission gets the cards for its incident's kind and
+  for the kinds its goal names. PE proposes the NFS lesson as a memory candidate, for you to confirm in Memory.
+- One registry of known first moves per incident kind (`application/known_repairs.py`): the next kind is an entry.
+
+### Changed
+- **An incident on NEEDS YOU says whether it is still happening:** "High incident · last seen 4 min ago · first seen 84
+  days ago".
+- **A container's unreadable folders are one item:** "CASA_ABS cannot read /podcasts, /audiobooks" with the reason once.
+
 ## [5.1.0] - 2026-12-15
 
 5.1 makes Overview the bridge (docs/designs/v5.1-overview-bridge.md): what needs you first, with its action where you

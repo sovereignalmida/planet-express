@@ -273,6 +273,23 @@ def test_a_down_route_on_another_host_links_to_that_hosts_drawer():
     assert zones["zones"][0]["items"][0]["detail"] == "/#drawer=host:lab%20box"
 
 
+# ── 5.1.1: what an incident says ────────────────────────────────────────────────────────────────────────────────────────────
+def test_a_containers_unreadable_folders_are_one_item_that_says_it_is_still_happening():
+    def mount(resource, first, sev="HIGH"):
+        return {"kind": "nfs_mount", "resource": resource, "severity": sev, "status": "open", "first_seen": first,
+                "last_seen": NOW - 240, "summary": f"stat: can't stat '{resource.partition(':')[2]}': Stale file handle"}
+    incidents = [mount("CASA_ABS:/podcasts", NOW - 84 * 86400), mount("CASA_ABS:/audiobooks", NOW - 20 * 86400),
+                 mount("CASA_PINEPODS:/opt/pinepods/downloads", NOW - 84 * 86400),
+                 {"kind": "vpn_port_forwarding", "resource": "gluetun", "severity": "MEDIUM", "summary": "No port",
+                  "first_seen": NOW - 3600, "last_seen": NOW - 240}]
+    items = _faults(incidents=incidents)
+    titles = [i["title"] for i in items]
+    assert titles == ["CASA_ABS cannot read /podcasts, /audiobooks", "CASA_PINEPODS cannot read /opt/pinepods/downloads",
+                      "No port"]
+    assert items[0]["why"] == "Stale file handle · High incident · last seen 4 min ago · first seen 84 days ago"
+    assert items[2]["why"] == "Medium incident · last seen 4 min ago · first seen 1 h ago"
+
+
 # ── the base rules, enforced ─────────────────────────────────────────────────────────────────────────────────────────────────
 def test_the_design_check_refuses_small_text_and_weak_label_inks(monkeypatch, tmp_path):
     import sys

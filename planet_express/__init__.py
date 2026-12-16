@@ -2,4 +2,4 @@
 from its checkout (docs/designs/v4.9-packaging.md)."""
 
 # The one version number: pyproject.toml reads it (hatch), and the code reads it without an install. Bumped with CHANGELOG.md.
-__version__ = "5.1.0"
+__version__ = "5.2.0"

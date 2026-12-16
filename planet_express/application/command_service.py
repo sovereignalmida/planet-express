@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from planet_express.agents import bender
+from planet_express.application import known_repairs
 from planet_express.core import config
 from planet_express.core.incidents import scan_id
 from planet_express.core.redact import redact
@@ -556,6 +557,28 @@ class CommandService:
             "artifacts": {},
         })
 
+    def build_nfs_repair(self, container: str, paths: list[str], *,
+                         timeout: float = actions.DOCKER_TIMEOUT_SECONDS) -> runbooks.Runbook:
+        """5.2 known repairs: the one runbook origin `repair` may run (`policy.REPAIR_SHAPE`). The container's Compose restart,
+        then a read of its stale NFS folders, both bound to the same live container. Raises TargetError / TargetTimeout."""
+        deadline = time.monotonic() + timeout
+        identity = self._compose_identities([container], timeout=self._remaining(deadline)).get(container)
+        if identity is None:
+            raise actions.TargetError(f"{container} is not a Compose service PE can restart")
+        target = self._resolve_for_action(actions.RESTART_SERVICE, *identity, timeout=self._remaining(deadline))
+        if target.container != container:
+            raise actions.TargetError("the resolved container is not the one whose folders went stale")
+        binding = self._binder.service(target, timeout=self._remaining(deadline))
+        return runbooks.Runbook.model_validate({
+            "title": f"Restart {container}: its NFS folders went stale"[:200],
+            "steps": [
+                {"type": "service.restart", "params": {"stack": target.stack, "service": target.service}, "binding": binding},
+                {"type": "check.nfs_path", "params": {"paths": sorted(set(paths))[:known_repairs.MAX_PATHS]},
+                 "binding": binding},
+            ],
+            "artifacts": {},
+        })
+
     def _resolve_for_action(
         self, action: str, stack: str, service: str | None, *, timeout: float,
         approved_target: dict | None = None,
@@ -653,6 +676,9 @@ class CommandService:
             elif row["kind"] == "remote_container":
                 # Another host (multi-host level 3): a typed restart, approved on a card, like a local one.
                 hint = self._remote_incident_hint(row, item, proposals)
+            elif known_repairs.applies(row):
+                # 5.2: PE knows the first move for this kind, and says what it did with it (the last 30 days).
+                hint = known_repairs.incident_hint(row, self._store)
             elif row["kind"] != "container_health":
                 hint = {"agent": "Amy", "state": "no_typed_remediation",
                         "message": "No typed remediation is registered for this incident."}
@@ -1312,11 +1338,11 @@ class CommandService:
         self, runbook: runbooks.Runbook, *, origin: str, target_key: str,
         operator: str | None = None,
     ) -> AutomaticResult:
-        """Run a runbook with no card, synchronously, for the two documented exceptions to D31.
+        """Run a runbook with no card, synchronously, for the three documented exceptions to D31.
 
         `policy.decide_runbook` is the gate: it grants `automatic` only for a server-assigned origin
-        paired with its own step type (`zoidberg`/`update.canary`, `system`/`prune.safe`), so
-        nothing else can reach this path. The caller owns the mutation lock, as it does today.
+        paired with its own step type (`zoidberg`/`update.canary`, `system`/`prune.safe`, and 5.2's
+        `repair`/`policy.REPAIR_SHAPE`), so nothing else can reach this path. The caller owns the mutation lock, as it does today.
         """
         decision = policy.decide_runbook(runbook, origin)
         if not decision.allowed or not decision.automatic:

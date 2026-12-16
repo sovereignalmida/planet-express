@@ -1059,11 +1059,11 @@ def build_core_handlers(
 
     def needs_build():
         """NEEDS YOU, the one rule (4.2, docs/designs/missions-memory.md §5): plans waiting for approval, canary rollback windows held
-        for a human, missions and Console conversations waiting on the operator, and (5.1) memory candidates to review. The NEEDS YOU badge, its page and the Overview
+        for a human, missions and Console conversations waiting on the operator, (5.1) memory candidates to review, and (5.2) known repairs that did not fix it. The NEEDS YOU badge, its page and the Overview
         all read this; the Console's rail groups by the same grouping. `count` is None when a part could not be read: unknown,
         never zero."""
         out: dict[str, Any] = {"plans": None, "held_windows": None, "unknown_steps": 0, "missions": [], "missions_readable": True,
-                               "truncated": False, "memory_candidates": 0}
+                               "truncated": False, "memory_candidates": 0, "repairs": []}
         try:
             out["plans"] = len(store.list_pending())
         except Exception:  # one unreadable part leaves the others standing
@@ -1095,9 +1095,17 @@ def build_core_handlers(
             except Exception:
                 out["memory_candidates"] = None
                 log.warning("NEEDS YOU: memory candidates unreadable", exc_info=True)
+        try:
+            # 5.2: a known repair that did not fix it (or that its limits stopped). A repair that worked is in the Record, not here.
+            from planet_express.application.known_repairs import failed_repairs
+            out["repairs"] = failed_repairs(store)
+        except Exception:
+            out["repairs"] = None
+            log.warning("NEEDS YOU: repairs unreadable", exc_info=True)
         # Missions that could not be read leave out only themselves (the page says so); unknown plans or windows make the count unknown.
         parts = (out["plans"], out["held_windows"], out["unknown_steps"], out["memory_candidates"])
-        out["count"] = None if None in parts else sum(parts) + len(out["missions"])
+        repairs = out["repairs"]
+        out["count"] = None if None in parts or repairs is None else sum(parts) + len(out["missions"]) + len(repairs)
         return out
 
     from planet_express.application.record import RecordCache

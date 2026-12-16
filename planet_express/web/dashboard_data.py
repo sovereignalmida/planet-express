@@ -1646,11 +1646,25 @@ def _trouble_words(t: dict) -> str:
     return f"{t['name']}{where}: {names} {'down' if t['level'] == 'crit' else 'not healthy'}"
 
 
+def _incident_when(sev: str, group: list[dict], now) -> str:
+    """'High incident · last seen 4 min ago · first seen 84 days ago': last seen says whether it is still happening."""
+    last = max((i.get("last_seen") for i in group if isinstance(i.get("last_seen"), (int, float))), default=None)
+    first = min((i.get("first_seen") for i in group if isinstance(i.get("first_seen"), (int, float))), default=None)
+    if first is None:
+        first = next((i.get("first_seen") for i in group if i.get("first_seen")), None)
+    parts = [f"{sev.title() or 'Open'} incident"]
+    if last is not None and ago(last, now):
+        parts.append(f"last seen {ago(last, now)}")
+    if ago(first, now):
+        parts.append(f"first seen {ago(first, now)}")
+    return " · ".join(parts)
+
+
 INCIDENTS_UNREAD = object()      # Core was asked for the open incidents and did not answer: said, never read as "none"
 
 
 def summarize_faults(ctx: dict, hosts: list[dict] | None, *, incidents=None, owners: dict | None = None,
-                     now: float | None = None) -> list[dict]:
+                     now: float | None = None, repairs=None) -> list[dict]:
     """What is wrong right now, from what the dashboard already read: stacks with a member down or degraded, hosts not
     reporting, routers down, open incidents. Each item says what, why in one line, and where to act. Crit first.
     An incident about a container or host already listed here is not listed twice (review); `INCIDENTS_UNREAD` adds
@@ -1708,14 +1722,34 @@ def summarize_faults(ctx: dict, hosts: list[dict] | None, *, incidents=None, own
                       "why": "Core did not answer; anything open is not counted here.",
                       "href": "/missions/needs-you#incident-panel", "action": "Show incidents"})
         incidents = None
+    mounts: dict[str, list[dict]] = {}          # 5.1.1: one item per container for its unreadable folders, not one per folder
+    # A failed repair is the item for the folders it tried; any other folder of that container is still its own fault (review).
+    repaired = {f"{r.get('container')}:{p}" for r in repairs or [] if isinstance(r, dict) for p in r.get("paths") or []}
     for inc in incidents or []:
         if not isinstance(inc, dict) or inc.get("status", "open") != "open":
             continue
         if inc.get("kind") in ("container_health", "remote_container", "remote_host") and inc.get("resource") in covered:
             continue
+        container, sep, _path = str(inc.get("resource") or "").partition(":")
+        if inc.get("kind") == "nfs_mount" and sep and inc.get("resource") in repaired:
+            continue                     # 5.2: its failed repair is the item, with what PE tried
+        if inc.get("kind") == "nfs_mount" and sep and container:
+            mounts.setdefault(container, []).append(inc)
+            continue
         sev = str(inc.get("severity") or "").upper()
         items.append({"kind": "incident", "level": "crit" if sev in ("CRITICAL", "HIGH") else "warn",
                       "title": str(inc.get("summary") or inc.get("resource") or "An open incident")[:200],
-                      "why": f"{sev.title() or 'Open'} incident · first seen {ago(inc.get('first_seen'), now)}".strip(),
+                      "why": _incident_when(sev, [inc], now),
+                      "href": "/missions/needs-you#incident-panel", "action": "Open incident"})
+    for container, group in mounts.items():
+        sevs = [str(i.get("severity") or "").upper() for i in group]
+        sev = next((x for x in ("CRITICAL", "HIGH", "MEDIUM", "LOW") if x in sevs), "")
+        paths = [str(i["resource"]).partition(":")[2] for i in group]
+        # "stat: can't stat '/podcasts': Stale file handle" -> "Stale file handle", said once when every folder says it
+        reasons = {str(i.get("summary") or "").rsplit(": ", 1)[-1] for i in group}
+        reason = reasons.pop() if len(reasons) == 1 else "cannot be read"
+        items.append({"kind": "incident", "level": "crit" if sev in ("CRITICAL", "HIGH") else "warn",
+                      "title": f"{container} cannot read {', '.join(paths[:3])}" + (f" +{len(paths) - 3}" if len(paths) > 3 else ""),
+                      "why": f"{reason} · " + _incident_when(sev, group, now),
                       "href": "/missions/needs-you#incident-panel", "action": "Open incident"})
     return sorted(items, key=lambda i: 0 if i["level"] == "crit" else 1)

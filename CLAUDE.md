@@ -39,7 +39,8 @@ What a second reviewer should attend to, v3 and v4 together:
 - **v3 surface that stays:** the step catalogue (`planet_express/execution/runbook.py`), the sudo
   scope (`_check_sudo_allowlist()`), policy and limits (`planet_express/execution/policy.py`),
   `compose.write` (`planet_express/execution/compose_files.py`) and the unattended-origin list
-  (only `zoidberg`/`update.canary` and `system`/`prune.safe`).
+  (only `zoidberg`/`update.canary`, `system`/`prune.safe` and, since 5.2, `repair`/`policy.REPAIR_SHAPE`: a container's
+  restart then `check.nfs_path` on the same container, `application/known_repairs.py`).
 - **Host-mutation lock and network-guard exceptions (v3, still load-bearing):** the `PipelineState`
   lock in `planet_express/agents/farnsworth.py` (formerly `casa_farnsworth.py`; it serialises every mutation against every scan, and now fires the
   quiet re-scan from `end_mutation`/`transition`), and the AdGuard exception to the network guard

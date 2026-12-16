@@ -883,6 +883,32 @@ class Store:
             )
             return True
 
+    def resolve_repaired_incidents(self, kind: str, resources: list[str], execution_id: str, *,
+                                   timeout: float = 5) -> list[str]:
+        """5.2 known repairs: a repair whose own check passed resolves the open incidents it fixed at once, rather than at the
+        next full scan. The event names the run that fixed it; a resource that fails again is reopened by the next scan."""
+        now = self._clock()
+        resolved = []
+        with self._write(timeout=timeout) as conn:
+            for resource in resources:
+                row = conn.execute("SELECT id, last_observed_scan_id FROM incidents WHERE kind=? AND resource=? "
+                                   "AND status='open'", (kind, resource)).fetchone()
+                if row is None:
+                    continue
+                conn.execute("UPDATE incidents SET status='resolved', resolved_at=? WHERE id=?", (now, row["id"]))
+                conn.execute(
+                    "INSERT INTO incident_events (incident_id, scan_id, ts, kind, payload) VALUES (?, ?, ?, 'resolved', ?)",
+                    (row["id"], row["last_observed_scan_id"], now,
+                     json.dumps({"repaired_by": execution_id}, sort_keys=True)))
+                resolved.append(row["id"])
+        return resolved
+
+    def recent_events(self, kind: str, since: float, *, timeout: float = 5) -> list[dict]:
+        """Events of one kind since `since`, oldest first, payload decoded."""
+        with self._connect(timeout=timeout) as conn:
+            rows = conn.execute("SELECT * FROM events WHERE kind=? AND ts>=? ORDER BY id", (kind, since)).fetchall()
+        return [dict(r) | {"payload": json.loads(r["payload"])} for r in rows]
+
     def latest_incident_reconciliation(self, *, timeout: float = 5) -> dict | None:
         with self._connect(timeout=timeout) as conn:
             row = conn.execute(

@@ -41,6 +41,8 @@ UP_STEP_TYPES = frozenset({"stack.up", "stack.up_all"})
 
 REASON_LIMIT = 300
 LOG_CAPTURE_BYTES = 1024 * 1024
+NFS_CHECK_RETRY_SECONDS = 5
+NFS_CHECK_BUDGET_SECONDS = 90
 QBIT_CONFIG = "/config/qBittorrent/qBittorrent.conf"
 _NO_LIMIT = 10**9
 # Canary timings: the watch and the grace window Zoidberg has used since the feature shipped.
@@ -255,6 +257,7 @@ class RunbookEngine:
             "service.stop": self._service_start_stop,
             "wait": self._wait,
             "check.container": self._check_container,
+            "check.nfs_path": self._check_nfs_path,
             "check.log_since_start": self._check_log,
             "read.qbittorrent_session_port": self._read_qbit_port,
             "unit.action": self._unit_action,
@@ -455,6 +458,31 @@ class RunbookEngine:
         }[expect]
         detail = f"{container}: status={reading.status}, health={reading.health}"
         return StepOutcome("passed" if ok else "failed", "not_applied", detail)
+
+    def _check_nfs_path(self, execution_id, step, params, dispatch) -> StepOutcome:
+        """5.2: each NFS-backed folder reads inside the container (`stat`, bounded inside and out, as the scan's probe). A
+        restarted app may take a few seconds to settle, so each folder gets three tries, five seconds apart."""
+        container, refused = self._bound_container(step)
+        if refused:
+            return refused
+        bad = []
+        # Bounded as a whole, since it runs under the host lock (review): a folder that times out means the server is not
+        # answering, so the check stops there; and it never runs past NFS_CHECK_BUDGET_SECONDS.
+        started = time.monotonic()
+        for path in params["paths"]:
+            for attempt in range(3):
+                rc, out, err = bender.run_argv(["docker", "exec", container, "timeout", "8", "stat", path], timeout=10)
+                if rc == 0 or rc == 124 or time.monotonic() - started > NFS_CHECK_BUDGET_SECONDS:
+                    break
+                if attempt < 2:
+                    time.sleep(NFS_CHECK_RETRY_SECONDS)
+            if rc != 0:
+                bad.append(f"{path}: {_clip(err or out or f'exit {rc}')}" + (" (timed out)" if rc == 124 else ""))
+                if rc == 124 or time.monotonic() - started > NFS_CHECK_BUDGET_SECONDS:
+                    break
+        if bad:
+            return StepOutcome("failed", "not_applied", f"{container} still cannot read " + "; ".join(bad))
+        return StepOutcome("passed", "not_applied", f"{container} reads " + ", ".join(params["paths"]))
 
     def _check_log(self, execution_id, step, params, dispatch) -> StepOutcome:
         container, refused = self._bound_container(step)

@@ -861,6 +861,23 @@ class MissionsConfig(BaseModel):
         return self
 
 
+class AutoRepairConfig(BaseModel):
+    """5.2 known repairs (docs/designs/v5.2-known-repairs.md)."""
+    model_config = ConfigDict(extra="forbid")
+    # A container whose NFS folder reads "Stale file handle" is restarted and the folder read again, unattended. On by
+    # default (operator, 2026-12-15). The autonomy cooldown and daily cap apply per container.
+    nfs_stale: bool = True
+    # How often Core reads the containers' NFS folders between scans. 0 = only at the full scan.
+    probe_minutes: int = Field(default=5, ge=0, le=1440)
+    # Containers whose app path is fixed, so mounting the share root is not offered (the restart repair still runs).
+    restart_only: list[str] = []
+
+
+class IncidentsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    auto_repair: AutoRepairConfig = AutoRepairConfig()
+
+
 class PlanetExpressConfig(BaseModel):
     # extra="forbid": a misspelled key (e.g. "forbidden_stack") must be a hard error, not
     # silently ignored — pydantic's default would otherwise drop it and fall back to the
@@ -921,6 +938,7 @@ class PlanetExpressConfig(BaseModel):
     # dispatch when only one provider existed; this is that deferred decision.
     host_control_provider: Literal["systemd", "mos"] = "systemd"
     missions: MissionsConfig = MissionsConfig()
+    incidents: IncidentsConfig = IncidentsConfig()
 
     @field_validator("backup_jobs")
     @classmethod

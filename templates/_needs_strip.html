@@ -25,7 +25,7 @@
       {% if on_overview %}<a class="pe-needs-more" href="/missions/needs-you">Incidents and hull diagnostics ›</a>{% endif %}
     </div>
     {# Calm only when nothing at all is listed below: not an unreadable list, nor an open rollback window (review). #}
-    {% if b.count == 0 and b.waiting is not none and b.unknown_steps is not none and not b.rollback_candidates %}
+    {% if b.count == 0 and b.waiting is not none and b.unknown_steps is not none and not b.rollback_candidates and b.repairs is not none and not b.repairs %}
     <p class="pe-needs-calm"><span class="led-dot status-ok"></span>Nothing needs you. {{ b.numbers.hosts.words }}; {{ b.numbers.containers.words | lower }}.</p>
     {% elif b.decisions is none %}
     <p class="pe-needs-calm warn">Core did not answer, so the decisions waiting on you are unknown. The faults below are from the last scan.</p>
@@ -67,6 +67,22 @@
       <a class="pe-needs-act" href="/memory">Review</a>
     </li>
     {% endif %}
+
+    {# 5.2 known repairs: only what PE's own repair did not fix, or what its limits stopped. A repair that worked is in the Record. #}
+    {% if b.repairs is none %}
+    <li class="pe-needs-item warn"><span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>PE's repairs could not be read</strong><span>Core did not answer; they are not zero.</span></div></li>
+    {% endif %}
+    {% for r in b.repairs or [] %}
+    <li class="pe-needs-item crit" data-needs-kind="repair">
+      <span class="pe-needs-led"></span>
+      <div class="pe-needs-text"><strong>{{ r.container }} cannot read {{ r.paths | join(', ') }}</strong>
+        <span>{% if r.outcome == 'refused' %}PE did not restart it: {{ r.reason }}.{% else %}PE restarted it and it still cannot: {{ r.reason }}.{% endif %}
+          {% if r.fix_href %} Mounting the share root stops it for good.{% else %} Its app path is fixed, so restarting is the repair.{% endif %}
+          {% if r.execution_id %}<a href="/executions/{{ r.execution_id }}">run</a>{% endif %}</span></div>
+      {% if r.fix_href %}<a class="pe-needs-act" href="{{ r.fix_href }}">Mount the share root</a>{% endif %}
+    </li>
+    {% endfor %}
 
     {# 4.13.1: a change on another host whose outcome PE could not read. It never guesses; what it cannot settle waits here. #}
     {% if b.unknown_steps is none %}

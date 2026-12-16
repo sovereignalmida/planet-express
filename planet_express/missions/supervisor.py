@@ -33,6 +33,7 @@ import logging
 import os
 import secrets
 import shutil
+import sqlite3
 import stat
 import threading
 import time
@@ -247,8 +248,20 @@ class _Run:
 def default_memory_cards(store: Store, mission: Mission) -> list[Card]:
     grant = mission.grant()
     tags = [f"stack:{s}" for s in grant.scope.stacks] + [f"service:{s}" for s in grant.scope.services]
+    # 5.2: a lesson scoped to an incident kind (`incident:nfs_mount`) reaches every mission about that kind, not only the stack
+    # where it was learned: the mission's own incident, and the kinds its goal names.
+    from planet_express.application.known_repairs import kinds_in
+    kinds = kinds_in(mission.goal)
     try:
         with store._connect() as conn:
+            if mission.incident_id:
+                try:
+                    row = conn.execute("SELECT kind FROM incidents WHERE id=?", (mission.incident_id,)).fetchone()
+                except sqlite3.Error:            # a missions store without Core's tables: the goal's words still count
+                    row = None
+                if row is not None:
+                    kinds.insert(0, row[0])
+            tags += [f"incident:{kind}" for kind in dict.fromkeys(kinds)]
             return list(retrieve(conn, tags, mission.goal).cards)
     except Exception:  # noqa: BLE001 -- recall is advisory: an unreadable store gives no cards
         return []

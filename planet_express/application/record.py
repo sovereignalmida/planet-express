@@ -51,7 +51,7 @@ def execution_outcome(status: str | None, rolled_back: bool) -> str:
 
 def approval_origin(origin: str | None, via: str | None) -> str:
     o = (origin or via or "").lower()
-    if o in ("zoidberg", "system"):
+    if o in ("zoidberg", "system", "repair"):
         return "automatic"
     if o.startswith("telegram"):
         return "telegram"

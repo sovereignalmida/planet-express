@@ -827,6 +827,8 @@ def owner_words(owner: str | None) -> str | None:
         return "a rollback"
     if head == "incident":
         return "an incident decision"
+    if head == "repair":
+        return f"an NFS repair of {rest.partition(':')[2] or 'a container'}"
     return owner
 
 
@@ -3460,6 +3462,16 @@ def run_bot() -> None:
         target=digest_scheduler_loop, args=(notifier,), daemon=True, name="digest-scheduler"
     )
     digest_sched.start()
+
+    # 5.2 known repairs: a container whose NFS folder went stale is restarted and read again, between scans.
+    if commands is not None:
+        from planet_express.application.known_repairs import NfsRepairer, propose_lesson
+        try:
+            log.info("NFS lesson for Ship's Memory: %s", propose_lesson(store))
+        except Exception:
+            log.warning("Could not propose the NFS lesson to Ship's Memory", exc_info=True)
+        threading.Thread(target=NfsRepairer(state, store, commands, notifier).loop, daemon=True,
+                         name="nfs-repair").start()
 
     # The other Docker hosts (docs/designs/multi-host.md), read over SSH by Core and written to state/hosts.json, and this host's
     # own metrics for its Hosts card (rc14.12): the collector always runs.

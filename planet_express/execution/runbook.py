@@ -94,6 +94,11 @@ class CheckContainerParams(StrictModel):
     expect: Literal["running", "healthy", "stopped"]
 
 
+class CheckNfsPathParams(StrictModel):
+    """5.2 known repairs: the container's NFS-backed bind destinations to read after a restart (`stat` in the container)."""
+    paths: list[AbsolutePath] = Field(min_length=1, max_length=20)
+
+
 class CheckLogParams(StrictModel):
     match: LogMatch
     port: PortNumber | Reference | None = None
@@ -363,6 +368,7 @@ STEP_TYPES: dict[str, StepType] = {
     "wait": StepType(WaitParams, Empty, "R0", "none", {}, {}, "none"),
     "check.container": StepType(CheckContainerParams, ServiceBinding, "R0", "none", {}, {}, "none",
                                 remote_params=RemoteCheckContainerParams, remote_binding=RemoteServiceBinding),
+    "check.nfs_path": StepType(CheckNfsPathParams, ServiceBinding, "R0", "none", {}, {}, "none"),
     "check.log_since_start": StepType(
         CheckLogParams, ServiceBinding, "R0", "none", {}, {"port": PortNumber}, "none",
     ),

@@ -1081,7 +1081,16 @@ def register_console_pages(app, core) -> None:
             if error.code in ("disabled", "unavailable"):
                 return shell("console.html", page="console", state=error.code, status=None, selected=None)
             raise
-        return shell("console.html", page="console", state="ready", status=status, selected=conversation_id)
+        # 5.2: NEEDS YOU's "Mount the share root" opens the Console with its request written; the operator reads it and sends.
+        # The link names only a container and its folders, each checked; the words are written here, never taken from a link.
+        ask = ""
+        container = request.args.get("repair", "")
+        if container:
+            from planet_express.application import known_repairs
+            paths = [p for p in request.args.getlist("path") if known_repairs.PATH_RE.match(p) and ".." not in p]
+            if known_repairs.CONTAINER_RE.match(container):
+                ask = known_repairs.fix_the_cause_brief(container, paths[:known_repairs.MAX_PATHS])
+        return shell("console.html", page="console", state="ready", status=status, selected=conversation_id, ask=ask)
 
     @app.get("/api/console/list")
     def console_list():
@@ -1659,7 +1668,8 @@ def _bridge(core, fleet_cache, ctx: dict, owners: dict, needs) -> dict:
             unknown = core("execution.unknown_remote", {})
         except Exception:  # noqa: BLE001 -- None says "could not read", never "none"
             current_app.logger.warning("Could not read the unknown outcomes on other hosts from core")
-    faults = dashboard_data.summarize_faults(ctx, hosts_rows, incidents=incidents, owners=owners)
+    faults = dashboard_data.summarize_faults(ctx, hosts_rows, incidents=incidents, owners=owners,
+                                             repairs=needs.get("repairs") if isinstance(needs, dict) else None)
     decisions = needs.get("count") if isinstance(needs, dict) and isinstance(needs.get("count"), int) else None
     waiting = None
     if isinstance(needs, dict) and isinstance(needs.get("missions"), list) and needs.get("missions_readable", True):
@@ -1670,6 +1680,7 @@ def _bridge(core, fleet_cache, ctx: dict, owners: dict, needs) -> dict:
         "hosts": hosts_rows or [], "faults": faults, "decisions": decisions, "waiting": waiting,
         "plans": needs.get("plans") if isinstance(needs, dict) else None,
         "memory_candidates": memory if isinstance(memory, int) else 0,
+        "repairs": needs.get("repairs", []) if isinstance(needs, dict) else [],
         "rollback_candidates": rollback or [], "unknown_steps": unknown,
         "count": None if decisions is None else decisions + len(faults),
         # Unknown decisions are never "all clear": at least warn.

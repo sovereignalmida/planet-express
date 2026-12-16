@@ -16,8 +16,25 @@ RISK_LEVELS = ("R0", "R1", "R2", "R3", "R4")
 OPERATOR_ORIGINS = frozenset({"telegram", "telegram-direct", "dashboard", "dashboard-direct"})
 RUNBOOK_ORIGINS = frozenset({
     "telegram", "telegram-direct", "dashboard", "dashboard-direct", "incident", "chat",
-    "planner", "zoidberg", "system", "install", "amy", "mission",
+    "planner", "zoidberg", "system", "install", "amy", "mission", "repair",
 })
+# 5.2 known repairs (docs/designs/v5.2-known-repairs.md): the third automatic exception, and the only shape origin `repair` may
+# run. One container's Compose restart, then a read of that same container's NFS folders. Local only (not in REMOTE_ORIGINS),
+# never a network-guarded service. Second review: any change here.
+REPAIR_SHAPE = ("service.restart", "check.nfs_path")
+
+
+def is_repair_shape(runbook: runbooks.Runbook) -> bool:
+    steps = runbook.steps
+    if tuple(step.type for step in steps) != REPAIR_SHAPE:
+        return False
+    restart, check = steps
+    if runbooks.is_remote(restart) or runbooks.is_remote(check):
+        return False
+    # The check reads the container the restart restarted: same project, service and container, from one binding.
+    same = ("project", "service", "container", "container_id", "compose_path")
+    return (restart.params.get("service") == check.binding.get("service")
+            and all(restart.binding.get(key) == check.binding.get(key) for key in same))
 DIRECT_RUNBOOK_ORIGINS = frozenset({"telegram-direct", "dashboard-direct"})
 # `mission` (v4) is deliberately absent from LIMIT_EXEMPT_ORIGINS and from the automatic exceptions inside
 # `decide_runbook`: a mission's typed step obeys T24's attempt limits and is never unattended. Its mutating steps run only
@@ -198,7 +215,12 @@ def decide_runbook(
         return RunbookDecision(
             True, False, False, computed_risk, f"{computed_risk}: direct operator request", pairs,
         )
+    if origin == "repair" and not is_repair_shape(runbook):
+        return RunbookDecision(False, False, False, computed_risk,
+                               "repair runs only a container restart followed by a read of its NFS folders", pairs)
     automatic = (
+        origin == "repair"
+    ) or (
         origin == "system" and all(step.type == "prune.safe" for step in runbook.steps)
     ) or (
         origin == "zoidberg" and all(step.type == "update.canary" for step in runbook.steps)

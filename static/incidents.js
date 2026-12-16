@@ -139,6 +139,13 @@
       button.addEventListener("click", event => { event.stopPropagation(); propose(item, button); });
       detail.append(button);
     }
+    // 5.2: a kind PE knows. The fix for the cause, where the app allows it, is a Console request the operator reads first.
+    if (hint.state === "known_repair" && typeof hint.fix_href === "string" && hint.fix_href.indexOf("/console?repair=") === 0) {
+      const link = node("a", "pe-btn", "MOUNT THE SHARE ROOT");
+      link.href = hint.fix_href;
+      link.addEventListener("click", event => event.stopPropagation());
+      detail.append(link);
+    }
     if (hint.state === "not_observed") {
       const button = node("button", "pe-btn", "DISMISS");
       button.type = "button";
