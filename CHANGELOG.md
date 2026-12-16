@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [5.2.0] - 2026-12-15
+## [5.2.0] - 2026-12-16
 
 5.2 makes PE act on what it has learned (docs/designs/v5.2-known-repairs.md), NFS first. About 60 "Stale file handle"
 incidents since September, a cause and a fix PE had already learned in two missions, and no repair ever proposed.
