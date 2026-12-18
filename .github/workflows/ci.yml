@@ -9,9 +9,9 @@ name: CI
 
 on:
   push:
-    branches: [main, v2, v4-next]
+    branches: [main, v2, v5-next]
   pull_request:
-    branches: [main, v2, v4-next]
+    branches: [main, v2, v5-next]
 
 jobs:
   lint-and-test:
