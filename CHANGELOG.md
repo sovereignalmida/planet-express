@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [5.2.1] - 2026-12-16
+## [5.2.1] - 2026-12-18
 
 ### Fixed
 - **A container still starting no longer shows as "not healthy" for six hours.** A full scan that caught a container
