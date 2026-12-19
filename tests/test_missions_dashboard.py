@@ -388,7 +388,7 @@ def test_the_record_renders_rows_and_escapes(web):
     assert [p for m, p in core.calls if m == "record.list"] == [{"limit": 50, "offset": 0}]
     assert "Why is &lt;script&gt;x&lt;/script&gt; slow" in page and "<script>x</script>" not in page
     assert "Restart &lt;b&gt;plex&lt;/b&gt;" in page and 'href="/missions/M-9"' in page and "rolled back" in page
-    assert 'href="/console/c1"' in page and "3 model calls · $0.42 for 2 priced, 1 without a price" in page
+    assert 'href="/console/c1"' in page and "$0.42 (3 calls, 1 unpriced)" in page
     assert 'href="/executions/e1"' in page and "plex:latest: 1a → 2b, ok" in page
     assert 'name="viewport"' in page and "missions.css" in page
 

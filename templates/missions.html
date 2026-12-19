@@ -32,13 +32,13 @@
   <p class="muted-body">The record could not be read from core. Try again in a moment.</p>
   {% else %}
   <div class="mc-filters" aria-label="Filters">
-    <div class="mc-filter-row"><span class="mc-filter-label">SHOW</span>
+    <div class="mc-filter-group"><span class="mc-filter-label">SHOW</span>
       {% for v in ["question", "change"] if record.counts.nature.get(v) or filters.nature == v %}{{ chip("nature", v, NATURE_LABELS[v], record.counts.nature.get(v, 0)) }}{% endfor %}</div>
-    <div class="mc-filter-row"><span class="mc-filter-label">OUTCOME</span>
+    <div class="mc-filter-group"><span class="mc-filter-label">OUTCOME</span>
       {% for v in OUTCOME_LABELS if record.counts.outcome.get(v) or filters.outcome == v %}{{ chip("outcome", v, OUTCOME_LABELS[v], record.counts.outcome.get(v, 0)) }}{% endfor %}</div>
-    <div class="mc-filter-row"><span class="mc-filter-label">STARTED FROM</span>
+    <div class="mc-filter-group"><span class="mc-filter-label">FROM</span>
       {% for v in ORIGIN_LABELS if record.counts.origin.get(v) or filters.origin == v %}{{ chip("origin", v, ORIGIN_LABELS[v], record.counts.origin.get(v, 0)) }}{% endfor %}</div>
-    {% if filters.values() | select | list %}<a class="pe-link-out" href="{{ url_for('missions_page') }}">clear filters</a>{% endif %}
+    {% if filters.values() | select | list %}<a class="pe-link-out mc-filter-clear" href="{{ url_for('missions_page') }}">clear filters</a>{% endif %}
   </div>
   {% if not record.rows %}
   <p class="muted-body">{% if record.total and record.offset >= record.total %}No rows on this page. <a class="pe-link-out" href="{{ rec_url() }}">Back to the newest</a>{% elif filters.values() | select | list %}Nothing matches these filters.{% else %}Nothing yet. Ask the Console about your homelab, or approve a plan, and it shows here.{% endif %}</p>
@@ -46,10 +46,13 @@
   <ol class="mc-record">
     {% for r in record.rows %}
     <li class="mc-rec">
-      <span class="mc-rec-outcome o-{{ r.outcome }}">{{ OUTCOME_LABELS.get(r.outcome, r.outcome) }}</span>
-      <div class="mc-rec-body">
+      <div class="mc-rec-head">
+        <span class="mc-rec-outcome o-{{ r.outcome }}">{{ OUTCOME_LABELS.get(r.outcome, r.outcome) }}</span>
         {% if r.href %}<a class="mc-rec-title" href="{{ r.href }}">{{ r.title or '(untitled)' }}</a>{% else %}<span class="mc-rec-title">{{ r.title or '(untitled)' }}</span>{% endif %}
-        <span class="mc-rec-meta">{{ r.when }} · {{ ORIGIN_LABELS.get(r.origin, r.origin) }} · {{ 'question' if r.nature == 'question' else 'change' }}{% if r.mission_id %} · <a href="/missions/{{ r.mission_id }}">{{ r.mission_id }}</a>{% endif %}{% if r.calls %} · {{ r.calls }} model call{{ '' if r.calls == 1 else 's' }}{% if r.cost_usd is not none %} · {{ money(r.cost_usd) }}{% if r.unpriced %} for {{ r.calls - r.unpriced }} priced, {{ r.unpriced }} without a price{% endif %}{% endif %}{% endif %}</span>
+        <span class="mc-rec-when"{% if r.at %} title="{{ r.at | exact_time }}"{% endif %}>{{ r.when }}</span>
+      </div>
+      <div class="mc-rec-body">
+        <span class="mc-rec-meta">{{ ORIGIN_LABELS.get(r.origin, r.origin) }} · {{ 'question' if r.nature == 'question' else 'change' }}{% if r.mission_id %} · <a href="/missions/{{ r.mission_id }}">{{ r.mission_id }}</a>{% endif %}{% if r.calls %} · {% if r.cost_usd is not none %}{{ money(r.cost_usd) }} ({{ r.calls }} call{{ '' if r.calls == 1 else 's' }}{% if r.unpriced %}, {{ r.unpriced }} unpriced{% endif %}){% else %}{{ r.calls }} call{{ '' if r.calls == 1 else 's' }}{% endif %}{% endif %}</span>
         {% if r.detail %}<span class="mc-rec-detail">{{ r.detail }}</span>{% endif %}
         {% if r.runs and r.kind == 'updates' %}
         <details class="mc-rec-fold"><summary>{{ r.runs | length }} services</summary>

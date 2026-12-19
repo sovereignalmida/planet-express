@@ -146,7 +146,7 @@
       link.addEventListener("click", event => event.stopPropagation());
       detail.append(link);
     }
-    if (hint.state === "not_observed") {
+    if (item.status !== "resolved") {
       const button = node("button", "pe-btn", "DISMISS");
       button.type = "button";
       button.disabled = state.submitting.has(item.id);

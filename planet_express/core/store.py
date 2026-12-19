@@ -858,21 +858,19 @@ class Store:
     def dismiss_incident(
         self, incident_id: str, scan_id: str, operator: str, *, timeout: float = 5
     ) -> bool:
-        """Resolve an open incident that the latest reconciled scan did not observe at all.
+        """Resolve an open incident on operator dismissal (5.3: allowed for any open incident,
+        whether or not the latest scan observed it).
 
-        reconcile_incidents() only resolves an incident when a scan reports its resource
-        healthy. A retired resource (a removed stack, a service moved behind a profile) is never
-        reported again, so its incident stays open for good. Refused unless `scan_id` is still
-        the latest reconciliation and did not touch this incident, checked in the same
-        transaction as the write. If the resource fails again, the next scan reopens it."""
+        Refused unless `scan_id` is still the latest reconciliation and the incident is still
+        open, checked in the same transaction as the write. If the underlying problem is still
+        happening, the next full scan reopens it."""
         now = self._clock()
         with self._write(timeout=timeout) as conn:
             latest = conn.execute(
                 "SELECT scan_id FROM incident_reconciliations ORDER BY rowid DESC LIMIT 1"
             ).fetchone()
             row = conn.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
-            if (latest is None or latest["scan_id"] != scan_id or row is None
-                    or row["status"] != "open" or row["last_observed_scan_id"] == scan_id):
+            if latest is None or latest["scan_id"] != scan_id or row is None or row["status"] != "open":
                 return False
             conn.execute("UPDATE incidents SET status='resolved', resolved_at=? WHERE id=?",
                          (now, incident_id))

@@ -43,10 +43,17 @@
     <span class="panel-head-note">grant {{ card.grant_hash[:8] }}</span></div>
   {% for w in card.warnings %}<div class="mc-notice" role="alert"><strong>{{ w.kind | upper }}</strong> {{ w.text }}</div>{% endfor %}
   <dl class="mc-facts">
-    <dt>SCOPE</dt><dd class="mc-pre">{{ card.scope | tojson(indent=1) }}</dd>
+    <dt>SCOPE</dt><dd>
+      {% set scope_rows = card.scope | format_scope %}
+      {% if scope_rows %}<ul class="mc-kv-list">{% for label, text in scope_rows %}<li><span class="mc-kv-k">{{ label }}:</span> {{ text }}</li>{% endfor %}</ul>{% else %}<span class="muted-body">No scope limits listed.</span>{% endif %}
+      <details class="mc-raw"><summary>Raw JSON</summary><pre class="mc-pre">{{ card.scope | raw_json }}</pre></details>
+    </dd>
     <dt>BUDGETS</dt><dd>{{ card.budgets.wall_s }}s · {{ card.budgets.tool_calls }} tool calls · {{ card.budgets.output_bytes }} bytes · {{ card.budgets.retries }} retries</dd>
-    <dt>VERIFICATION</dt><dd class="mc-pre">{% for c in card.verification.checks %}{{ c.id }} ({{ c.check }}) {{ c.params | tojson }}
-{% endfor %}on failure: {{ card.verification.on_verify_fail }}</dd>
+    <dt>VERIFICATION</dt><dd>
+      {% if card.verification.checks %}<ul class="mc-kv-list">{% for c in card.verification.checks %}<li>{{ c | format_check_spec }}</li>{% endfor %}</ul>{% endif %}
+      <span class="mc-kv-note">On failure: {{ card.verification.on_verify_fail | replace('_', ' ') }}</span>
+      <details class="mc-raw"><summary>Raw JSON</summary><pre class="mc-pre">{{ card.verification | raw_json }}</pre></details>
+    </dd>
     {% if card.credentials %}<dt>TOOLS</dt><dd>{{ card.credentials | join(', ') }}</dd>{% endif %}
   </dl>
   {% if in_conversation %}
@@ -100,7 +107,15 @@
     {% if m.result.flags %}<dt>FLAGS</dt><dd>{{ m.result.flags }}</dd>{% endif %}
     {% if m.result.flags == 'kept_by_operator' %}<dt>MEANING</dt><dd>Kept by the operator: what the run changed was kept and the mission closed, though PE's checks had not passed.</dd>{% endif %}
     {% if m.result.flags == 'nothing_checkpointed_changed' %}<dt>MEANING</dt><dd>Didn't work: nothing PE snapshotted was changed. Check the run's record for anything else it did.</dd>{% endif %}
-    {% if m.result.verification %}<dt>VERIFICATION</dt><dd class="mc-pre">{{ m.result.verification | tojson(indent=1) }}</dd>{% endif %}
+    {% if m.result.verification %}
+    {% set vr = m.result.verification | format_verification_result %}
+    <dt>VERIFICATION</dt><dd>
+      {% if vr.status %}<span class="status-chip{{ ' ok' if vr.status == 'passed' }}">{{ vr.status | replace('_', ' ') | upper }}</span>{% endif %}
+      {% if vr.reason %}<span class="mc-kv-note"> {{ vr.reason }}</span>{% endif %}
+      {% if vr.checks %}<ul class="mc-kv-list">{% for c in vr.checks %}<li class="mc-chk {{ 'is-ok' if c.ok else 'is-bad' }}"><span class="mc-chk-mark" aria-hidden="true">{{ '✓' if c.ok else '✗' }}</span> {{ c.id }}{% if c.detail %} — {{ c.detail }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if vr.new_in_scope is not none and vr.new_in_scope > 0 %}<span class="mc-kv-note">{{ vr.new_in_scope }} new in scope</span>{% endif %}
+      <details class="mc-raw"><summary>Raw JSON</summary><pre class="mc-pre">{{ vr.raw_json }}</pre></details>
+    </dd>{% endif %}
   </dl>
   {% else %}<p class="muted-body">No result yet.</p>{% endif %}
 </section>
@@ -108,14 +123,31 @@
 <section class="panel" aria-label="Artifacts">
   <div class="panel-head-row"><h3>ARTIFACTS</h3><span class="panel-head-note">{{ m.artifacts | length }}</span></div>
   {% for a in m.artifacts %}
-  <div class="mc-event"><span class="mc-event-seq">#{{ a.seq }}</span><span class="mc-event-actor">{{ a.actor }}</span><span class="mc-pre">{{ a.body | tojson }}</span></div>
+  {% set fa = a | format_artifact %}
+  <div class="mc-event">
+    <span class="mc-event-seq">#{{ fa.seq }}</span>
+    <span class="mc-event-summary">{{ fa.name }}</span>
+    {% if fa.size %}<span class="mc-event-meta">{{ fa.size }}</span>{% endif %}
+    <span class="mc-event-actor">{{ fa.actor }}</span>
+    {% if fa.sha_short %}<span class="mc-event-meta">{{ fa.sha_short }}</span>{% endif %}
+    {% if fa.summary %}<span class="mc-event-detail">{{ fa.summary }}</span>{% endif %}
+    <details class="mc-raw"><summary>JSON</summary><pre class="mc-pre">{{ fa.raw_json }}</pre></details>
+  </div>
   {% else %}<p class="muted-body">No artifacts.</p>{% endfor %}
 </section>
 
 <section class="panel" aria-label="Event stream">
   <div class="panel-head-row"><h3>EVENT STREAM</h3><span class="panel-head-note">append-only · redacted</span></div>
   {% for e in events.events %}
-  <div class="mc-event"><span class="mc-event-seq">#{{ e.seq }}</span><span class="status-chip">{{ e.kind }}</span><span class="mc-event-actor">{{ e.actor }}</span><span class="mc-pre">{{ e.body | tojson }}</span></div>
+  {% set fe = e | format_event %}
+  <div class="mc-event{{ ' lv-' + fe.level if fe.level }}">
+    <span class="mc-event-seq">#{{ fe.seq }}</span>
+    <span class="status-chip{{ ' ok' if fe.level == 'ok' }}">{{ fe.kind }}</span>
+    <span class="mc-event-actor">{{ fe.actor }}</span>
+    <span class="mc-event-summary">{{ fe.summary }}</span>
+    {% if fe.detail %}<span class="mc-event-detail">{{ fe.detail }}</span>{% endif %}
+    <details class="mc-raw"><summary>JSON</summary><pre class="mc-pre">{{ fe.raw_json }}</pre></details>
+  </div>
   {% else %}<p class="muted-body">No events.</p>{% endfor %}
   <p class="mc-pager">
   {% if view == 'latest' %}

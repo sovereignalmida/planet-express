@@ -748,9 +748,6 @@ class CommandService:
                 return ProposeResult(False, None, False, "Run a full scan first.")
             if incident["status"] != "open":
                 return ProposeResult(False, None, False, "This incident is already resolved.")
-            if incident["last_observed_scan_id"] == current:
-                return ProposeResult(False, None, False,
-                                     "The latest scan still sees this; it can't be dismissed.")
             try:
                 dismissed = self._store.dismiss_incident(
                     incident_id, current, operator, timeout=self._remaining(deadline)

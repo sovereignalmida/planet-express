@@ -49,7 +49,11 @@ from planet_express.core.config_io import validate_config_text
 from planet_express.execution.actions import LOG_CURSOR_HASH_LIMIT, LOG_TIMESTAMP_RE
 from planet_express.integrations.rpc import REMOTE_RPC_SECONDS, RpcError, call
 from planet_express.memory.models import SLUG_RE
-from planet_express.web import dashboard_data, scruffy_net as casa_scruffy_net
+from planet_express.web import (
+    dashboard_data,
+    mission_format,
+    scruffy_net as casa_scruffy_net,
+)
 from planet_express.widgets.fetcher import WidgetFetcher
 
 
@@ -186,6 +190,13 @@ def register_template_helpers(app) -> None:
     app.add_template_filter(_extra_host_count, "extra_host_count")
     app.add_template_filter(dashboard_data.ago, "ago")
     app.add_template_filter(_exact_time, "exact_time")
+    app.add_template_filter(mission_format.format_scope, "format_scope")
+    app.add_template_filter(mission_format.format_check_spec, "format_check_spec")
+    app.add_template_filter(mission_format.format_verification_result, "format_verification_result")
+    app.add_template_filter(mission_format.format_artifact, "format_artifact")
+    app.add_template_filter(mission_format.format_event, "format_event")
+    app.add_template_filter(mission_format.format_memory_card, "format_memory_card")
+    app.add_template_filter(mission_format.raw_json, "raw_json")
 
 
 class DashboardConfigError(RuntimeError):

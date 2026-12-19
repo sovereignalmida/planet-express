@@ -7,8 +7,13 @@
     <span class="status-chip">{{ c.type }}</span>
     <span class="status-chip">{{ c.source }}</span>
   </header>
-  <h4 class="mc-card-title">{{ c.title }}</h4>
-  <p class="muted-body mc-pre">{{ c.statement }}</p>
+  {% set mc = c | format_memory_card %}
+  {% if mc.headline %}
+  <h4 class="mc-card-title">{{ mc.headline }}</h4>
+  <p class="mc-card-body">{{ mc.body }}</p>
+  {% else %}
+  <p class="mc-card-lead">{{ mc.body }}</p>
+  {% endif %}
   {% if c.steps %}<ol class="mc-steps">{% for s in c.steps %}<li>{{ s.text }} <span class="cell-dim">check: {{ s.check }}</span></li>{% endfor %}</ol>{% endif %}
   {% if c.scope %}<p class="mc-card-meta">{{ c.scope | join(', ') }}</p>{% endif %}
   {% if c.conflicts_with %}<p class="mc-card-meta">conflicts with {{ c.conflicts_with | join(', ') }}</p>{% endif %}

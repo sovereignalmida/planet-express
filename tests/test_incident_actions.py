@@ -315,10 +315,17 @@ def test_an_incident_the_latest_scan_did_not_see_can_be_dismissed(tmp_path):
     assert env.store.get_incident(env.incident["id"])["status"] == "open"
 
 
-def test_an_incident_the_latest_scan_still_sees_cannot_be_dismissed(tmp_path):
+def test_an_incident_the_latest_scan_saw_can_be_dismissed_and_reopens_if_still_failing(tmp_path):
+    """5.3: operators can dismiss any open incident (e.g. after fixing by hand between scans);
+    if the fault is still present, the next scan reopens it."""
     env = IncidentEnv(tmp_path)
     result = env.service.dismiss_incident(env.incident["id"], operator="alice", timeout=4)
-    assert not result.ok and "still sees" in result.reason
+    assert result.ok and env.state.mutation_owner is None
+    assert env.store.get_incident(env.incident["id"])["status"] == "resolved"
+    event = env.store.list_incident_events(env.incident["id"])[-1]
+    assert event["kind"] == "resolved" and event["payload"] == {"dismissed_by": "alice"}
+
+    env.store.reconcile_incidents("f" * 64, "2026-09-19T00:00:00Z", [observation()])
     assert env.store.get_incident(env.incident["id"])["status"] == "open"
 
 

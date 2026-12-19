@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-19
+
+5.3 brings Missions, Memory and the Console rail onto the v5 design system (`docs/designs/v5.3-missions-and-console.md`),
+and lets operators dismiss any open incident.
+
+### Changed
+- **The Record (`/missions`) is readable at a glance.** The three filter rows collapse into one compact bar; each row
+  leads with an outcome pill, `15px` title, and right-aligned timestamp, followed by concise metadata (`$0.14 (14 calls)`)
+  and `13.5px` body detail.
+- **Mission pages (`/missions/<id>`) without raw JSON.** Approval scope, verification checks, verification results,
+  artifacts, and every live event kind (`state`, `artifact`, `decision`, `tool`, `note`, `tripwire`) render as plain-language
+  rows via `planet_express/web/mission_format.py`, with exact raw JSON kept behind a collapsed `<details>` toggle.
+- **Ship's Memory (`/memory`) shows each card's text once.** Runtime-learned cards (`rt-*`) whose title is a truncated
+  prefix of their statement no longer print the same sentence twice; card prose renders in body font rather than `12px`
+  monospace.
+- **Console rail (`/console`) in the new type.** Desktop rail widened to `296px`, titles raised to `14px`, meta/age/group
+  labels to `12.5px`, and `.pe-con-credit-detail` switched from `opacity: .75` to `var(--pe-ink-label)` to stay at 4.5:1.
+- **Any open incident can be dismissed.** `DISMISS` now appears on every open incident (not only retired `not_observed`
+  resources), and Core allows dismissing an incident observed in the latest scan. If the fault is still present, the next
+  full scan reopens it.
+
 ## [5.2.1] - 2026-12-18
 
 ### Fixed
