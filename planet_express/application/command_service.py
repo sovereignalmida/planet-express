@@ -748,14 +748,20 @@ class CommandService:
                 return ProposeResult(False, None, False, "Run a full scan first.")
             if incident["status"] != "open":
                 return ProposeResult(False, None, False, "This incident is already resolved.")
+            closed: list[dict] = []
             try:
                 dismissed = self._store.dismiss_incident(
-                    incident_id, current, operator, timeout=self._remaining(deadline)
+                    incident_id, current, operator, timeout=self._remaining(deadline), superseded=closed
                 )
             except (actions.TargetTimeout, sqlite3.OperationalError):
                 return ProposeResult(False, None, False, "host slow, retry")
             if not dismissed:
                 return ProposeResult(False, None, False, "A newer scan landed; check the incident again.")
+            # 5.4.1 (review): its restart card, if one was waiting, says it is no longer needed instead of keeping its buttons.
+            for row in closed:
+                if row.get("message_id") is not None:
+                    text = self._policy_refusal_text(row, "no longer needed: the incident was dismissed")
+                    self._in_background(lambda mid=row["message_id"], text=text: self._update_card_quietly(mid, text))
             return ProposeResult(True, None, False, "Incident dismissed.")
         finally:
             self._state.end_mutation(owner)

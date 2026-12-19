@@ -253,12 +253,25 @@ def test_incident_proposal_refuses_if_typed_resolution_changes_container(tmp_pat
     assert env.store.list_pending() == []
 
 
-def test_stale_incident_approval_is_denied_after_lock_and_never_executes(tmp_path, monkeypatch):
+def test_an_approval_whose_incident_a_scan_resolved_never_executes(tmp_path, monkeypatch):
+    """5.4.1: the scan that resolves the incident expires its proposal, so approving it later runs nothing."""
     env = IncidentEnv(tmp_path)
     proposal = env.service.propose_incident(env.incident["id"], operator="alice", timeout=4)
     newer = snapshot("2026-09-18T13:00:00Z")
     env.monitor.write_text(json.dumps(newer))
     env.store.reconcile_incidents(scan_id(newer), newer["timestamp"], [observation("healthy")])
+    result = env.service.decide(proposal.approval_id, approve=True, decided_by="alice")
+    assert result.outcome == "expired" and env.store.list_executions(proposal.approval_id) == []
+    assert env.argv == [] and env.state.mutation_owner is None
+
+
+def test_stale_incident_approval_is_denied_after_lock_and_never_executes(tmp_path, monkeypatch):
+    env = IncidentEnv(tmp_path)
+    proposal = env.service.propose_incident(env.incident["id"], operator="alice", timeout=4)
+    newer = snapshot("2026-09-18T13:00:00Z")
+    env.monitor.write_text(json.dumps(newer))
+    # Still failing, but seen by a newer scan than the one the proposal was made from: its evidence is not current.
+    env.store.reconcile_incidents(scan_id(newer), newer["timestamp"], [observation()])
     monkeypatch.setitem(
         actions.REGISTRY, actions.RESTART_SERVICE,
         actions.ActionSpec(actions.RESTART_SERVICE, "R4", "restart"),
@@ -327,6 +340,49 @@ def test_an_incident_the_latest_scan_saw_can_be_dismissed_and_reopens_if_still_f
 
     env.store.reconcile_incidents("f" * 64, "2026-09-19T00:00:00Z", [observation()])
     assert env.store.get_incident(env.incident["id"])["status"] == "open"
+
+
+def test_dismissing_an_incident_expires_its_pending_proposal(tmp_path):
+    """5.4.1 (Gemini review): a pending restart proposal for a dismissed incident left NEEDS YOU with a card that could never be
+    approved, and if the incident reopened it blocked a new proposal for the same target."""
+    env = IncidentEnv(tmp_path)
+    proposal = env.service.propose_incident(env.incident["id"], operator="alice", timeout=4)
+    assert proposal.ok and [a["id"] for a in env.store.list_pending()] == [proposal.approval_id]
+    assert env.service.dismiss_incident(env.incident["id"], operator="alice", timeout=4).ok
+    assert env.store.list_pending() == [] and env.store.get_approval(proposal.approval_id)["status"] == "expired"
+
+    env.store.reconcile_incidents("f" * 64, "2026-09-19T00:00:00Z", [observation()])
+    env.monitor.write_text(json.dumps(snapshot("2026-09-19T00:00:00Z")))
+    listed = env.service.list_incidents(status="open", limit=20, timeout=4)
+    assert listed[0]["hint"]["state"] != "awaiting_approval"
+
+
+def test_a_dismissed_incidents_card_says_it_is_no_longer_needed(tmp_path):
+    from planet_express.core.store import approval_outcome
+    env = IncidentEnv(tmp_path)
+    proposal = env.service.propose_incident(env.incident["id"], operator="alice", timeout=4)
+    card = env.store.get_approval(proposal.approval_id)["message_id"]
+    assert card is not None
+    assert env.service.dismiss_incident(env.incident["id"], operator="alice", timeout=4).ok
+    assert env.notifier.request_updates[-1][0] == card and "no longer needed" in env.notifier.request_updates[-1][1]
+    outcome = approval_outcome(env.store, env.store.get_approval(proposal.approval_id))
+    assert outcome == ("superseded", "No longer needed: the incident was dismissed.")
+
+
+def test_a_scan_that_sees_it_healthy_expires_its_pending_proposal(tmp_path):
+    env = IncidentEnv(tmp_path)
+    proposal = env.service.propose_incident(env.incident["id"], operator="alice", timeout=4)
+    env.store.reconcile_incidents("e" * 64, "2026-09-19T00:00:00Z", [observation("healthy")])
+    assert env.store.get_incident(env.incident["id"])["status"] == "resolved"
+    assert env.store.get_approval(proposal.approval_id)["status"] == "expired" and env.store.list_pending() == []
+
+
+def test_a_repaired_incident_expires_its_pending_proposal_too(tmp_path):
+    env = IncidentEnv(tmp_path)
+    proposal = env.service.propose_incident(env.incident["id"], operator="alice", timeout=4)
+    incident = env.store.get_incident(env.incident["id"])
+    assert env.store.resolve_repaired_incidents(incident["kind"], [incident["resource"]], "ex1") == [incident["id"]]
+    assert env.store.get_approval(proposal.approval_id)["status"] == "expired"
 
 
 def test_dismissal_needs_a_current_full_scan(tmp_path):

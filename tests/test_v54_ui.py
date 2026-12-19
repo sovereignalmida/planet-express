@@ -93,7 +93,7 @@ def test_summarize_down_routers_resolves_local_and_remote_actions():
     local_r, remote_r = down
     assert local_r["name"] == "sonarr" and local_r["stack"] == "media"
     assert local_r["detail"] == "/containers/media/sonarr"
-    assert local_r["console_href"].startswith("/console?ask=")
+    assert local_r["console_href"] == "/console?router=sonarr@docker"
 
     assert remote_r["name"] == "pe-jellyfin" and remote_r["stack"] == "host:casalab"
     assert remote_r["stack_label"] == "CASALAB" and remote_r["container"] == "CASA4K_JELLYFIN"

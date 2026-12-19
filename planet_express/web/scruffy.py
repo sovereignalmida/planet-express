@@ -1098,9 +1098,13 @@ def register_console_pages(app, core) -> None:
         container = request.args.get("repair", "")
         if container:
             from planet_express.application import known_repairs
-            paths = [p for p in request.args.getlist("path") if known_repairs.PATH_RE.match(p) and ".." not in p]
-            if known_repairs.CONTAINER_RE.match(container):
+            paths = [p for p in request.args.getlist("path") if known_repairs.PATH_RE.fullmatch(p) and ".." not in p]
+            if known_repairs.CONTAINER_RE.fullmatch(container):
                 ask = known_repairs.fix_the_cause_brief(container, paths[:known_repairs.MAX_PATHS])
+        # 5.4.1: the Network tab's "Ask the Console" on a down router, same rule: a checked router name, words written here.
+        router = request.args.get("router", "")
+        if not ask and dashboard_data.ROUTER_RE.fullmatch(router):
+            ask = dashboard_data.router_brief(router)
         return shell("console.html", page="console", state="ready", status=status, selected=conversation_id, ask=ask)
 
     @app.get("/api/console/list")
@@ -1297,7 +1301,8 @@ def register_mission_pages(app, core, fleet_cache=None) -> None:
 
         return shell("missions.html", page="missions", disabled=False, record=record, filters=filters, usage=usage,
                      page_no=page_no, rec_url=rec_url, notice=notice_for(_MISSION_NOTICES), needs_count=needs_count(),
-                     crew_voice=dashboard_data.build_record_voice(record))
+                     crew_voice=dashboard_data.build_record_voice(record, filtered=any(filters.values()),
+                                                                outcome=filters.get("outcome")))
 
     @app.get("/missions/needs-you")
     def needs_you_page():

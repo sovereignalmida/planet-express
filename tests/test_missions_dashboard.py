@@ -325,7 +325,7 @@ def test_the_missions_pages_carry_the_build_their_refresh_compares(web):
 
 def test_the_needs_you_count_refreshes_with_the_panels():
     script = (Path(__file__).resolve().parent.parent / "static" / "panels.js").read_text()
-    assert 'var LIVE_PANELS = ["mc-subtabs", "needs-head", "needs-list",' in script
+    assert 'var LIVE_PANELS = ["mc-subtabs", "crew-voice", "needs-head", "needs-list",' in script
     assert "window.pePollWhileVisible" in script and "function pollWhileVisible" not in script
 
 

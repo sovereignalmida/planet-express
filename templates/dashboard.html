@@ -521,7 +521,7 @@
                     <span class="net-down-meta">status {{ dr.status }}{% if dr.container %} · {{ dr.container }}{% endif %}</span>
                   </div>
                   <div class="net-down-acts">
-                    {% if dr.stack %}<a class="pe-btn" href="#drawer={{ dr.stack }}">Open {{ dr.stack_label }}</a>{% endif %}
+                    {% if dr.stack %}<a class="pe-btn" href="#drawer={{ dr.stack | urlencode }}">Open {{ dr.stack_label }}</a>{% endif %}
                     {% if dr.detail %}<a class="pe-btn" href="{{ dr.detail }}">Container</a>{% endif %}
                     {% if dr.console_href %}<a class="pe-btn" href="{{ dr.console_href }}">Ask the Console</a>{% endif %}
                   </div>

@@ -1,6 +1,6 @@
 {% extends "missions_base.html" %}
 {% block title %}Deployments{% endblock %}
-{% block content %}{% with voice = crew_voice %}{% include "_crew_voice.html" %}{% endwith %}{% include "_deployments.html" %}{% endblock %}
+{% block content %}<div id="crew-voice">{% with voice = crew_voice %}{% include "_crew_voice.html" %}{% endwith %}</div>{% include "_deployments.html" %}{% endblock %}
 {% block scripts %}
 <script src="{{ asset('poll.js') }}"></script>
 <script src="{{ asset('panels.js') }}"></script>

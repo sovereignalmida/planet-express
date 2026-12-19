@@ -15,10 +15,19 @@ Run one of:
     codex review --base main        # everything on this branch since it diverged from main
     codex review --uncommitted      # staged/unstaged/untracked changes not yet committed
 
-**If Codex is unavailable** (usage limit, auth failure, outage), run Claude's `/code-review` and SKIP the Codex review for that
-work. The gate exists to make sure we do the second review when we can, not to block progress or leave work waiting. Don't queue
-a Codex re-review for later, and don't hold a commit or the next spec on it. Record in the commit message or `STATE.md` that
-Codex was skipped and why.
+**If Codex is unavailable** (usage limit, auth failure, outage), use **Antigravity with a Gemini model** as the second reviewer
+instead. The point of the gate is a reviewer from a *different model family* than the one that wrote the code, so never fall back
+to another Claude (a Claude subagent is a self-review, not a second review). Run it read-only, with the same brief Codex would get
+(the diff range, the specs, the areas above):
+
+- from T3 Code: `delegate_task` with `providerInstanceId: "antigravity"`, a Gemini model (e.g. `gemini-4-neon`, thought level
+  high), `role: "review"`, `interactionMode: "plan"`;
+- or from a shell: `agy -p --mode plan --model <gemini model> "<brief>"` (needs a one-time `agy` sign-in on the box).
+
+Claude's own `/code-review` still runs alongside whichever second reviewer ran, when Claude has quota. If neither Codex nor
+Antigravity is available, run `/code-review` and go on: the gate exists to make sure we do the second review when we can, not to
+block progress or leave work waiting. Don't queue a re-review for later, and don't hold a commit or the next spec on it. Record
+in the commit message or `STATE.md` which reviewers ran, which were skipped, and why.
 
 Read every finding it reports and either fix it or tell the user explicitly why it's being left
 as-is — don't silently drop findings. Both reviews stay in the loop; they catch different things.

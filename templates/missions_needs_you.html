@@ -1,6 +1,6 @@
 {% extends "missions_base.html" %}
 {% block title %}Needs you{% endblock %}
-{% block content %}{% with voice = crew_voice %}{% include "_crew_voice.html" %}{% endwith %}{% include "_needs_you.html" %}{% endblock %}
+{% block content %}<div id="crew-voice">{% with voice = crew_voice %}{% include "_crew_voice.html" %}{% endwith %}</div>{% include "_needs_you.html" %}{% endblock %}
 {% block scripts %}
 {% include "_elevate.html" %}
 <script src="{{ asset('elevate.js') }}"></script>

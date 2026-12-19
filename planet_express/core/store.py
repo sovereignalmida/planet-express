@@ -353,7 +353,10 @@ def approval_outcome(store, item: dict) -> tuple[str, str | None]:
     if status == "expired":
         superseded = next((e for e in reversed(events) if e["kind"] == "approval.superseded"), None)
         if superseded is not None:
-            reason = (superseded["payload"] or {}).get("reason")
+            payload = superseded["payload"] or {}
+            reason = payload.get("reason")
+            if payload.get("incident_closed"):                        # 5.4.1: its incident was resolved before anyone decided
+                return "superseded", f"No longer needed: {reason or 'its incident was resolved'}."
             return "superseded", f"Replaced by a newer request{': ' + reason if reason else ''}."
         return "expired", None
     refusal = next((e for e in reversed(events) if e["kind"] in _REFUSALS), None)
@@ -812,6 +815,7 @@ class Store:
                             "INSERT INTO incident_events (incident_id, scan_id, ts, kind, payload) "
                             "VALUES (?, ?, ?, 'resolved', '{}')", (row["id"], scan_id, now),
                         )
+                        self._expire_incident_proposals(conn, row["id"], "a scan saw it healthy")
                         changed.append(row["id"])
                     else:
                         conn.execute(
@@ -856,7 +860,8 @@ class Store:
                     for item in changed]
 
     def dismiss_incident(
-        self, incident_id: str, scan_id: str, operator: str, *, timeout: float = 5
+        self, incident_id: str, scan_id: str, operator: str, *, timeout: float = 5,
+        superseded: list | None = None,
     ) -> bool:
         """Resolve an open incident on operator dismissal (5.3: allowed for any open incident,
         whether or not the latest scan observed it).
@@ -879,7 +884,23 @@ class Store:
                 "VALUES (?, ?, ?, 'resolved', ?)",
                 (incident_id, scan_id, now, json.dumps({"dismissed_by": operator}, sort_keys=True)),
             )
+            closed = self._expire_incident_proposals(conn, incident_id, "the incident was dismissed")
+            if superseded is not None:
+                superseded.extend(closed)
             return True
+
+    def _expire_incident_proposals(self, conn: sqlite3.Connection, incident_id: str, reason: str) -> list[dict]:
+        """5.4.1 (review): a resolved incident takes its pending proposals with it, whoever resolved it (a scan, a repair, the
+        operator). Left pending, a proposal stayed on NEEDS YOU although approving it always failed (its source is resolved),
+        and if the incident reopened within the proposal's TTL it blocked a new proposal for the same target. Recorded as
+        superseded with `incident_closed`, so the outcome says why. Returns the rows as they were (for their cards)."""
+        rows = conn.execute(
+            "SELECT a.* FROM approvals a JOIN incident_proposals ip ON ip.approval_id = a.id "
+            "WHERE ip.incident_id=? AND a.status='pending'", (incident_id,)).fetchall()
+        for row in rows:
+            conn.execute("UPDATE approvals SET status='expired' WHERE id=? AND status='pending'", (row["id"],))
+            self._event(conn, "approval.superseded", approval_id=row["id"], reason=reason, incident_closed=True)
+        return [dict(row) for row in rows]
 
     def resolve_repaired_incidents(self, kind: str, resources: list[str], execution_id: str, *,
                                    timeout: float = 5) -> list[str]:
@@ -898,6 +919,7 @@ class Store:
                     "INSERT INTO incident_events (incident_id, scan_id, ts, kind, payload) VALUES (?, ?, ?, 'resolved', ?)",
                     (row["id"], row["last_observed_scan_id"], now,
                      json.dumps({"repaired_by": execution_id}, sort_keys=True)))
+                self._expire_incident_proposals(conn, row["id"], "PE repaired it")
                 resolved.append(row["id"])
         return resolved
 

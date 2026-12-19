@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.1] - 2026-12-19
+
+A second look at 5.3 and 5.4, which shipped with a thinner review than the rest of 5.x.
+
+### Fixed
+- **"Ask the Console" on a down router now opens the Console with its request written.** The 5.4 link carried free text
+  (`?ask=`), which the Console page ignores on purpose since 5.2, so it opened empty. It now carries only the router's name,
+  checked on both ends, and PE writes the request.
+- **Zoidberg reads the latest canary pass.** He counted a rolled-back update twice and looked back over the last 20 entries,
+  so one old failure kept him worried for weeks.
+- **A resolved incident takes its pending restart proposal with it,** whether a scan, a repair or you resolved it. Left
+  pending, the proposal stayed on NEEDS YOU although approving it always failed, and if the incident came back it blocked a
+  new proposal for an hour. Its Telegram card (on a dismissal) and its Record row now say "no longer needed".
+- **DISMISS is not offered while Core needs a full scan first** (it refused every one until then).
+- **Bender counts from one source.** On a filtered Record he mixed the filtered total with unfiltered outcome counts, and an
+  empty filter said "Nothing in the record yet".
+- **Zapp is calm only when NEEDS YOU is.** He said "Nothing awaits my command!" above "Missions waiting on you could not be read".
+- **The crew strip on NEEDS YOU and Updates refreshes every minute** with the panels below it (the Record and Memory pages
+  have no live refresh; their strips change on reload, like the rest of those pages).
+- **A Console link with a trailing newline in its name is refused** (the router and the 5.2 repair links).
+- **"Open <host>" on a down router appears only for a host that has a drawer**, and its link is encoded.
+
+### Added
+- Tests for every crew strip on its page (also with Core unreachable and with missions off), the router link and its refusals.
+- "As built" notes for 5.3 and 5.4.
+
+### Process
+- Reviewed again by Codex (`v5.2.1..v5.4.0`: no findings) and Antigravity with Gemini (six findings, all fixed above). The
+  fixes themselves were reviewed by Claude's `/code-review high` (nine findings: seven fixed, two left, see the 5.4 design note)
+  and Codex (one finding, fixed).
+- The second-review gate names Antigravity with a Gemini model as the reviewer when Codex is unavailable: a different model
+  family, never another Claude.
+
 ## [5.4.0] - 2026-12-19
 
 5.4 finishes the v5 UI redesign (`docs/designs/v5.4-remaining-tabs-and-phone-nav.md`): Crew Voice strips across every

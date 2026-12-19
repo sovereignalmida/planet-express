@@ -18,6 +18,7 @@ import socket
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -1808,27 +1809,29 @@ def build_dashboard_voices(ctx: dict) -> dict:
     }
 
 
-def build_record_voice(record: dict | None) -> dict:
+def build_record_voice(record: dict | None, *, filtered: bool = False, outcome: str | None = None) -> dict:
+    """Bender on the record. 5.4.1 (reviews): `total` is the page's count under every filter, while `counts.outcome` leaves
+    the outcome filter out (it feeds the chips). With an outcome filter he speaks of `total` only, which is exactly what is
+    listed; otherwise of `counts.outcome`, which then is the same set."""
     if record is None:
         return crew_voice("bender", "Core didn't hand over the record. Give it a second and refresh.", level="warn")
-    total = record.get("total") or 0
     counts = (record.get("counts") or {}).get("outcome") or {}
-    failed = counts.get("failed", 0)
-    held = counts.get("held", 0)
+    if outcome or not counts:
+        total = record.get("total") or 0
+        held, failed = (total if outcome == "held" else 0), (total if outcome == "failed" else 0)
+    else:
+        total = sum(v for v in counts.values() if isinstance(v, int))
+        held, failed = counts.get("held", 0), counts.get("failed", 0)
     if not total:
+        if filtered:
+            return crew_voice("bender", "Nothing in the record matches these filters. Loosen them up, meatbag.", level="ok")
         return crew_voice("bender", "Nothing in the record yet. Tell me to do something and I'll log it here.", level="ok")
+    scope = "in this view" if filtered else "in the record"
+    entries = f"{total} entr{'y' if total == 1 else 'ies'} {scope}"
     if failed or held:
-        parts = []
-        if held:
-            parts.append(f"{held} held")
-        if failed:
-            parts.append(f"{failed} failed")
-        return crew_voice(
-            "bender",
-            f"{total} entries in the record — {', '.join(parts)}. Everything I actually touched is accounted for.",
-            level="warn",
-        )
-    return crew_voice("bender", f"{total} entries in the record, none held or failed. Clean work, mostly mine.", level="ok")
+        parts = ([f"{held} held"] if held else []) + ([f"{failed} failed"] if failed else [])
+        return crew_voice("bender", f"{entries}: {', '.join(parts)}. Those are the ones to read.", level="warn")
+    return crew_voice("bender", f"{entries}, none held or failed. Clean work, mostly mine.", level="ok")
 
 
 def build_needs_voice(bridge: dict | None) -> dict:
@@ -1843,6 +1846,15 @@ def build_needs_voice(bridge: dict | None) -> dict:
             f"Core didn't answer with the pending decisions{extra}. Check that casa-planetexpress is up.",
             level=level if level in ("warn", "crit") else "warn",
         )
+    # An unreadable repairs list already makes the count None (needs_build), handled above.
+    unread = [what for what, key in (("missions waiting on you", "waiting"), ("unknown outcomes on other hosts", "unknown_steps"))
+              if key in bridge and bridge.get(key) is None]
+    if not count and unread:
+        # 5.4.1 (review): calm only when the strip below is calm too: nothing unreadable, no open rollback window.
+        return crew_voice("zapp", f"Nothing counted, but I couldn't read the {', '.join(unread)}. Check below before you relax.",
+                          level="warn")
+    if not count and bridge.get("rollback_candidates"):
+        return crew_voice("zapp", "Nothing to decide, but a rollback window is still open below. Keep your eyes on it.", level="ok")
     if not count:
         return crew_voice("zapp", "Nothing awaits my command! Enjoy this rare moment of effortless victory.", level="ok")
     noun = "item" if count == 1 else "items"
@@ -1854,25 +1866,25 @@ def build_needs_voice(bridge: dict | None) -> dict:
 
 
 def build_updates_voice(entries: list[dict] | None) -> dict:
-    rows = entries if isinstance(entries, list) else []
+    """Zoidberg on the newest day of update history, so one old failure does not keep him worried for weeks (5.4.1). He says
+    the day, not "the pass": the Updates page groups passes by time gap, and a day may hold two. Each entry is counted once:
+    rolled back, another alert, or updated."""
+    rows = [e for e in (entries if isinstance(entries, list) else []) if isinstance(e, dict)]
     if not rows:
         return crew_voice("zoidberg", "No canary update passes recorded yet. When images move, I'll test them carefully!", level="ok")
-    rolled = sum(1 for e in rows if isinstance(e, dict) and e.get("status") == "rolled_back")
-    alerts = sum(1 for e in rows if isinstance(e, dict) and e.get("is_alert"))
-    updated = sum(1 for e in rows if isinstance(e, dict) and e.get("status") in ("updated", "ok", "healthy"))
+    day = max(str(e.get("ts") or "") for e in rows)[:10]
+    latest = [e for e in rows if str(e.get("ts") or "")[:10] == day]
+    rolled = sum(1 for e in latest if e.get("status") == "rolled_back")
+    alerts = sum(1 for e in latest if e.get("is_alert") and e.get("status") != "rolled_back")
+    updated = sum(1 for e in latest if e.get("status") == "updated")
+    when = f"Updates on {day}" if day else "The latest updates"
     if rolled or alerts:
-        return crew_voice(
-            "zoidberg",
-            f"{len(rows)} recent update entr{'y' if len(rows) == 1 else 'ies'} — {rolled} rolled back, {alerts} alert{'' if alerts == 1 else 's'}. Don't worry, I put the old ones back!",
-            level="warn",
-        )
+        parts = ([f"{rolled} rolled back"] if rolled else []) + ([f"{alerts} need{'s' if alerts == 1 else ''} a look"] if alerts else [])
+        tail = " Don't worry, I put the old ones back!" if rolled else " Check the rows below."
+        return crew_voice("zoidberg", f"{when}: {', '.join(parts)}.{tail}", level="warn")
     if updated:
-        return crew_voice(
-            "zoidberg",
-            f"{updated} service{'' if updated == 1 else 's'} updated cleanly in recent passes. Not a single claw out of place!",
-            level="ok",
-        )
-    return crew_voice("zoidberg", f"{len(rows)} recent update entr{'y' if len(rows) == 1 else 'ies'} on file — everything looks current.", level="ok")
+        return crew_voice("zoidberg", f"{when}: {updated} service{'' if updated == 1 else 's'} updated cleanly. Not a single claw out of place!", level="ok")
+    return crew_voice("zoidberg", f"{when}: nothing needed doing.", level="ok")
 
 
 def build_memory_voice(candidates: dict | None, due: dict | None, confirmed: dict | None, *, unavailable: bool = False) -> dict:
@@ -1889,6 +1901,22 @@ def build_memory_voice(candidates: dict | None, due: dict | None, confirmed: dic
             parts.append(f"{nd} due for re-verification")
         return crew_voice("amy", f"{' and '.join(parts)} ({nk} confirmed). Nothing enters a session until you confirm it.", level="warn")
     return crew_voice("amy", f"{nk} confirmed card{'' if nk == 1 else 's'} in Ship's Memory, nothing waiting for review.", level="ok")
+
+
+# A Traefik router as the API names it: `<name>@<provider>`. 5.4.1: the Console link carries only this name, checked here
+# and again by the Console page, which writes the request itself (the 5.2 rule: a link never carries text of its own).
+ROUTER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}@[A-Za-z0-9_-]{1,32}$")
+
+
+def router_console_href(raw: str) -> str | None:
+    return f"/console?router={quote(raw, safe='@')}" if ROUTER_RE.fullmatch(raw or "") else None
+
+
+def router_brief(raw: str) -> str:
+    """The request "Ask the Console" opens with for a down router: the operator reads it and sends it."""
+    return (f"Traefik router {raw} is down. Find out why: which service and host it routes to, whether that service is "
+            f"running and healthy, whether its Traefik labels (or its file provider entry) still match the service and port, "
+            f"and what Traefik's own logs say about this router. Tell me the cause and the fix before changing anything.")
 
 
 def summarize_down_routers(
@@ -1926,13 +1954,11 @@ def summarize_down_routers(
         stack_label = stack
         if not stack and provider == "file" and short in remote:
             host = remote[short].get("host")
-            if host and (not host_names or host in host_names):
+            if host and host in host_names:             # 5.4.1 (review): only a host with a drawer to open
                 stack = f"host:{host}"
                 stack_label = host_names.get(host, host)
             container = container or remote[short].get("container")
         detail = detail_for(raw) if callable(detail_for) else None
-        ask = f"Traefik router {short} ({raw}) is reporting status '{status}'. Check why it is down."
-        from urllib.parse import quote
         items.append({
             "name": short,
             "raw": raw,
@@ -1941,6 +1967,6 @@ def summarize_down_routers(
             "stack": stack,
             "stack_label": stack_label,
             "detail": detail,
-            "console_href": f"/console?ask={quote(ask)}" if console_enabled else None,
+            "console_href": router_console_href(raw) if console_enabled else None,
         })
     return items

@@ -146,7 +146,8 @@
       link.addEventListener("click", event => event.stopPropagation());
       detail.append(link);
     }
-    if (item.status !== "resolved") {
+    // 5.4.1 (review): not while Core needs a full scan first; it refuses every dismissal until then, and the hint says why.
+    if (item.status !== "resolved" && hint.state !== "fresh_scan_required") {
       const button = node("button", "pe-btn", "DISMISS");
       button.type = "button";
       button.disabled = state.submitting.has(item.id);

@@ -278,7 +278,8 @@
   // page that does not carry a panel simply skips it.
   // mc-subtabs carries the NEEDS YOU count, which changes when a plan is approved or a window settled.
   // 5.1: NEEDS YOU is one list (#needs-head, #needs-list); its approval dock is left alone (approvals.js owns it).
-  var LIVE_PANELS = ["mc-subtabs", "needs-head", "needs-list", "hull-diagnostics-panel", "manifest-panel"];
+  // 5.4.1: the crew member above them speaks from the same reading, so he is swapped too (#crew-voice wraps the strip).
+  var LIVE_PANELS = ["mc-subtabs", "crew-voice", "needs-head", "needs-list", "hull-diagnostics-panel", "manifest-panel"];
 
   function refreshPanels() {
     // An open findings drawer would snap shut under the reader; wait for the next interval.

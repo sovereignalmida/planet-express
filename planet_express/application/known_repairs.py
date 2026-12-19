@@ -76,9 +76,9 @@ def fix_the_cause_brief(container: str, paths: list[str]) -> str:
 def fix_the_cause_href(container: str, paths: list[str]) -> str | None:
     """The link names only the container and its folders; the dashboard writes the request itself from them (review: a link
     must never carry text of its own into the Console)."""
-    if container in config.INCIDENTS.auto_repair.restart_only or not CONTAINER_RE.match(container or ""):
+    if container in config.INCIDENTS.auto_repair.restart_only or not CONTAINER_RE.fullmatch(container or ""):
         return None
-    good = [p for p in paths if PATH_RE.match(p or "") and ".." not in p][:MAX_PATHS]
+    good = [p for p in paths if PATH_RE.fullmatch(p or "") and ".." not in p][:MAX_PATHS]
     return f"/console?repair={quote(container, safe='')}" + "".join(f"&path={quote(p, safe='')}" for p in good)
 
 
