@@ -2321,10 +2321,10 @@ button.overview-tile:hover, a.overview-tile:hover { border-color: var(--tile-lev
 .pe-drawer-led.head.crit { box-shadow: 0 0 8px var(--pe-crit); }
 .pe-drawer-led.head.idle { box-shadow: none; }
 .pe-drawer-name { min-width: 0; display: flex; flex-direction: column; gap: 1px; text-decoration: none; }
-.pe-drawer-name > span:first-child { font: 600 13px var(--pe-font-mono); color: var(--pe-ink); }
+.pe-drawer-name > span:first-child { font: 600 13px var(--pe-font-mono); color: var(--pe-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pe-drawer-host { font: 12.5px var(--pe-font-mono); color: var(--pe-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pe-drawer-host.none { color: var(--pe-ink-label); }
-.pe-drawer-actions { display: flex; gap: 5px; }
+.pe-drawer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 225px; }
 /* A run's status gets its own line under what it belongs to (operator, 4.12.1 live: not inline, readable): under a row it
    spans the name and the buttons; under the stack's UP/DOWN it is the bar's last, full-width line. */
 .pe-act-live { font: 600 12px/1.45 var(--pe-font-mono); color: var(--pe-ink-2); overflow-wrap: anywhere; }
