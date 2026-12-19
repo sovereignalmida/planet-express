@@ -24,7 +24,10 @@
     if (name !== "overview") closeDrawer();
     document.body.classList.toggle("detached-tab", DETACHED_TABS.indexOf(name) !== -1);
     document.querySelectorAll(".tab").forEach(function (btn) {
-      btn.classList.toggle("active", btn.dataset.tab === name);
+      var on = btn.dataset.tab === name;
+      btn.classList.toggle("active", on);
+      if (on) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
     });
 
     document.querySelectorAll(".tab-panel").forEach(function (panel) {

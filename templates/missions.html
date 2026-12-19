@@ -1,6 +1,7 @@
 {% extends "missions_base.html" %}
 {% block title %}Record{% endblock %}
 {% block content %}
+{% with voice = crew_voice %}{% include "_crew_voice.html" %}{% endwith %}
 {% macro money(v) %}{{ '—' if v is none else '$%.2f' | format(v) }}{% endmacro %}
 {% set OUTCOME_LABELS = {"open": "open", "held": "held", "completed": "completed", "rolled_back": "rolled back", "failed": "failed", "cancelled": "cancelled", "declined": "not approved"} %}
 {% set NATURE_LABELS = {"question": "questions", "change": "changes"} %}

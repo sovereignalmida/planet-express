@@ -1758,3 +1758,189 @@ def summarize_faults(ctx: dict, hosts: list[dict] | None, *, incidents=None, own
                       "why": f"{reason} · " + _incident_when(sev, group, now),
                       "href": "/missions/needs-you#incident-panel", "action": "Open incident"})
     return sorted(items, key=lambda i: 0 if i["level"] == "crit" else 1)
+
+
+# ── 5.4: Crew Voice strips & Network down-router actions ────────────────────────────────────────────────────────────────
+
+_CREW_ROSTER = {
+    "farnsworth": ("Prof. Farnsworth", "ship's computer", "farnsworth.png"),
+    "leela": ("Leela", "system monitor", "leela.png"),
+    "hermes": ("Hermes", "cold storage & certs", "hermes.png"),
+    "bender": ("Bender", "action executor", "bender.png"),
+    "zapp": ("Zapp Brannigan", "bridge command", "zapp.png"),
+    "zoidberg": ("Dr. Zoidberg", "canary updates", "zoidberg.png"),
+    "amy": ("Amy", "ship's memory", "amy.png"),
+    "scruffy": ("Scruffy", "ship's config", "scruffy.png"),
+}
+
+
+def crew_voice(member: str, text: str, *, level: str = "ok") -> dict:
+    """One crew member's live status strip (5.4)."""
+    name, role, avatar = _CREW_ROSTER[member]
+    return {"member": member, "name": name, "role": role, "avatar": avatar, "text": text, "level": level}
+
+
+def build_dashboard_voices(ctx: dict) -> dict:
+    """Crew voice strips for the four dashboard tabs (Overview, Network, Backups, Config)."""
+    lines = ctx.get("professor_lines") or {}
+    bridge = ctx.get("bridge") or {}
+    ov_level = bridge.get("level")
+    if ov_level not in ("ok", "warn", "crit"):
+        ov_level = "ok"
+
+    zones = ctx.get("router_zones") or {}
+    traefik = ctx.get("traefik") or {}
+    net_level = "crit" if (not traefik.get("available") or zones.get("down")) else "ok"
+
+    sb = ctx.get("system_and_backups") or {}
+    verdict_level = (sb.get("verdict") or {}).get("level") if sb.get("available") else "warn"
+    bkp_level = verdict_level if verdict_level in ("ok", "warn", "crit") else "warn"
+
+    cfg_text = (
+        "Config's live on disk. Make your edits, review the diff, and apply — "
+        "a bad YAML won't stick, and the 60s refresh won't touch your draft."
+    )
+    return {
+        "overview": crew_voice("farnsworth", lines.get("overview", ""), level=ov_level),
+        "network": crew_voice("leela", lines.get("network", ""), level=net_level),
+        "backups": crew_voice("hermes", lines.get("backups", ""), level=bkp_level),
+        "config": crew_voice("scruffy", cfg_text, level="ok"),
+    }
+
+
+def build_record_voice(record: dict | None) -> dict:
+    if record is None:
+        return crew_voice("bender", "Core didn't hand over the record. Give it a second and refresh.", level="warn")
+    total = record.get("total") or 0
+    counts = (record.get("counts") or {}).get("outcome") or {}
+    failed = counts.get("failed", 0)
+    held = counts.get("held", 0)
+    if not total:
+        return crew_voice("bender", "Nothing in the record yet. Tell me to do something and I'll log it here.", level="ok")
+    if failed or held:
+        parts = []
+        if held:
+            parts.append(f"{held} held")
+        if failed:
+            parts.append(f"{failed} failed")
+        return crew_voice(
+            "bender",
+            f"{total} entries in the record — {', '.join(parts)}. Everything I actually touched is accounted for.",
+            level="warn",
+        )
+    return crew_voice("bender", f"{total} entries in the record, none held or failed. Clean work, mostly mine.", level="ok")
+
+
+def build_needs_voice(bridge: dict | None) -> dict:
+    bridge = bridge or {}
+    count = bridge.get("count")
+    level = bridge.get("level")
+    if count is None:
+        faults = len(bridge.get("faults") or [])
+        extra = f" ({faults} local/fleet fault{'' if faults == 1 else 's'} still shown below)" if faults else ""
+        return crew_voice(
+            "zapp",
+            f"Core didn't answer with the pending decisions{extra}. Check that casa-planetexpress is up.",
+            level=level if level in ("warn", "crit") else "warn",
+        )
+    if not count:
+        return crew_voice("zapp", "Nothing awaits my command! Enjoy this rare moment of effortless victory.", level="ok")
+    noun = "item" if count == 1 else "items"
+    return crew_voice(
+        "zapp",
+        f"{count} {noun} waiting for your say on the bridge. Review, approve, or dismiss — the ship awaits.",
+        level=level if level in ("ok", "warn", "crit") else "warn",
+    )
+
+
+def build_updates_voice(entries: list[dict] | None) -> dict:
+    rows = entries if isinstance(entries, list) else []
+    if not rows:
+        return crew_voice("zoidberg", "No canary update passes recorded yet. When images move, I'll test them carefully!", level="ok")
+    rolled = sum(1 for e in rows if isinstance(e, dict) and e.get("status") == "rolled_back")
+    alerts = sum(1 for e in rows if isinstance(e, dict) and e.get("is_alert"))
+    updated = sum(1 for e in rows if isinstance(e, dict) and e.get("status") in ("updated", "ok", "healthy"))
+    if rolled or alerts:
+        return crew_voice(
+            "zoidberg",
+            f"{len(rows)} recent update entr{'y' if len(rows) == 1 else 'ies'} — {rolled} rolled back, {alerts} alert{'' if alerts == 1 else 's'}. Don't worry, I put the old ones back!",
+            level="warn",
+        )
+    if updated:
+        return crew_voice(
+            "zoidberg",
+            f"{updated} service{'' if updated == 1 else 's'} updated cleanly in recent passes. Not a single claw out of place!",
+            level="ok",
+        )
+    return crew_voice("zoidberg", f"{len(rows)} recent update entr{'y' if len(rows) == 1 else 'ies'} on file — everything looks current.", level="ok")
+
+
+def build_memory_voice(candidates: dict | None, due: dict | None, confirmed: dict | None, *, unavailable: bool = False) -> dict:
+    if unavailable:
+        return crew_voice("amy", "Ship's Memory is offline on this host (SQLite has no FTS5).", level="warn")
+    nc = (candidates or {}).get("total") or 0
+    nd = (due or {}).get("total") or 0
+    nk = (confirmed or {}).get("total") or 0
+    if nc or nd:
+        parts = []
+        if nc:
+            parts.append(f"{nc} candidate{'' if nc == 1 else 's'} waiting for confirmation")
+        if nd:
+            parts.append(f"{nd} due for re-verification")
+        return crew_voice("amy", f"{' and '.join(parts)} ({nk} confirmed). Nothing enters a session until you confirm it.", level="warn")
+    return crew_voice("amy", f"{nk} confirmed card{'' if nk == 1 else 's'} in Ship's Memory, nothing waiting for review.", level="ok")
+
+
+def summarize_down_routers(
+    traefik: dict | None,
+    owners: dict | None,
+    stack_tiles: list[dict] | None,
+    *,
+    remote: dict | None = None,
+    host_names: dict[str, str] | None = None,
+    detail_for=None,
+    console_enabled: bool = False,
+) -> list[dict]:
+    """Down Traefik routers with direct actions for the Network tab (5.4)."""
+    if not (traefik or {}).get("available"):
+        return []
+    by_router = (owners or {}).get("routers") or {}
+    stack_of = {
+        m.get("container"): t.get("key") or t["name"]
+        for t in (stack_tiles or [])
+        if not t.get("remote")
+        for m in (t.get("members") or [])
+        if m.get("container")
+    }
+    remote = remote or {}
+    host_names = host_names or {}
+    items: list[dict] = []
+    for r in traefik.get("routers") or []:
+        status = str(r.get("status") or "?")
+        if status in ("enabled", "?"):
+            continue
+        raw = str(r.get("name") or "?")
+        short, _, provider = raw.partition("@")
+        container = by_router.get(short) if provider == "docker" else None
+        stack = stack_of.get(container)
+        stack_label = stack
+        if not stack and provider == "file" and short in remote:
+            host = remote[short].get("host")
+            if host and (not host_names or host in host_names):
+                stack = f"host:{host}"
+                stack_label = host_names.get(host, host)
+            container = container or remote[short].get("container")
+        detail = detail_for(raw) if callable(detail_for) else None
+        ask = f"Traefik router {short} ({raw}) is reporting status '{status}'. Check why it is down."
+        from urllib.parse import quote
+        items.append({
+            "name": short,
+            "raw": raw,
+            "status": status,
+            "container": container,
+            "stack": stack,
+            "stack_label": stack_label,
+            "detail": detail,
+            "console_href": f"/console?ask={quote(ask)}" if console_enabled else None,
+        })
+    return items

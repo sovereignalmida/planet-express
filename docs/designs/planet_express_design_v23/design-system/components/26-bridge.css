@@ -144,3 +144,45 @@ button.pe-number:hover { border-color: var(--pe-border-strong); }
   .overview-stacks .pe-stack-name { font-size: 15.5px; white-space: normal; overflow-wrap: anywhere; }
   .overview-stacks .pe-stack-tally { font-size: 13px; }
 }
+
+/* 5.4: Crew Voice strips, Network down-router actions, and unified phone nav */
+.crew-voice { display: flex; align-items: center; gap: 14px; padding: 11px 16px; border: 1px solid var(--pe-border);
+  border-radius: var(--pe-r-md); background: var(--pe-surface); margin-bottom: var(--pe-gap); }
+.crew-voice.warn { border-color: rgba(245,184,32,.45); }
+.crew-voice.crit { border-color: rgba(239,60,46,.5); }
+.crew-voice img { width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover; border: 1px solid var(--pe-border-strong); }
+.crew-voice-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.crew-voice-who { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.crew-voice-who strong { font-family: var(--pe-font-display); font-size: 13px; letter-spacing: .04em; color: var(--pe-ink); }
+.crew-voice-who span { font-family: var(--pe-font-mono); font-size: 12px; color: var(--pe-ink-label); }
+.crew-voice p { margin: 0; color: var(--pe-ok-ink); font: 13px/1.45 var(--pe-font-mono); overflow-wrap: anywhere; }
+.crew-voice.warn p { color: var(--pe-warn-ink); }
+.crew-voice.crit p { color: var(--pe-crit-ink); }
+
+.net-down-strip { margin: 0 0 14px; padding: 12px 14px; border: 1px solid rgba(239,60,46,.5);
+  border-radius: var(--pe-r-md); background: rgba(239,60,46,.07); display: flex; flex-direction: column; gap: 10px; }
+.net-down-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.net-down-head strong { font-family: var(--pe-font-display); font-size: 13px; letter-spacing: .08em; color: var(--pe-crit-ink); }
+.net-down-head span { font-family: var(--pe-font-mono); font-size: 12px; color: var(--pe-ink-label); }
+.net-down-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.net-down-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding-top: 8px; border-top: 1px dashed var(--pe-border-dash); }
+.net-down-item:first-child { padding-top: 0; border-top: 0; }
+.net-down-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.net-down-name { font-family: var(--pe-font-mono); font-size: 13.5px; font-weight: 600; color: var(--pe-ink); }
+.net-down-meta { font-family: var(--pe-font-mono); font-size: 12px; color: var(--pe-ink-label); }
+.net-down-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+
+@media (max-width: 900px) {
+  .backups-split, .crew-layout, .config-split { grid-template-columns: minmax(0, 1fr); }
+  .net-head-row { flex-wrap: wrap; row-gap: 8px; }
+  .net-filter { width: 100%; }
+}
+@media (max-width: 760px) {
+  .topbar { flex-wrap: wrap; row-gap: 8px; }
+  .topbar .tabs { order: 10; flex: 1 0 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  .topbar .tabs .tab { min-height: 40px; padding: 0 12px; font-size: 13px; white-space: nowrap; flex: none; }
+  .topbar .header-status { order: 11; flex: 1 0 100%; font-size: 12px; }
+  .crew-voice { padding: 10px 12px; gap: 10px; }
+  .crew-voice img { width: 34px; height: 34px; }
+}

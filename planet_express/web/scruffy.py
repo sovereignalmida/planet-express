@@ -1296,7 +1296,8 @@ def register_mission_pages(app, core, fleet_cache=None) -> None:
             return url_for("missions_page", **{k: v for k, v in args.items() if v})
 
         return shell("missions.html", page="missions", disabled=False, record=record, filters=filters, usage=usage,
-                     page_no=page_no, rec_url=rec_url, notice=notice_for(_MISSION_NOTICES), needs_count=needs_count())
+                     page_no=page_no, rec_url=rec_url, notice=notice_for(_MISSION_NOTICES), needs_count=needs_count(),
+                     crew_voice=dashboard_data.build_record_voice(record))
 
     @app.get("/missions/needs-you")
     def needs_you_page():
@@ -1309,7 +1310,8 @@ def register_mission_pages(app, core, fleet_cache=None) -> None:
                 "rollback_candidates": ctx["bridge"]["rollback_candidates"], "unknown_steps": ctx["bridge"]["unknown_steps"],
                 "waiting_missions": ctx["bridge"]["waiting"]}
         return shell("missions_needs_you.html", page="missions", sub="needs", disabled=False, notice=None,
-                     live=live, needs_count=ctx["bridge"]["count"])
+                     live=live, needs_count=ctx["bridge"]["count"],
+                     crew_voice=dashboard_data.build_needs_voice(ctx["bridge"]))
 
     @app.get("/missions/<mission_id>")
     def mission_page(mission_id):
@@ -1429,17 +1431,21 @@ def register_mission_pages(app, core, fleet_cache=None) -> None:
                 return shell("memory.html", page="memory", disabled=True, notice=None)
             if error.code == "unavailable":
                 return shell("memory.html", page="memory", disabled=False, unavailable=True,
-                             notice=notice_for(_MEMORY_NOTICES))
+                             notice=notice_for(_MEMORY_NOTICES),
+                             crew_voice=dashboard_data.build_memory_voice(None, None, None, unavailable=True))
             raise
         return shell("memory.html", page="memory", disabled=False, unavailable=False, candidates=candidates,
-                     confirmed=confirmed, due=due, notice=notice_for(_MEMORY_NOTICES))
+                     confirmed=confirmed, due=due, notice=notice_for(_MEMORY_NOTICES),
+                     crew_voice=dashboard_data.build_memory_voice(candidates, due, confirmed))
 
     @app.get("/missions/updates")
     def deployments_page():
         """Zoidberg's canary runs, grouped by run (the old History tab, rc14.7.3; under Memory until 4.1: changes to the host
         belong with the record, not with what PE knows). Works with missions off."""
+        history = dashboard_data.summarize_update_history()
         return shell("memory_deployments.html", page="missions", sub="updates", disabled=False, notice=None,
-                     live={"update_history": dashboard_data.summarize_update_history()}, needs_count=needs_count())
+                     live={"update_history": history}, needs_count=needs_count(),
+                     crew_voice=dashboard_data.build_updates_voice(history))
 
     @app.get("/memory/deployments")
     def old_deployments_page():
@@ -1704,6 +1710,7 @@ def index(core=None, fleet_cache=None):
     ctx = _overview_context(core, fleet_cache)
     ctx["telegram_bot_username"] = config.telegram_bot_username()
     ctx["professor_lines"] = dashboard_data.build_professor_lines(ctx)
+    ctx["crew_voices"] = dashboard_data.build_dashboard_voices(ctx)
     return render_template("dashboard.html", ctx=ctx)
 
 
@@ -1784,6 +1791,15 @@ def _overview_context(core=None, fleet_cache=None):
         ctx, ctx["traefik"], ctx["adguard"]
     )
     ctx["bridge"] = _bridge(core, fleet_cache, ctx, owners, needs)
+    ctx["down_routers"] = dashboard_data.summarize_down_routers(
+        ctx["traefik"],
+        owners,
+        ctx.get("stack_tiles"),
+        remote=remote,
+        host_names=_host_names(),
+        detail_for=detail_for,
+        console_enabled=bool(config.MISSIONS_ENABLED and config.MISSIONS.console.enabled),
+    )
     return ctx
 
 

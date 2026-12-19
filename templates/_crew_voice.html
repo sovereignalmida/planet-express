@@ -1,0 +1,9 @@
+{% if voice and voice.text %}
+<aside class="crew-voice {{ voice.level or 'ok' }}" aria-label="{{ voice.name }} report">
+  <img src="{{ url_for('static', filename='characters/futurama/avatar/' + voice.avatar) }}" alt="{{ voice.name }}" width="40" height="40">
+  <div class="crew-voice-body">
+    <div class="crew-voice-who"><strong>{{ voice.name }}</strong><span>{{ voice.role }}</span></div>
+    <p>{{ voice.text }}</p>
+  </div>
+</aside>
+{% endif %}

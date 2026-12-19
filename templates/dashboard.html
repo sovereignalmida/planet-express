@@ -35,6 +35,17 @@
 
       <!-- ═══ OVERVIEW ═══ -->
       <div class="tab-panel active" data-tab-panel="overview">
+        {# 5.4: Farnsworth's good-news strip moves to the top of Overview, matching the crew voice strips across every tab. #}
+        {% if ctx.crew_voices and ctx.crew_voices.overview and ctx.crew_voices.overview.text %}
+        {% set voice = ctx.crew_voices.overview %}
+        <aside class="crew-voice overview-professor {{ voice.level or 'ok' }}" aria-label="{{ voice.name }} report">
+          <img src="{{ url_for('static', filename='characters/futurama/avatar/' + voice.avatar) }}" alt="{{ voice.name }}" width="40" height="40">
+          <div class="crew-voice-body">
+            <div class="crew-voice-who"><strong>{{ voice.name }}</strong><span>{{ voice.role }}</span></div>
+            <p>{{ voice.text }}</p>
+          </div>
+        </aside>
+        {% endif %}
         {# 5.1 the bridge (docs/designs/v5.1-overview-bridge.md §4.3): NEEDS YOU, four numbers, a row per host, the stacks. #}
         {% with full = false %}{% include "_needs_strip.html" %}{% endwith %}
         {% set nums = ctx.bridge.numbers %}
@@ -263,16 +274,13 @@
           <div class="errors-terminal">{% for e in sys.parsed_errors[:8] %}<div class="errors-terminal-line"><span class="ts">{{ e.ts }}</span> <span class="host">{{ e.host }}</span> <span class="proc">{{ e.proc }}</span> <span class="msg">{{ e.msg }}</span></div>{% endfor %}</div>
         </section>
         {% endif %}
-        <aside class="overview-professor">
-          <img src="{{ url_for('static', filename='characters/futurama/avatar/farnsworth.png') }}" alt="Professor Farnsworth">
-          <p>{{ ctx.professor_lines.overview }}</p>
-        </aside>
         {% include "_host_drawers.html" %}
 
       </div>
 
       <!-- ═══ BACKUPS ═══ -->
       <div class="tab-panel" data-tab-panel="backups">
+        {% if ctx.crew_voices and ctx.crew_voices.backups %}{% with voice = ctx.crew_voices.backups %}{% include "_crew_voice.html" %}{% endwith %}{% endif %}
         {% set sb = ctx.system_and_backups %}
         {% set backup_jobs = sb.backups if sb.available else {} %}
         {% set backup_cadence_label = {'daily': 'every 24h', 'weekly': 'every 7d'} %}
@@ -457,6 +465,7 @@
 
       <!-- ═══ NETWORK ═══ -->
       <div class="tab-panel" data-tab-panel="network">
+        {% if ctx.crew_voices and ctx.crew_voices.network %}{% with voice = ctx.crew_voices.network %}{% include "_crew_voice.html" %}{% endwith %}{% endif %}
         {% set ad = ctx.adguard_stats|default({'available': False, 'configured': False}, true) %}
         <section class="panel net-adguard">
           <div class="net-adguard-id">
@@ -501,6 +510,26 @@
           {% elif not zones.zones %}
           <p class="muted-body">No routers reported.</p>
           {% else %}
+            {% if ctx.down_routers %}
+            <div class="net-down-strip" role="region" aria-label="Down routers">
+              <div class="net-down-head"><strong>{{ ctx.down_routers | length }} ROUTER{{ '' if ctx.down_routers | length == 1 else 'S' }} DOWN</strong><span>jump to the stack or ask the Console</span></div>
+              <ul class="net-down-list">
+                {% for dr in ctx.down_routers %}
+                <li class="net-down-item">
+                  <div class="net-down-info">
+                    <span class="net-down-name">{{ dr.name }}</span>
+                    <span class="net-down-meta">status {{ dr.status }}{% if dr.container %} · {{ dr.container }}{% endif %}</span>
+                  </div>
+                  <div class="net-down-acts">
+                    {% if dr.stack %}<a class="pe-btn" href="#drawer={{ dr.stack }}">Open {{ dr.stack_label }}</a>{% endif %}
+                    {% if dr.detail %}<a class="pe-btn" href="{{ dr.detail }}">Container</a>{% endif %}
+                    {% if dr.console_href %}<a class="pe-btn" href="{{ dr.console_href }}">Ask the Console</a>{% endif %}
+                  </div>
+                </li>
+                {% endfor %}
+              </ul>
+            </div>
+            {% endif %}
             {% for zone in zones.zones %}
             <div class="net-zone">
               <div class="net-zone-label">
@@ -556,6 +585,7 @@
        draft, review sheet, apply request, or activation watch. Config text is loaded
        only from /api/config by static/config.js. -->
   <div class="tab-panel config-dock" data-tab-panel="config" id="config-panel">
+    {% if ctx.crew_voices and ctx.crew_voices.config %}{% with voice = ctx.crew_voices.config %}{% include "_crew_voice.html" %}{% endwith %}{% endif %}
     <p id="config-loading" role="status">Open this tab to load config…</p>
     <div id="config-workspace" class="config-split" hidden>
 
@@ -695,7 +725,6 @@
         <h2 id="computer-log-title">SHIP'S COMPUTER LOG</h2>
         <ul>
           <li><span>› overview</span>{{ ctx.professor_lines.overview }}</li>
-          {% if ctx.professor_lines.hosts %}<li><span>› hosts</span>{{ ctx.professor_lines.hosts }}</li>{% endif %}
           <li><span>› backups</span>{{ ctx.professor_lines.backups }}</li>
           <li><span>› network</span>{{ ctx.professor_lines.network }}</li>
           <li><span>› missions</span>{{ ctx.professor_lines.missions }}</li>

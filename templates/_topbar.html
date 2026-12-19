@@ -16,11 +16,11 @@
       {% set badge_level = bridge.level if bridge else 'warn' %}
       {% for name, label in [("overview", "Overview"), ("console", "Console"), ("network", "Network"), ("backups", "Backups"), ("missions", "Missions"), ("memory", "Memory"), ("config", "Config"), ("crew", "Crew")] %}
       {% if name == "console" %}{% if console_enabled() %}
-      <a class="tab{{ ' active' if page == 'console' }}" href="{{ url_for('console_page') }}">Console</a>
+      <a{{ ' aria-current="page"' | safe if page == 'console' }} class="tab{{ ' active' if page == 'console' }}" href="{{ url_for('console_page') }}">Console</a>
       {% endif %}
-      {% elif name == "missions" %}<a class="tab{{ ' active' if page == 'missions' }}" href="/missions">Missions</a>
-      {% elif name == "memory" %}{% if missions_enabled() %}<a class="tab{{ ' active' if page == 'memory' }}" href="/memory">Memory</a>{% endif %}
-      {% elif page == "dashboard" %}<button class="tab{{ ' active' if loop.first }}" data-tab="{{ name }}" type="button">{{ label }}{% if name == "overview" and badge %} <span class="tab-badge {{ badge_level }}" title="{{ badge }} waiting on you">{{ badge }}</span>{% endif %}</button>
+      {% elif name == "missions" %}<a{{ ' aria-current="page"' | safe if page == 'missions' }} class="tab{{ ' active' if page == 'missions' }}" href="/missions">Missions</a>
+      {% elif name == "memory" %}{% if missions_enabled() %}<a{{ ' aria-current="page"' | safe if page == 'memory' }} class="tab{{ ' active' if page == 'memory' }}" href="/memory">Memory</a>{% endif %}
+      {% elif page == "dashboard" %}<button{{ ' aria-current="page"' | safe if loop.first }} class="tab{{ ' active' if loop.first }}" data-tab="{{ name }}" type="button">{{ label }}{% if name == "overview" and badge %} <span class="tab-badge {{ badge_level }}" title="{{ badge }} waiting on you">{{ badge }}</span>{% endif %}</button>
       {% else %}<a class="tab" href="{{ url_for('index') }}#{{ name }}">{{ label }}{% if name == "overview" and badge %} <span class="tab-badge {{ badge_level }}" title="{{ badge }} waiting on you">{{ badge }}</span>{% endif %}</a>
       {% endif %}{% endfor %}
     </nav>

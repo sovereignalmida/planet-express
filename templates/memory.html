@@ -41,6 +41,7 @@
 </article>
 {% endmacro %}
 {% block content %}
+{% with voice = crew_voice %}{% include "_crew_voice.html" %}{% endwith %}
 {% if unavailable %}
 <section class="panel" aria-label="Unavailable">
   <div class="panel-head-row"><h3>SHIP'S MEMORY</h3><span class="status-chip">UNAVAILABLE</span></div>

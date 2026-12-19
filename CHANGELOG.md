@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-19
+
+5.4 finishes the v5 UI redesign (`docs/designs/v5.4-remaining-tabs-and-phone-nav.md`): Crew Voice strips across every
+domain, Network down-router actions, responsive phone nav across all pages, and the Overview stack drawer fix.
+
+### Added
+- **Crew Voice strips across every domain.** Farnsworth's "Good news, everyone!" bar moves to the top of Overview, and
+  each crew member now reports in at the top of their own tab/page using one shared `<aside class="crew-voice">` strip:
+  Farnsworth (Overview), Leela (Network), Hermes (Backups), Bender (Missions › Record), Zapp Brannigan (Missions › Needs
+  You), Dr. Zoidberg (Missions › Updates), Amy (Memory), and Scruffy (Config).
+- **Network tab actions for down routers.** When Traefik reports a down router, a `.net-down-strip` banner at the top of
+  the Routing Matrix lists it with **Open `<stack>`**, **Container**, and **Ask the Console** actions.
+
+### Changed
+- **Unified phone navigation (`<= 760px`) across every page.** `_topbar.html` adds `aria-current="page"` on the active
+  tab and stacks cleanly on phones (brand + SCAN/LOG OUT on row 1, full-width scrollable `.tabs` with `40px` tap targets
+  on row 2, compact status on row 3). Backups, Config, Network, and Crew stack cleanly on narrow viewports.
+- **Crew computer log** drops the obsolete `› hosts` line (Hosts folded into Overview in 5.1).
+
+### Fixed
+- **Overview stack drawer overlap.** Dual-route services with a widget dot (e.g. `audiobookshelf`, `immich-server`) no
+  longer paint `LAN ↗` over the service name: `.pe-drawer-actions` wraps cleanly at `225px` and long names truncate with
+  ellipsis.
+
 ## [5.3.0] - 2026-12-19
 
 5.3 brings Missions, Memory and the Console rail onto the v5 design system (`docs/designs/v5.3-missions-and-console.md`),
