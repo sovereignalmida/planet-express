@@ -147,12 +147,37 @@ def summarize_health(enforced: dict | None = None) -> dict:
     }
 
 
+def lan_tls_finding() -> dict | None:
+    """One Hull diagnostics finding while PE cannot verify the LAN certificate (5.4.2): an https check of a LAN name could
+    never pass here. The same cached probe the Console's plan checks use; None when it passes or cannot tell."""
+    domain = str(getattr(config, "LAN_ONLY_DOMAIN", "") or "")
+    if not domain:
+        return None
+    try:
+        from planet_express.missions.verify.checks import tls_trust_problem
+        why = tls_trust_problem(domain, wait=False)          # a page never waits on a handshake
+    except Exception:                          # noqa: BLE001 - a probe failure adds nothing to the page
+        return None
+    if not why:
+        return None
+    fix = "Add the CA that signs the LAN certificate to this host's system trust store."
+    if "key usage" in why.lower():
+        fix += (" This CA certificate also lacks the keyUsage extension that Python requires: re-issue it with the same key and "
+                "keyUsage = critical, keyCertSign, cRLSign.")
+    return {"severity": "high", "category": "tls", "resource": "LAN certificate trust",
+            "description": f"PE cannot verify the LAN certificate: {why}. HTTPS checks of *.{domain} fail until it can. {fix}"}
+
+
 def summarize_findings() -> dict:
     # "list" not "items" -- a dict key literally named "items"/"keys"/"values"/etc.
     # collides with Jinja2's dot-attribute-access shorthand (it tries getattr()
     # before __getitem__, and every dict has a real builtin .items() method), which
     # would silently return the bound method instead of the value in the template.
     findings = load_findings()
+    tls = lan_tls_finding()
+    if not findings and tls:
+        return {"counts": {"critical": 0, "high": 1, "medium": 0, "low": 0}, "list": [tls], "top": [tls],
+                "medium_list": [], "low_list": [], "analyzed_at": None, "available": True}
     if not findings:
         return {
             "counts": {"critical": 0, "high": 0, "medium": 0, "low": 0}, "list": [],
@@ -160,13 +185,14 @@ def summarize_findings() -> dict:
             "available": False,
         }
 
+    rows = list(findings.findings) + ([tls] if tls else [])
     counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
-    for f in findings.findings:
+    for f in rows:
         sev = str(f.get("severity", "")).lower()
         if sev in counts:
             counts[sev] += 1
 
-    ranked = sorted(findings.findings, key=_severity_rank)
+    ranked = sorted(rows, key=_severity_rank)
     # Split for the template: critical/high (and anything with an unrecognized severity,
     # so it's never silently hidden) always render in full. Medium/low get their own
     # collapsed <details> -- a healthy fleet can easily rack up 20+ routine low findings

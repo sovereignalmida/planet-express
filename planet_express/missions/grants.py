@@ -13,6 +13,7 @@ canonical JSON, `canonical.py`); nothing here ever edits a grant.
 
 import os
 import re
+import stat
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -57,8 +58,50 @@ def grant_hash(grant: Grant) -> str:
     return grant.hash()
 
 
+def new_stack_problems(names: Collection[str], stacks_root: str | None) -> list[str]:
+    """Why each new stack (5.4.2) cannot be created where it would go: `<stacks_root>/<name>` must not exist, or must be an empty
+    directory that is not a symlink. Checked at confirm and again when the run's checkpoint is taken."""
+    out: list[str] = []
+    if not names:
+        return out
+    if not stacks_root:
+        return ["a new stack needs the stacks root, and this host has none configured"]
+    from .checkpoint.provider import default_project_name
+    try:
+        others = {default_project_name(e) for e in os.listdir(stacks_root) if e not in names and not e.startswith(".")}
+    except OSError as exc:
+        return [f"the stacks root cannot be read ({type(exc).__name__})"]
+    projects = [default_project_name(n) for n in names]
+    for name, project in zip(names, projects, strict=True):
+        # Undo takes down the project named after the folder: one shared with another stack would take that stack down too.
+        if not project:
+            out.append(f"new stack {name!r}: its name gives no compose project name")
+        elif project in others or projects.count(project) > 1:
+            out.append(f"new stack {name!r}: its compose project name {project!r} is already another stack's")
+    for name in names:
+        path = os.path.join(stacks_root, name)
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            out.append(f"new stack {name!r}: its folder cannot be checked ({type(exc).__name__})")
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            out.append(f"new stack {name!r}: {path} already exists and is not a folder")
+            continue
+        try:
+            empty = not os.listdir(path)
+        except OSError as exc:
+            out.append(f"new stack {name!r}: its folder cannot be read ({type(exc).__name__})")
+            continue
+        if not empty:
+            out.append(f"new stack {name!r}: {path} already exists and is not empty")
+    return out
+
+
 def validate_grant(grant: Grant, *, inventory: Inventory, known_checks: Collection[str], known_tools: Collection[str],
-                   limits: SiteLimits, verification_plan: VerificationPlan | None = None) -> list[str]:
+                   limits: SiteLimits, verification_plan: VerificationPlan | None = None, stacks_root: str | None = None) -> list[str]:
     """Every reason this grant must not be offered for approval; empty means valid."""
     out: list[str] = []
     scope = grant.scope
@@ -71,6 +114,10 @@ def validate_grant(grant: Grant, *, inventory: Inventory, known_checks: Collecti
     for service in scope.services:
         if service not in inventory.services:
             out.append(f"scope service {service!r} is not in the discovered inventory")
+    for stack in scope.new_stacks:
+        if stack in inventory.stacks:
+            out.append(f"new stack {stack!r} is already a stack on this host")
+    out += new_stack_problems(scope.new_stacks, stacks_root)
     for n, path in enumerate(scope.files, 1):
         why = scope_file_problem(path)
         if why:
@@ -126,7 +173,7 @@ def _tool_names(grant: Grant, known: Collection[str]) -> tuple[str, ...]:
 def _scope_paths(grant: Grant, stacks_root: str | None) -> list[str]:
     if not stacks_root:
         return []
-    stacks = dict.fromkeys([*grant.scope.stacks, *(s.split("/", 1)[0] for s in grant.scope.services)])
+    stacks = dict.fromkeys([*grant.scope.stacks, *grant.scope.new_stacks, *(s.split("/", 1)[0] for s in grant.scope.services)])
     return [os.path.join(stacks_root, s) for s in stacks]
 
 
@@ -209,4 +256,4 @@ def scan_session_env(se: SessionEnv, secrets: Collection[str], *, max_files: int
 
 
 __all__ = ["EnvLeak", "Inventory", "SessionEnv", "SiteLimits", "build_session_env", "grant_hash", "make_env_policy",
-           "scan_session_env", "validate_grant"]
+           "new_stack_problems", "scan_session_env", "validate_grant"]

@@ -35,7 +35,7 @@ def grant_resources(grant: Grant) -> list[str]:
     """The lease set a grant implies: every scoped stack and service on every host."""
     out: list[str] = []
     for host in grant.scope.hosts:
-        out += [f"host:{host}/stack:{s}" for s in grant.scope.stacks]
+        out += [f"host:{host}/stack:{s}" for s in [*grant.scope.stacks, *getattr(grant.scope, "new_stacks", ())]]
         out += [f"host:{host}/service:{s}" for s in grant.scope.services]
         # rc14.5: the plan's own files, so two runs cannot change the same file at once (one's Undo would overwrite the other's).
         # Lease overlap is lexical, so the resolved path is leased too: two spellings of one file (a symlink) still conflict.
@@ -70,7 +70,7 @@ def stack_lease_paths(grant: Grant, stacks_root: str | Sequence[str] | None) -> 
 
     out: dict[str, list[str]] = {}
     for host in grant.scope.hosts:
-        for stack in grant.scope.stacks:
+        for stack in [*grant.scope.stacks, *getattr(grant.scope, "new_stacks", ())]:      # 5.4.2: a new stack's folder too
             out[f"host:{host}/stack:{stack}"] = directories(stack, host)
         for service in grant.scope.services:
             out[f"host:{host}/service:{service}"] = directories(service.split("/", 1)[0], host)

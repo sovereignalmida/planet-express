@@ -62,7 +62,7 @@
         </ul></details>
         {% elif r.runs %}
         <ul class="mc-rec-runs">
-          {% for run in r.runs %}<li><span class="mc-rec-outcome o-{{ run.outcome }}">{{ OUTCOME_LABELS.get(run.outcome, run.outcome) }}</span> {% if run.id %}<a href="{{ run.href }}">{{ run.id }}</a> {{ run.title }}{% elif run.href %}<a class="mc-rec-runlink" href="{{ run.href }}">{{ run.title }}</a>{% else %}{{ run.title }}{% endif %}</li>{% endfor %}
+          {% for run in r.runs %}<li><span class="mc-rec-outcome o-{{ run.outcome }}">{{ OUTCOME_LABELS.get(run.outcome, run.outcome) }}</span> {% if run.id %}<a href="{{ run.href }}">{{ run.id }}</a> {{ run.title }}{% if run.detail %} · {{ run.detail }}{% endif %}{% elif run.href %}<a class="mc-rec-runlink" href="{{ run.href }}">{{ run.title }}</a>{% else %}{{ run.title }}{% endif %}</li>{% endfor %}
         </ul>
         {% endif %}
       </div>

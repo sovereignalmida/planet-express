@@ -226,10 +226,15 @@ def verifier_from_config(cfg: Any, *, missions: MissionStore, checkpoint: Any, p
                          enabled: bool | Callable[[], bool] | None = None) -> Verifier:
     """A Verifier over the `missions` config block. `scan` defaults to Leela's full scan; `enabled` to `cfg.enabled`."""
     from .checks import env_from_config
+    try:
+        from planet_express.core import config as core_config
+        lan_domain = str(getattr(core_config, "LAN_ONLY_DOMAIN", "") or "")
+    except Exception:                          # noqa: BLE001 - no config, no TLS trust probe
+        lan_domain = ""
     if scan is None:
         from planet_express.agents import leela as casa_leela
         scan = casa_leela.run_full
     return Verifier(missions=missions, checkpoint=checkpoint, scan=scan,
-                    env=env_from_config(cfg.verify, provider=provider, broker=broker), stacks_root=stacks_root,
+                    env=env_from_config(cfg.verify, provider=provider, broker=broker, lan_domain=lan_domain), stacks_root=stacks_root,
                     scan_timeout_s=float(cfg.verify.scan_timeout_s),
                     enabled=(lambda: cfg.enabled) if enabled is None else enabled)

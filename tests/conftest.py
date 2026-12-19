@@ -11,6 +11,15 @@ def _host_is_not_just_rebooted(monkeypatch):
     monkeypatch.setattr(boot_settle, "uptime_seconds", lambda: float("inf"))
 
 
+@pytest.fixture(autouse=True)
+def _no_lan_tls_probe(monkeypatch):
+    """5.4.2: the LAN TLS trust probe dials 127.0.0.1:443, whatever the test machine has there (a dev box's own proxy). Off by
+    default; a test of the probe passes its own `probe`."""
+    from planet_express.missions.verify import checks
+    monkeypatch.setattr(checks, "_tls_probe_once", lambda domain: None)
+    monkeypatch.setattr(checks, "_tls_cache", {})
+
+
 @pytest.fixture
 def isolated_widgets(tmp_path, monkeypatch):
     """A private copy of planet_express/widgets for tests that drop widget files into it. They used to write into the source

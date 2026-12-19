@@ -10,6 +10,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    field_validator,
     model_serializer,
     model_validator,
 )
@@ -64,6 +65,8 @@ def _without(doc: Any, keys: frozenset[str]) -> Any:
 # A file a plan names: absolute, normalised, no `..`, no NUL. The checkpoint captures it wherever it is (rc14.5).
 FILE_PATH_RE = re.compile(r"^/(?!.*(?:^|/)\.\.?(?:/|$))[^\0]*[^/]$")
 MAX_SCOPE_FILES = 32
+MAX_NEW_STACKS = 4
+NEW_STACK_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 MAX_SCOPE_FILE_CHARS = 440       # leaves room for the `host:<host>/path:` prefix inside a 512-character lease resource id
 
 
@@ -88,12 +91,31 @@ class GrantScope(_Strict):
     services: ShortList = []
     hosts: ShortList = ["local"]
     files: Annotated[list[Str], Field(max_length=MAX_SCOPE_FILES)] = []
+    # 5.4.2: stacks the run creates (not on the host yet). Leased like a stack; Undo takes them down and moves their folder aside.
+    new_stacks: Annotated[list[Str], Field(max_length=MAX_NEW_STACKS)] = []
+
+    @field_validator("new_stacks")
+    @classmethod
+    def _new_stack_names(cls, value: list[str]) -> list[str]:
+        if not all(NEW_STACK_RE.fullmatch(name) for name in value):
+            raise ValueError("a new stack is a plain name (letters, digits, `.`, `_`, `-`; it starts with a letter or digit)")
+        if len(set(value)) != len(value):
+            raise ValueError("a new stack is named twice")
+        return value
+
+    @model_validator(mode="after")
+    def _new_stacks_are_new(self) -> "GrantScope":
+        if set(self.new_stacks) & set(self.stacks):
+            raise ValueError("a stack cannot be both an existing scope stack and a new one")
+        return self
 
     @model_serializer(mode="wrap")
     def _drop_empty_files(self, handler: Any) -> Any:
         out = handler(self)
-        if isinstance(out, dict) and not out.get("files"):
-            out.pop("files", None)
+        if isinstance(out, dict):
+            for key in ("files", "new_stacks"):           # left out when empty: every grant made before them keeps its hash
+                if not out.get(key):
+                    out.pop(key, None)
         return out
 
     @classmethod

@@ -21,6 +21,14 @@ from planet_express.core.redact import redact
 
 PROVIDER_VERSION = 2          # 2: `recreate` (force-recreate) replaced by `up` and `restart`; `service_configs`; facts carry `state`
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
+
+
+def default_project_name(stack: str) -> str:
+    """The project name Compose gives a folder with no `name:` (lower case, only `a-z0-9_-`, starting with a letter or digit)."""
+    return re.sub(r"[^a-z0-9_-]", "", stack.lower()).lstrip("_-")
+
+
 SERVICE_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$")
 # Compose's own selection: the first base file that exists, then the first override that exists.
 BASE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -370,6 +378,37 @@ class _DockerCheckpointProvider:
     def stop(self, services: Sequence[str]) -> RecreateResult:
         """`compose stop <services>`: a service that was stopped at the checkpoint, after `up` recreated it, is left stopped."""
         return self._compose_action(services, "stop", ())
+
+    def down_project(self, stack: str, project: str) -> RecreateResult:
+        """5.4.2, Undo of a stack the run created: `compose -p <project> down --remove-orphans`, NEVER `-v` (named volumes and data
+        stay). `project` is the one PE recorded when the checkpoint was taken (the folder's default name), never one read from files
+        the run wrote: a `name:` in them could name another stack's project, which `down --remove-orphans` would then empty. When
+        the stack's files now resolve to a different project, nothing is done and the reason says so."""
+        if not NAME_RE.fullmatch(stack):
+            return RecreateResult(False, (), f"{stack!r} is not a stack name")
+        if not PROJECT_RE.fullmatch(project or ""):
+            return RecreateResult(False, (), f"{stack}: no compose project name to take down")
+        chain = self.compose_chain(stack)
+        resolved = self.project_name(stack) if chain else None
+        if resolved is not None and resolved != project:
+            return RecreateResult(False, (), f"{stack}: its compose files now name the project {resolved[:64]!r}, not {project!r} as PE "
+                                             "recorded, so PE did not take it down; take it down by hand")
+        # Backstop: every container of that project must belong to this stack's folder (Compose records where it was started).
+        rc, out, _err = self.run(["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}", "--format",
+                                  '{{.Label "com.docker.compose.project.working_dir"}}'], DOCKER_TIMEOUT_S)
+        if rc != 0:
+            return RecreateResult(False, (), f"{stack}: its containers could not be listed, so PE did not take it down")
+        folder = str(self.stacks_root / stack)
+        foreign = sorted({line.strip() for line in out.splitlines() if line.strip() and line.strip() != folder})
+        if foreign:
+            return RecreateResult(False, (), f"{stack}: the project {project!r} also has containers started from {foreign[0][:120]}, "
+                                             "so PE did not take it down; take it down by hand")
+        files = [arg for c in chain for arg in ("-f", c.real_path)]
+        timeout = action_timeout(8)
+        rc, out, err = self.run([*self.compose_argv, "-p", project, *files, "down", "--remove-orphans"], timeout)
+        if rc != 0:
+            return RecreateResult(False, (), f"{stack}: " + _failure_reason("compose down", rc, out, err, timeout))
+        return RecreateResult(True, (f"project:{project}",))
 
 
 class SystemdCheckpointProvider(_DockerCheckpointProvider):

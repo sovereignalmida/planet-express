@@ -258,7 +258,7 @@
     function ctxRows(x) {
       const list = items => items.length ? items.join(", ") : "none";
       if (state.ctxTab === "scope") return [["Can act on", { run: "the confirmed run", last_run: "nothing: the last run has ended" }[x.scope.kind] || "nothing: read-only"], ["Stacks", list(x.scope.stacks)],
-        ["Services", list(x.scope.services)]];
+        ["Services", list(x.scope.services)], ...((x.scope.new_stacks || []).length ? [["New stacks", list(x.scope.new_stacks)]] : [])];
       if (state.ctxTab === "limits") return [["Usual conversation size (a mark, not a stop)", x.limits.token_budget.toLocaleString() + " tokens"], ["Time" + (x.limits.kind === "run" ? " (the run)" : " (one turn)"), x.limits.minutes + " min"], ["Steps" + (x.limits.kind === "run" ? " (the run)" : " (one turn)"), String(x.limits.steps)]];
       if (state.ctxTab === "record") return [["Events", String(x.record.events)], ["Runs", String(x.record.runs)], ["Checkpoint", x.record.checkpoint ? "taken" : "none"]];
       return [["Incident", x.evidence.incident || "none"], ["Turns", String(x.evidence.turns)], ["Usage", x.evidence.budget_used_pct + "% of the usual size"]];
@@ -455,8 +455,13 @@
     // information, not a failure, so a neutral line.
     function leftAloneNote(x) {
       const names = x.rollback && Array.isArray(x.rollback.left_alone) ? x.rollback.left_alone : [];
-      if (!names.length) return null;
-      return el("div", "pe-note pe-con-left-alone", "Changed since this run, left as it is: " + names.join(", "));
+      const removed = x.rollback && Array.isArray(x.rollback.removed_stacks) ? x.rollback.removed_stacks : [];
+      // 5.4.2: a stack this run created is taken down by Undo and its folder moved into the checkpoint store, never deleted.
+      const gone = removed.length ? el("div", "pe-note pe-con-left-alone", "Undo removed the new stack" + (removed.length > 1 ? "s " : " ") +
+        removed.join(", ") + (removed.length > 1 ? " (their folders are kept beside the stacks, in .pe-undone)" : " (its folder is kept beside the stacks, in .pe-undone)")) : null;
+      if (!names.length) return gone;
+      const left = el("div", "pe-note pe-con-left-alone", "Changed since this run, left as it is: " + names.join(", "));
+      return gone ? add(el("div", ""), gone, left) : left;
     }
     function runButtons(x, names) {
       const wrap = el("div", "pe-tripwire-btns");
@@ -654,7 +659,8 @@
       const scrim = el("div", "pe-sheet-scrim"); scrim.addEventListener("click", () => closeSheet(true));
       const dialog = el("div", "pe-sheet center"); dialog.setAttribute("role", "dialog"); dialog.setAttribute("aria-modal", "true"); dialog.setAttribute("aria-label", "Confirm");
       const row = (label, value, warn) => add(el("div", "pe-auth-row" + (warn ? " warn" : "")), el("span", "pe-label", label), el("span", "", value));
-      const scope = [...v.scope.stacks.map(s => s + " (stack)"), ...v.scope.services].join(" · ") || "nothing";
+      const scope = [...v.scope.stacks.map(s => s + " (stack)"), ...(v.scope.new_stacks || []).map(s => s + " (new stack: Undo takes it down)"),
+                     ...v.scope.services].join(" · ") || "nothing";
       const wont = v.will_not_touch.length ? v.will_not_touch.join(" · ") : "nothing listed";
       const rows = el("div", "pe-auth");
       add(rows, row("SCOPE", scope), row("ACCESS", v.access, true), row("WILL NOT TOUCH", wont),

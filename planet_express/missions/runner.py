@@ -362,7 +362,8 @@ def build_mission_runner(
         console_runtime = ConsoleRuntime(containment, console_store, cfg.console, worker_socket=cfg.worker_socket,
                                          env_policy=env_policy, broker=model_broker,
                                          inventory=getattr(controls, "inventory", None),
-                                         checks=_check_availability(verifier), other_hosts=_other_hosts_text)
+                                         checks=_check_availability(verifier), other_hosts=_other_hosts_text,
+                                         missions=MissionStore(store))
 
     def runtime_for(mission):
         if getattr(mission, "runtime", None) != "console":

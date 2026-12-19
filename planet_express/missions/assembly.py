@@ -82,8 +82,8 @@ def discover_inventory(stacks_root: str) -> Inventory:
     except OSError:
         return Inventory(hosts=("local",), stacks=(), services=())
     for entry in entries:
-        if not entry.is_dir(follow_symlinks=False):
-            continue
+        if not entry.is_dir(follow_symlinks=False) or entry.name.startswith("."):
+            continue                                   # `.pe-undone` (5.4.2) and other hidden folders are not stacks
         for name in _COMPOSE_NAMES:
             path = os.path.join(entry.path, name)
             try:
@@ -129,7 +129,7 @@ def build_repair_controls(store: Store, cfg: Any, wiring: RepairWiring, *, conta
 
     def validator(grant: Grant, plan: VerificationPlan) -> list[str]:
         return validate_grant(grant, inventory=inventory(), known_checks={c.id for c in plan.checks}, known_tools=known_tools,
-                              limits=limits, verification_plan=plan)
+                              limits=limits, verification_plan=plan, stacks_root=stacks_root)
 
     return RepairControls(checkpoint=checkpoint, verifier=verifier, validator=validator, inventory=inventory)
 

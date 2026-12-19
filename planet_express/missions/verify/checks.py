@@ -365,6 +365,8 @@ class CheckEnv:
     mission_id: str = ""
     executing_since: float | None = None              # when the mission last entered `executing` (the verifier sets it)
     python: str = field(default_factory=lambda: sys.executable)
+    lan_domain: str = ""                              # `lan_only_domain`: the TLS trust probe runs only when it is set
+    tls_probe: Callable[[str], str | None] | None = None   # None = `tls_trust_problem`
 
 
 @dataclass(frozen=True)
@@ -381,6 +383,32 @@ def _pass(detail: str = "ok") -> Outcome:
     return Outcome(True, detail[:200])
 
 
+REASON_MAX = 160
+
+
+def failure_reason(exc: BaseException) -> str:
+    """`<Class>: <why>` for a failed connection or read, redacted, one line, at most REASON_MAX characters. A certificate error
+    gives its `verify_message` ("CA cert does not include key usage extension"); an OSError its strerror; an HTTP protocol error
+    a fixed phrase, since its message can carry the server's own bytes (a check never copies what the far side sent)."""
+    name = type(exc).__name__
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        why = exc.verify_message or exc.reason or str(exc)
+    elif isinstance(exc, http.client.RemoteDisconnected):
+        why = "the server closed the connection without replying"
+    elif isinstance(exc, http.client.HTTPException):
+        why = "the reply was not valid HTTP"
+    elif isinstance(exc, ssl.SSLError):
+        why = exc.reason or str(exc)
+    elif isinstance(exc, OSError):
+        why = exc.strerror or str(exc)
+    else:
+        why = ""                              # any other exception's text may be the far side's or the agent's: the class only
+    from planet_express.core.redact import redact
+    why = " ".join(redact(str(why or "")).split())
+    text = f"{name}: {why}" if why else name
+    return text if len(text) <= REASON_MAX else text[:REASON_MAX - 1] + "…"
+
+
 # ── the checks ───────────────────────────────────────────────────────────────────────────────────────
 
 def check_http(p: HttpParams, env: CheckEnv, timeout_s: int) -> Outcome:
@@ -394,7 +422,7 @@ def check_http(p: HttpParams, env: CheckEnv, timeout_s: int) -> Outcome:
         try:
             resp = env.http(req)
         except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as exc:
-            return _fail(f"probe {i + 1}/{p.consecutive}: connection failed ({type(exc).__name__})")
+            return _fail(f"probe {i + 1}/{p.consecutive}: connection failed ({failure_reason(exc)})")
         if resp.status != p.expect_status:
             return _fail(f"probe {i + 1}/{p.consecutive}: status {resp.status}, wanted {p.expect_status}")
         if p.expect_body is not None and p.expect_body.encode("utf-8") not in resp.body:
@@ -418,7 +446,9 @@ def check_exec_probe(p: ExecProbeParams, env: CheckEnv, timeout_s: int) -> Outco
         return _fail(refusal)
     rc, out, _err, _trunc = env.run(["docker", "exec", p.container, *p.argv], timeout_s, env.max_output_bytes)
     if rc != 0:
-        return _fail(f"probe exited {rc}")
+        why = {124: ": it probably timed out", 126: ": it could not be run",
+               127: ": the command was not found (in the container, or docker itself)"}.get(rc, "")
+        return _fail(f"probe exited {rc}{why}")
     if p.expect_contains is not None and p.expect_contains not in out:
         return _fail("probe exited 0 but its output does not match")
     return _pass("probe exited 0")
@@ -620,8 +650,8 @@ def check_log_absent(p: LogAbsentParams, env: CheckEnv, timeout_s: int) -> Outco
 def check_file_state(p: FileStateParams, env: CheckEnv, timeout_s: int) -> Outcome:
     try:
         fd = os.open(p.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except OSError:
-        return _fail("file is absent or not openable (a symlink is refused)")
+    except OSError as exc:
+        return _fail(f"file is absent, not openable or a symlink ({failure_reason(exc)})")
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
@@ -642,8 +672,8 @@ def check_file_state(p: FileStateParams, env: CheckEnv, timeout_s: int) -> Outco
                     return _fail("file is too large or too slow to hash")
             if digest.hexdigest() != p.sha256:
                 return _fail("sha256 differs")
-    except OSError:
-        return _fail("file could not be read")
+    except OSError as exc:
+        return _fail(f"file could not be read ({failure_reason(exc)})")
     finally:
         os.close(fd)
     return _pass("matches")
@@ -658,7 +688,7 @@ def check_query(p: QueryParams, env: CheckEnv, timeout_s: int) -> Outcome:
     try:
         result = env.broker.core_read(env.mission_id, p.tool, args)
     except Exception as exc:                  # noqa: BLE001 - a refusal or a handler failure is a failed check, never a crash
-        return _fail(f"the broker refused or failed ({type(exc).__name__})")
+        return _fail(f"the broker refused or failed ({failure_reason(exc)})")
     if not isinstance(result, dict) or result.get("ok") is not True:
         return _fail("the tool did not accept the query")
     if p.expect_contains is not None and p.expect_contains not in str(result.get("output", "")):
@@ -693,7 +723,7 @@ def _call_with_deadline(fn: Callable[[], Outcome], budget_s: float) -> Outcome:
         try:
             box.append(fn())
         except Exception as exc:              # noqa: BLE001 - any error inside a check is a failure
-            box.append(_fail(f"error ({type(exc).__name__})"))
+            box.append(_fail(f"error ({failure_reason(exc)})"))
 
     thread = threading.Thread(target=target, daemon=True, name="verify-check")
     thread.start()
@@ -726,15 +756,125 @@ def run_check(check: VerificationCheck, env: CheckEnv) -> CheckResult:
 
 # ── which checks this host can run ─────────────────────────────────────────────────────────────────
 
+TLS_PROBE_TTL_S = 600.0
+TLS_PROBE_TIMEOUT_S = 3.0
+TLS_PROBE_ADDRESS = ("127.0.0.1", 443)
+_X509_HOSTNAME_MISMATCH = 62
+_tls_cache: dict[str, tuple[float, str | None]] = {}
+_tls_lock = threading.Lock()
+
+
+def _tls_probe_once(domain: str) -> str | None:
+    """One TLS handshake with this host's own reverse proxy, as `default_http` would make it for a LAN name. The certificate
+    failure's reason, or None: a pass, no listener, or any error that is not about trust (reachability is the check's job)."""
+    try:
+        sock = socket.create_connection(TLS_PROBE_ADDRESS, timeout=TLS_PROBE_TIMEOUT_S)
+    except OSError:
+        return None
+    try:
+        with ssl.create_default_context().wrap_socket(sock, server_hostname=f"pe-probe.{domain}"):
+            return None
+    except ssl.SSLCertVerificationError as exc:
+        if exc.verify_code == _X509_HOSTNAME_MISMATCH:
+            return None                       # the proxy's default certificate is not the LAN wildcard: not a trust fault
+        why = " ".join(str(exc.verify_message or exc.reason or "certificate verify failed").split())[:REASON_MAX]
+    except (OSError, ValueError):
+        return None
+    finally:
+        sock.close()
+    # A proxy with no wildcard serves its own default certificate for an unknown name (Traefik's is self-signed): that failure says
+    # nothing about the LAN names. It counts only when the certificate served is the one for `*.<domain>`.
+    return why if _served_cert_covers(domain) else None
+
+
+def _served_cert_covers(domain: str) -> bool:
+    """Does the certificate 127.0.0.1:443 serves for `pe-probe.<domain>` name `*.<domain>` (or that host)? Read without verifying
+    (it is only looked at, never trusted); False when it cannot be read or decoded."""
+    import tempfile
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    try:
+        with socket.create_connection(TLS_PROBE_ADDRESS, timeout=TLS_PROBE_TIMEOUT_S) as raw, \
+                ctx.wrap_socket(raw, server_hostname=f"pe-probe.{domain}") as tls:
+            der = tls.getpeercert(binary_form=True)
+        if not der:
+            return False
+        with tempfile.NamedTemporaryFile("w", suffix=".pem") as handle:
+            handle.write(ssl.DER_cert_to_PEM_cert(der))
+            handle.flush()
+            decoded = ssl._ssl._test_decode_cert(handle.name)          # type: ignore[attr-defined]  # stdlib, used by its own tests
+    except (OSError, ValueError, AttributeError):
+        return False
+    names = {str(v).lower().rstrip(".") for k, v in decoded.get("subjectAltName", ()) if k == "DNS"}
+    domain = domain.lower()
+    return f"*.{domain}" in names or f"pe-probe.{domain}" in names
+
+
+_tls_refreshing: set[str] = set()
+
+
+def tls_trust_problem(domain: str, *, now: Callable[[], float] = time.monotonic,
+                      probe: Callable[[str], str | None] | None = None, wait: bool = True) -> str | None:
+    """Why an https check of `*.<domain>` cannot verify on this host, or None. Cached for TLS_PROBE_TTL_S per domain. With
+    `wait=False` (a page render) a stale or missing answer is refreshed in the background and the last one known is returned."""
+    if not domain:
+        return None
+    t = now()
+    with _tls_lock:
+        hit = _tls_cache.get(domain)
+        if hit is not None and t - hit[0] < TLS_PROBE_TTL_S:
+            return hit[1]
+        if not wait:
+            if domain not in _tls_refreshing:
+                _tls_refreshing.add(domain)
+                threading.Thread(target=_refresh_tls, args=(domain, now, probe), daemon=True, name="pe-tls-probe").start()
+            return hit[1] if hit is not None else None
+    why = (probe or _tls_probe_once)(domain)
+    with _tls_lock:
+        _tls_cache[domain] = (t, why)
+    return why
+
+
+def _refresh_tls(domain: str, now: Callable[[], float], probe: Callable[[str], str | None] | None) -> None:
+    try:
+        tls_trust_problem(domain, now=now, probe=probe)
+    except Exception:                         # noqa: BLE001, S110 - a background refresh never raises
+        pass
+    finally:
+        with _tls_lock:
+            _tls_refreshing.discard(domain)
+
+
+def lan_https_host(url: Any, domain: str) -> bool:
+    """True when `url` is https to a name under `domain` (the LAN names this host's reverse proxy serves)."""
+    if not domain or not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower().rstrip(".")
+    return parts.scheme == "https" and host.endswith("." + domain.lower().rstrip("."))
+
+
 @dataclass(frozen=True)
 class Availability:
     """The checks a verification plan may use on THIS host. A plan naming one it cannot run would only fail verification after the run
     (live M-19: `exec_probe` with an empty exec allowlist), so planners are told only what is available and plans are refused up front."""
     unavailable: dict[str, str] = field(default_factory=dict)     # kind -> why, in words
     exec_allowlist: frozenset[str] = frozenset()
+    lan_domain: str = ""
+    tls_untrusted: str | None = None          # why https to `*.<lan_domain>` cannot verify here (5.4.2), or None
 
     def kinds(self) -> list[str]:
         return sorted(k for k in PARAM_MODELS if k not in self.unavailable)
+
+    def tls_note(self) -> str | None:
+        """The line PLAN_FORMAT.md carries while LAN HTTPS cannot verify, or None."""
+        if not self.tls_untrusted or not self.lan_domain:
+            return None
+        return (f"HTTPS checks of *.{self.lan_domain} cannot verify on this host: {self.tls_untrusted}. Use an http check against "
+                "the service's own port, or a container_state / exec_probe check, until the operator fixes the host's trust store.")
 
     def problem(self, kind: str, params: Any) -> str | None:
         """Why this check cannot run here, or None. Never echoes the params (they may be agent text)."""
@@ -744,6 +884,11 @@ class Availability:
             argv = params.get("argv") if isinstance(params, dict) else getattr(params, "argv", None)
             if not argv or str(argv[0]) not in self.exec_allowlist:
                 return "exec_probe may only run a binary in the operator's exec allowlist"
+        if kind == "http" and self.tls_untrusted:
+            url = params.get("url") if isinstance(params, dict) else getattr(params, "url", None)
+            if lan_https_host(url, self.lan_domain):
+                return (f"an https check of a *.{self.lan_domain} name cannot verify on this host "
+                        f"({self.tls_untrusted}); check the service's own port over http instead")
         return None
 
 
@@ -757,12 +902,21 @@ def availability(env: CheckEnv) -> Availability:
         out["query"] = "there is no tool broker"
     if env.provider is None:
         out["project_complete"] = "there is no compose provider"
-    return Availability(out, frozenset(env.exec_allowlist))
+    tls = None
+    if env.lan_domain:
+        probe = env.tls_probe or tls_trust_problem
+        try:
+            tls = probe(env.lan_domain)
+        except Exception:                     # noqa: BLE001 - the probe only ever adds a refusal; it never blocks a plan
+            tls = None
+    return Availability(out, frozenset(env.exec_allowlist), lan_domain=env.lan_domain, tls_untrusted=tls)
 
 
-def env_from_config(cfg: Any, *, provider: Any = None, broker: Any = None, run: BoundedRun | None = None) -> CheckEnv:
+def env_from_config(cfg: Any, *, provider: Any = None, broker: Any = None, run: BoundedRun | None = None,
+                    lan_domain: str = "") -> CheckEnv:
     """The check environment from `missions.verify` (config_schema.VerifyConfig). The allowlist is the operator's and
     is empty by default, which leaves `exec_probe` unavailable."""
     return CheckEnv(
         run=run or default_run, exec_allowlist=frozenset(cfg.exec_allowlist), timeout_cap_s=cfg.check_timeout_cap_s,
-        max_retries=cfg.max_retries, max_output_bytes=cfg.max_output_bytes, provider=provider, broker=broker)
+        max_retries=cfg.max_retries, max_output_bytes=cfg.max_output_bytes, provider=provider, broker=broker,
+        lan_domain=lan_domain)

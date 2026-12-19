@@ -48,7 +48,7 @@ def test_a_run_reads_starting_then_working_then_done_and_verified_with_pes_check
     assert [s["state"] for s in done["timeline"]] == ["done", "done", "done", "done"]
     v = done["verification"]
     assert v["by_pe"] is True and v["headline"] == "All 1 check passed" and v["level"] == "ok"
-    assert v["checks"] == [{"state": "pass", "label": "http://localhost/ answers", "evidence": v["checks"][0]["evidence"]}]
+    assert v["checks"] == [{"id": "default", "state": "pass", "label": "http://localhost/ answers", "evidence": v["checks"][0]["evidence"]}]
     assert "awaiting_decision" not in json.dumps(done) and "paused_tripwire" not in json.dumps(done)             # no internal state names
 
 

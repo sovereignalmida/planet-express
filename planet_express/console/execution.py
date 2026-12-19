@@ -154,10 +154,15 @@ def rollback_view(ms: Any, mission: Mission, in_flight: bool) -> dict[str, Any] 
     rows = _recent_trusted_notes(ms, mission)
     left_alone = _left_alone(rows)
     if mission.status == "rolled_back":
-        return {"state": "done", "reason": "", **({"left_alone": left_alone} if left_alone else {})}
+        removed = _removed_stacks(rows)
+        return {"state": "done", "reason": "", **({"left_alone": left_alone} if left_alone else {}),
+                **({"removed_stacks": removed} if removed else {})}
     view = _rollback_state(rows, mission)
     if view is not None and left_alone and view["state"] == "incomplete":
         view["left_alone"] = left_alone
+    removed = _removed_stacks(rows)
+    if view is not None and removed and view["state"] == "incomplete":
+        view["removed_stacks"] = removed
     return view
 
 
@@ -185,6 +190,17 @@ def _left_alone(bodies: list[dict[str, Any]]) -> list[str]:
             items = body.get("left_alone") if isinstance(body.get("left_alone"), list) else []
             return [str(i.get("service") or i.get("path"))[:160] for i in items[:20]
                     if isinstance(i, dict) and (i.get("service") or i.get("path"))]
+        if body.get("event") == "checkpoint.restore_started":
+            return []
+    return []
+
+
+def _removed_stacks(bodies: list[dict[str, Any]]) -> list[str]:
+    """5.4.2: the stacks the newest finished restore took down and moved aside (they were created by this run)."""
+    for body in bodies:
+        if body.get("event") in ("checkpoint.restore_done", "checkpoint.restore_refused"):
+            items = body.get("removed_stacks") if isinstance(body.get("removed_stacks"), list) else []
+            return [str(i.get("stack"))[:80] for i in items[:4] if isinstance(i, dict) and i.get("stack")]
         if body.get("event") == "checkpoint.restore_started":
             return []
     return []
@@ -268,7 +284,7 @@ def verification_view(mission: Mission) -> dict[str, Any] | None:
             labels[item["id"]] = plan_mod.check_phrase(item)
     except (ValueError, KeyError, TypeError, AttributeError):
         labels = {}
-    checks = [{"state": check_state(c), "label": labels.get(c.id, c.id), "evidence": c.detail} for c in result.checks]
+    checks = [{"id": c.id, "state": check_state(c), "label": labels.get(c.id, c.id), "evidence": c.detail} for c in result.checks]
     total = len(checks)
     failed = [c for c in checks if c["state"] == "fail"]
     unknown = [c for c in checks if c["state"] == "could_not_check"]
@@ -372,6 +388,22 @@ _ABOUT_THE_CHECKS = ("held_failed_checks", "held_unverified", "failed", "failed_
 NEXT_STEP_WORDS = {"rollback": "roll back", "recheck": "check it again", "keep": "keep the changes and close it"}
 
 
+THREAD_FAILED_CHECKS = 3
+
+
+def verdict_with_reasons(verification: dict[str, Any]) -> str:
+    """The verdict with each failed check's reason (5.4.2): "1 of 7 failed: https://… answers (connection failed (…))". Up to
+    THREAD_FAILED_CHECKS are named; the rest are counted. The reasons are PE's own check details, never the agent's text."""
+    checks = verification.get("checks") or []
+    failed = [c for c in checks if c.get("state") == "fail"]
+    if not failed:
+        return str(verification.get("headline", "")).rstrip(".")
+    named = "; ".join(f"{c.get('label', '')} ({c['evidence']})" if c.get("evidence") else str(c.get("label", ""))
+                      for c in failed[:THREAD_FAILED_CHECKS])
+    more = f"; +{len(failed) - THREAD_FAILED_CHECKS} more, in the run above" if len(failed) > THREAD_FAILED_CHECKS else ""
+    return f"{len(failed)} of {len(checks)} failed: {named}{more}"
+
+
 def thread_line(phase: Phase, mission: Mission, verification: dict[str, Any] | None, actor: str | None = None) -> str | None:
     """The line posted into the conversation when the run enters `phase`, naming only what the phase really offers. `actor` is who
     took the run into it (the kept line names the operator: it is the one line about it, wherever they pressed Keep)."""
@@ -385,7 +417,7 @@ def thread_line(phase: Phase, mission: Mission, verification: dict[str, Any] | N
         return "The run finished, but PE has no verification result to show for this grant. Do not rely on it until it is checked."
     # PE's verdict on the run belongs on a line about a run that failed or is held for it; after a rollback or a cancel it reads as
     # if that passed checks (live M-36: "Rolled back. All 3 checks passed.").
-    tail = f" {verification['headline']}." if verification and phase.name in _ABOUT_THE_CHECKS else ""
+    tail = f" {verdict_with_reasons(verification)}." if verification and phase.name in _ABOUT_THE_CHECKS else ""
     offered = [NEXT_STEP_WORDS[a] for a in phase.actions]
     if phase.name in ("held_unknown", "held_failed_checks", "held_unverified"):
         offered.append("ask the agent to keep working on it")
@@ -411,5 +443,6 @@ __all__ = [
     "run_phase",
     "thread_line",
     "timeline",
+    "verdict_with_reasons",
     "verification_view",
 ]

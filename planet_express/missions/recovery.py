@@ -14,6 +14,7 @@ nothing.
 """
 
 import logging
+import os
 import secrets
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -131,6 +132,13 @@ def _comparable(facts: Any) -> dict[str, Any] | None:
     return comparable_facts(facts)
 
 
+def _has_entries(path: str) -> bool:
+    try:
+        return bool(os.listdir(path))
+    except OSError:
+        return True
+
+
 def matches_checkpoint(host: HostState, manifest: Mapping[str, Any], post: Mapping[str, Any] | None = None) -> bool:
     """Is the host exactly as the checkpoint recorded it? Anything unknown is "no", and so is an EMPTY comparison: a
     manifest that covers no file, service or unit shows nothing about the host, so it cannot prove "unchanged".
@@ -140,6 +148,10 @@ def matches_checkpoint(host: HostState, manifest: Mapping[str, Any], post: Mappi
     mission's later change does not hold this one's cancel. Pass it only when it was taken after the run's last session ended."""
     if not host.readable:
         return False
+    for item in manifest.get("created") or []:            # 5.4.2: a stack the run was to create is there: not as the checkpoint had it
+        path = str(item.get("path", "")) if isinstance(item, dict) else ""
+        if not path or (os.path.lexists(path) and ("pre_existing" not in item or _has_entries(path))):
+            return False
     facts = manifest.get("facts", {})
     if not (manifest.get("files") or facts.get("services") or facts.get("units")):
         return False

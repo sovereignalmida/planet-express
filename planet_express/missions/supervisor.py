@@ -247,7 +247,7 @@ class _Run:
 
 def default_memory_cards(store: Store, mission: Mission) -> list[Card]:
     grant = mission.grant()
-    tags = [f"stack:{s}" for s in grant.scope.stacks] + [f"service:{s}" for s in grant.scope.services]
+    tags = [f"stack:{s}" for s in [*grant.scope.stacks, *getattr(grant.scope, "new_stacks", ())]] + [f"service:{s}" for s in grant.scope.services]
     # 5.2: a lesson scoped to an incident kind (`incident:nfs_mount`) reaches every mission about that kind, not only the stack
     # where it was learned: the mission's own incident, and the kinds its goal names.
     from planet_express.application.known_repairs import kinds_in
@@ -1068,7 +1068,7 @@ class Supervisor:
             return
         mission = self.ms.get_mission(mission_id)
         grant = mission.grant()
-        tags = [f"stack:{x}" for x in grant.scope.stacks] + [f"service:{x}" for x in grant.scope.services]
+        tags = [f"stack:{x}" for x in [*grant.scope.stacks, *getattr(grant.scope, "new_stacks", ())]] + [f"service:{x}" for x in grant.scope.services]
         stored = dropped = 0
         for index, text in enumerate(result.memory_candidates):
             try:
@@ -1435,7 +1435,8 @@ class Supervisor:
                                for u in report.unrestored[:10]],
                 "actions": {str(k)[:20]: [str(x)[:80] for x in v[:30]] for k, v in (getattr(report, "actions", None) or {}).items()},
                 "meta_skipped": len(report.meta_skipped),
-                "left_alone": [str(i.get("service") or i.get("path") or "?")[:160] for i in (getattr(report, "left_alone", None) or [])[:20]]}
+                "left_alone": [str(i.get("service") or i.get("path") or "?")[:160] for i in (getattr(report, "left_alone", None) or [])[:20]],
+                "removed_stacks": [str(r.get("stack", "?"))[:80] for r in (getattr(report, "removed_stacks", None) or [])[:4]]}
         else:
             report = RestoreReport(status="failed", reason=reason)
         body = {"event": "mission.rollback_incomplete", "reason": str(reason)[:200], "summary": summary,
@@ -2075,8 +2076,8 @@ class Supervisor:
             if body.get("event") == "checkpoint.post_captured" and body.get("checkpoint") == mission.checkpoint_id:
                 post = body
                 break
-        if post is None or post.get("changed") != [] or not post.get("files"):
-            return False
+        if post is None or post.get("changed") != [] or not post.get("files") or post.get("created"):
+            return False                               # 5.4.2: a new stack the run set up is a change too
         if self._wrote_outside_checkpoint(mission):
             return False                               # rc14.5: it changed a file the checkpoint does not hold: not "nothing changed"
         try:
@@ -2500,7 +2501,7 @@ class Supervisor:
     def memory_search(self, session: SessionRow, query: str, limit: int) -> dict:
         mission = self._search_scope(session)
         grant = mission.grant()
-        tags = [f"stack:{x}" for x in grant.scope.stacks] + [f"service:{x}" for x in grant.scope.services]
+        tags = [f"stack:{x}" for x in [*grant.scope.stacks, *getattr(grant.scope, "new_stacks", ())]] + [f"service:{x}" for x in grant.scope.services]
         with self.store._connect() as conn:
             found = retrieve(conn, tags, query, limit=min(limit, MAX_MEMORY_HITS))       # confirmed cards only
         self._search_scope(session)       # revalidate: a session revoked or killed meanwhile gets nothing back

@@ -84,7 +84,7 @@ def test_the_first_turn_is_launched_as_the_agent_with_a_new_session_id_in_its_st
     assert spawned["state_dir"] == rig.conv.state_dir and spawned["cwd"] == str(workspace)
     assert env["HOME"] == state and env["CLAUDE_CONFIG_DIR"] == f"{state}/cfg" and env["FROM_POLICY"] == "1" and env["PE_SESSION_TOKEN_FD"] == "3"
     assert env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "8192" and "ANTHROPIC_API_KEY" not in env
-    assert (workspace / "BRIEF.md").read_text() == "THE BRIEF" and "plan.json" in (workspace / "PLAN_FORMAT.md").read_text()
+    assert (workspace / "BRIEF.md").read_text().startswith("THE BRIEF\n\n## After a run") and "plan.json" in (workspace / "PLAN_FORMAT.md").read_text()
     assert oct((workspace / "BRIEF.md").stat().st_mode & 0o777) == "0o400"
     assert not hasattr(rig.broker, "set_mission_cap")                     # rc14.6: the fake has no cap API, so the turn asked for none
     assert rig.console.get(rig.conv.id).turns == 1 and rig.console.pending(rig.conv.id) is None

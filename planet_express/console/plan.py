@@ -29,6 +29,7 @@ from pydantic import (
 from planet_express.missions.canonical import CanonicalError, loads_strict, sha256_hex
 from planet_express.missions.events import redact_value
 from planet_express.missions.models import (
+    MAX_NEW_STACKS,
     MAX_SCOPE_FILE_CHARS,
     MAX_SCOPE_FILES,
     scope_file_problem,
@@ -72,16 +73,21 @@ NAME_RE, SERVICE_RE = _NAME, _SERVICE
 
 class OptionScope(_Strict):
     """What the option works on, in the host inventory's own vocabulary: stacks by name, services as `<stack>/<service>`. It is what a grant
-    is made from if the operator confirms (its leases and what PE checks), so it is checked against the host's inventory, never taken on faith."""
+    is made from if the operator confirms (its leases and what PE checks), so it is checked against the host's inventory, never taken on faith.
+    `new_stacks` (5.4.2) are stacks the option sets up: NOT in the inventory, and Undo takes them away again."""
     stacks: Annotated[list[StrictStr], Field(max_length=8)] = []
     services: Annotated[list[StrictStr], Field(max_length=32)] = []
+    new_stacks: Annotated[list[StrictStr], Field(max_length=MAX_NEW_STACKS)] = []
 
     @model_validator(mode="after")
     def _shape(self) -> "OptionScope":
-        if not self.stacks and not self.services:
-            raise ValueError("an option must name at least one stack or service")
-        if not all(_NAME.fullmatch(s) for s in self.stacks) or not all(_SERVICE.fullmatch(s) for s in self.services):
+        if not self.stacks and not self.services and not self.new_stacks:
+            raise ValueError("an option must name at least one stack, service or new stack")
+        if (not all(_NAME.fullmatch(s) for s in [*self.stacks, *self.new_stacks])
+                or not all(_SERVICE.fullmatch(s) for s in self.services)):
             raise ValueError("stack and service names are plain names, services as <stack>/<service>")
+        if len(set(self.new_stacks)) != len(self.new_stacks) or set(self.new_stacks) & set(self.stacks):
+            raise ValueError("a new stack is named once, and is not also one of the scope's existing stacks")
         return self
 
 
@@ -325,6 +331,10 @@ def parse(doc: Any, inventory: Any = None, available: Any = None) -> Plan:
             for n, name in enumerate(option.scope.services, 1):
                 if name not in services:
                     problems.append(f"{label}: `scope.services` item {n} is not a service on this host (INVENTORY.md lists them)")
+            for n, name in enumerate(option.scope.new_stacks, 1):
+                if name in stacks:
+                    problems.append(f"{label}: `scope.new_stacks` item {n} is already a stack on this host: name it under "
+                                    "`scope.stacks` instead")
         for n, path in enumerate(option.files, 1):
             why = scope_file_problem(path)
             if why:
@@ -445,6 +455,9 @@ def canonical(plan: Plan) -> dict[str, Any]:
     for option in doc.get("options", []):
         if not option.get("files"):
             option.pop("files", None)           # rc14.5: a plan without files hashes as it did before the field existed
+        scope = option.get("scope")
+        if isinstance(scope, dict) and not scope.get("new_stacks"):
+            scope.pop("new_stacks", None)       # 5.4.2: likewise a plan without new stacks
     return redact_value(doc)
 
 
@@ -472,6 +485,9 @@ def catalogue_text(available: Any = None) -> str:
         rows.append("  (exec_probe may run only these binaries, as argv[0]: " + ", ".join(sorted(available.exec_allowlist)) + ")")
     if available is not None and available.unavailable:
         rows.append("  Not available on this host, so never use: " + ", ".join(sorted(available.unavailable)))
+    note = available.tls_note() if available is not None and hasattr(available, "tls_note") else None
+    if note:
+        rows.append("  " + note)
     return "\n".join(rows)
 
 
@@ -485,7 +501,8 @@ def json_schema(available: Any = None) -> dict[str, Any]:
              "required": ["id", "check", "params"], "additionalProperties": False}
     names = ["name", "recommended", "summary", "changes", "will_not_touch", "risk", "rolls_back_to", "effort", "scope", "checks"]
     scope = {"type": "object", "additionalProperties": False, "required": ["stacks", "services"], "properties": {
-        "stacks": {"type": "array", "items": text, "maxItems": 8}, "services": {"type": "array", "items": text, "maxItems": 32}}}
+        "stacks": {"type": "array", "items": text, "maxItems": 8}, "services": {"type": "array", "items": text, "maxItems": 32},
+        "new_stacks": {"type": "array", "items": text, "maxItems": MAX_NEW_STACKS}}}
     option = {"type": "object", "additionalProperties": False, "required": names, "properties": {
         "name": text, "recommended": {"type": "boolean"}, "summary": text, "changes": {"type": "array", "items": text},
         "files": {"type": "array", "items": text, "maxItems": MAX_SCOPE_FILES},
@@ -505,7 +522,11 @@ PLAN_INSTRUCTIONS = (
     "one before the run so Undo can put it back; a file not listed here is not covered by Undo), will_not_touch, risk {level low|medium|high, text}, rolls_back_to, effort, scope, exclude (optional) and checks. `scope` is "
     "{stacks: [...], services: [...]}: what the option works on, using ONLY names listed in INVENTORY.md (services as "
     "<stack>/<service>). PE leases it, so no other run works on it at the same time, and checkpoints its compose files (and every file in `files`) "
-    "before the run. `exclude` lists resource ids such as service:<stack>/<service> the run is told to leave alone. The run that carries out "
+    "before the run. To set up a stack that does not exist yet, name it in `new_stacks` (up to 4, plain folder names under the stacks "
+    "root, NOT in INVENTORY.md), e.g. \"scope\": {\"stacks\": [], \"services\": [], \"new_stacks\": [\"journiv\"]}: PE leases it, "
+    "refuses the run if its folder already exists and is not empty, and Undo takes it down (`docker compose down`, never deleting "
+    "volumes) and moves its folder aside, so never borrow another stack's scope for it. A check of a new stack's containers names them as "
+    "they will be called. Do not list a new stack's own files in `files` (Undo takes the whole stack away). Give a new stack's compose file no `name:` (or the folder's own name): Undo takes down the project named after the folder, and refuses one whose files name another. `exclude` lists resource ids such as service:<stack>/<service> the run is told to leave alone. The run that carries out "
     "a confirmed option has full access to this host (docker, sudo), as the operator has at a terminal. `checks` are how PE will "
     "verify the option worked. Each check is an object {\"id\": a short name such as \"sonarr-up\", \"check\": one of the kinds "
     "below, \"params\": {...}}, and may ONLY use these check kinds, with params that match the schema EXACTLY (respect every bound, "

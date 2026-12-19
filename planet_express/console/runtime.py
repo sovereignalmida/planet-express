@@ -52,6 +52,17 @@ SYSTEM = (
     "short and specific, and ask when the question is ambiguous.")
 
 
+SEEN_HEADER = "What PE saw since your last turn:"
+MAX_SEEN_CHARS = 4000                 # the "What PE saw" block (5.4.2): newest lines kept
+MAX_SEEN_LINES = 40
+AFTER_A_RUN = (
+    "## After a run\n\nWhen a turn starts with \"What PE saw since your last turn\", those lines are PE's own: the run's outcome and "
+    "each failed check with the reason PE recorded. After a run that failed its checks, find out why before planning again; a check "
+    "that failed for a reason outside the stack (the host's certificate trust, DNS, another host) is something to tell the operator, "
+    "not to plan around. A plan that sets up a stack that does not exist yet names it under scope.new_stacks (PLAN_FORMAT.md), never "
+    "another stack's scope.\n")
+
+
 log = logging.getLogger(__name__)
 
 
@@ -89,7 +100,7 @@ class ConsoleRuntime:
     counts_calls_from_events = True           # the supervisor also counts the calls this runtime reports (`call` events) against the tool budget
 
     def __init__(self, containment, console: ConsoleStore, cfg: MissionConsoleConfig, *, worker_socket: str, env_policy=None,
-                 broker=None, inventory=None, checks=None, other_hosts=None):
+                 broker=None, inventory=None, checks=None, other_hosts=None, missions=None):
         self.containment = containment            # only for is_empty/kill/output capture: spawning is `context.spawn`
         self.console, self.cfg = console, cfg
         self.worker_socket = str(worker_socket)
@@ -98,6 +109,7 @@ class ConsoleRuntime:
         self.inventory = inventory                # () -> the host's stacks and services (None where Repair is not available): a plan's scope is checked against it
         self.checks = checks                      # () -> `verify.checks.Availability`: the checks this host can run (offered in PLAN_FORMAT.md, enforced on the plan)
         self.other_hosts = other_hosts            # () -> text: the other Docker hosts as Core last read them, read-only (multi-host release C)
+        self.missions = missions                  # MissionStore: the runs' verification results, for the "What PE saw" block (5.4.2)
         self._runs: dict[str, _Run] = {}
         self._tails: dict[str, dict] = {}         # run id -> the ended turn's output tail, until the supervisor takes it (rc14.4)
 
@@ -110,18 +122,22 @@ class ConsoleRuntime:
         if message is None:
             raise TurnRefused("there is no message waiting")
         cs, workspace = context.session, Path(context.cwd)
-        self._prepare_workspace(workspace, context.brief, message.text, self._inventory_text(),
+        text = message.text
+        if message.role == "operator" and plan_mod.goes_ahead(text)[0] and self.console.current_plan(conv.id) is None:
+            # "Go ahead" with no plan to authorise: the agent is asked for the plan, not left to answer that it cannot change the host.
+            # (With a valid plan, the Console answers the operator with the Authorise card itself and never sends the words here.)
+            text = plan_mod.GO_AHEAD_PROMPT.format(text=" ".join(text.split())[:80])
+        # PE's own asks (`core`: a plan refusal's retry, a lesson) already say what PE wants; the operator's turns get what PE saw.
+        seen = self._seen_block(conv.id, message.seq) if message.role == "operator" else ""
+        if seen:
+            text = f"{seen}\n\nThe operator says:\n{text}"
+        self._prepare_workspace(workspace, f"{context.brief.rstrip()}\n\n{AFTER_A_RUN}", text, self._inventory_text(),
                                 lessons_mod.LESSONS_INSTRUCTIONS if self.console.memory_ready() else lessons_mod.NO_MEMORY_INSTRUCTIONS,
                                 plan_mod.instructions(self._checks()))
         state = str(workspace.parent / conv.state_dir)
         # The agent's own session id is stored only once the stream has CONFIRMED it (`_record`): a first turn that dies before the CLI
         # saved its transcript must not leave a `--resume` id that does not exist. Until then every turn starts a new one.
         resume = ["--resume", conv.agent_session_id] if conv.agent_session_id else ["--session-id", str(uuid.uuid4())]
-        text = message.text
-        if message.role == "operator" and plan_mod.goes_ahead(text)[0] and self.console.current_plan(conv.id) is None:
-            # "Go ahead" with no plan to authorise: the agent is asked for the plan, not left to answer that it cannot change the host.
-            # (With a valid plan, the Console answers the operator with the Authorise card itself and never sends the words here.)
-            text = plan_mod.GO_AHEAD_PROMPT.format(text=" ".join(text.split())[:80])
         prompt = text if len(text) <= MAX_ARG_PROMPT else (
             "The operator's message is long: read it in full from MESSAGE.md in the current directory, then answer it.")
         tools = ",".join(self.cfg.tools)
@@ -376,6 +392,59 @@ class ConsoleRuntime:
                     "plan.json.\n" + self._other_hosts_text())
         return ("Stacks on this host:\n" + "".join(f"- {s}\n" for s in inv.stacks) + "\nServices (as <stack>/<service>):\n"
                 + "".join(f"- {s}\n" for s in inv.services) + self._other_hosts_text())
+
+    def _seen_block(self, conversation_id: str, pending_seq: int) -> str:
+        """What PE posted to this conversation since the agent last spoke, as one block for the front of the turn's prompt (5.4.2):
+        PE's own `system` and `core` lines, then each failed check of the latest run from its stored verification result (id, phrase,
+        PE's detail). Empty for a first turn and when PE posted nothing. Never the operator's or the agent's own words as PE's."""
+        try:
+            msgs = self.console.recent_messages(conversation_id, limit=200)
+        except Exception:                                           # noqa: BLE001 -- the block only adds context; it never stops a turn
+            return ""
+        last_agent = max((m.seq for m in msgs if m.role == "agent"), default=None)
+        if last_agent is None:
+            return ""
+        lines = [" ".join(m.text.split()) for m in msgs
+                 if m.seq > last_agent and m.seq != pending_seq and m.role in ("system", "core") and m.text.strip()]
+        if not lines:
+            return ""
+        agent_at = max((m.at for m in msgs if m.role == "agent" and m.seq == last_agent), default=0)
+        lines += self._failed_checks(conversation_id, since=agent_at)
+        lines = [f"- {line}" for line in lines][-MAX_SEEN_LINES:]
+        while len(lines) > 1 and sum(len(line) + 1 for line in lines) > MAX_SEEN_CHARS - len(SEEN_HEADER) - 1:
+            lines.pop(0)                                            # the newest lines are kept
+        return clean_text("\n".join([SEEN_HEADER, *lines]), MAX_SEEN_CHARS)
+
+    def _failed_checks(self, conversation_id: str, since: int = 0) -> list[str]:
+        """The failed checks of the newest run with a verification result, exactly as PE recorded them, when that run changed after the
+        agent last spoke (`since`); else [] (no run, no result, nothing failed, or the agent has already seen it)."""
+        if self.missions is None:
+            return []
+        try:
+            from planet_express.console import execution as ex_mod
+            view = None
+            runs = [e for e in self.console.executions(conversation_id) if e.get("status") in ("authorised", "ended")]
+            for ex in sorted(runs, key=lambda e: int(e.get("id") or 0), reverse=True):
+                mission = self.missions.get_mission(ex["mission_id"])
+                view = ex_mod.verification_view(mission)
+                if view is not None:
+                    if int(getattr(mission, "updated_at", 0) or 0) < since:
+                        return []                                   # the agent spoke after this run last changed
+                    break
+        except Exception:                                           # noqa: BLE001 -- a missing run or result adds nothing
+            return []
+        if not view:
+            return []
+        failed = [c for c in view.get("checks", []) if c.get("state") == "fail"]
+        if not failed:
+            return []
+        out = [f"PE's checks failed: {len(failed)} of {len(view.get('checks', []))}."]
+        for c in failed[:10]:
+            label = f" ({c['label']})" if c.get("label") and c.get("label") != c.get("id") else ""
+            out.append(f"{c.get('id', '?')}{label}: {c.get('evidence') or 'no detail recorded'}")
+        if len(failed) > 10:
+            out.append(f"+{len(failed) - 10} more failed checks, in the run above.")
+        return out
 
     def _other_hosts_text(self) -> str:
         if self.other_hosts is None:

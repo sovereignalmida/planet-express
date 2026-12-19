@@ -126,7 +126,9 @@ class ConsoleTelegram:
         if view["needs_elevation"]:
             self.api.confirm_withdraw(conv.id, view["execution_id"], operator)
             return f"{conv.id[:8]}: option {letter} needs an elevated dashboard session (Telegram cannot give one). Nothing was approved or changed."
-        scope = ", ".join([*(f"{s} (stack)" for s in view["scope"]["stacks"]), *view["scope"]["services"]]) or "nothing"
+        scope = ", ".join([*(f"{s} (stack)" for s in view["scope"]["stacks"]),
+                           *(f"{s} (new stack: Undo takes it down)" for s in view["scope"].get("new_stacks", [])),
+                           *view["scope"]["services"]]) or "nothing"
         # The command that authorises comes FIRST and the card is bounded: Telegram cuts a message at 4096 characters, and a hash that fell off the end
         # would leave the operator unable to authorise what they were shown.
         lines = [f"{conv.id[:8]}: authorise option {letter} · {_plain(view['option'], 80)}",

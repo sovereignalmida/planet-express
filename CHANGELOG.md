@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.2] - 2026-12-19
+
+The Console can set up a new stack, and knows when its check failed (live: a Journiv stack came up healthy and PE still called
+the run failed, then the agent re-planned instead of fixing anything).
+
+### Added
+- **A plan may create a new stack** (`scope.new_stacks`, up to 4). It is leased like a stack. PE refuses it if the folder already
+  exists and is not empty, both at confirm and when the run starts. The checkpoint records it as created. **Undo takes it away**:
+  `docker compose -p <folder name> down --remove-orphans` (never `-v`), then the folder is moved, never deleted, to
+  `<stacks root>/.pe-undone/<checkpoint>-<name>`. An empty folder you made beforehand stays; only what the run put in it moves.
+  Undo will not touch a folder that is no longer the one the run left. It refuses a stack whose compose files now name another
+  project, and asks first when its compose files were changed since the run. The Console and the Record say what Undo removed.
+- **A check that cannot pass on this host is refused before Confirm.** PE probes its own reverse proxy (every 10 minutes): when
+  the certificate for `*.<lan_only_domain>` does not verify on this host, an https check of a LAN name is refused with the reason.
+  PLAN_FORMAT.md says so, and Hull diagnostics shows a finding with the fix. A proxy's default certificate for another name
+  does not count, and a page never waits on the probe.
+- **The agent's turn starts from what PE saw.** An operator's message is preceded by PE's own lines since the agent last spoke,
+  and by each failed check of the run with the reason PE recorded. BRIEF.md tells the agent to find out why before planning
+  again, and to tell you about a cause outside the stack.
+
+### Fixed
+- **Every failed check says why.** "connection failed (SSLCertVerificationError: CA cert does not include key usage extension)",
+  not just the class name. Other failures carry their reason too: a refused connection, a timeout, a missing file, an exec
+  probe's exit code. Nothing the far side sent is copied.
+- **The run's line in the conversation names each failed check with its reason** (up to three, then "+N more").
+
+### Process
+- Reviewed by Codex (three findings), Antigravity with Gemini (six important, several nits) and Claude's `/code-review high`
+  (five important, five nits); all fixed or answered in the design note's As-built section. Codex re-checked the fixes (two more findings: a new
+  stack whose project name matches another stack's, and the Telegram confirm card; both fixed).
+
 ## [5.4.1] - 2026-12-19
 
 A second look at 5.3 and 5.4, which shipped with a thinner review than the rest of 5.x.

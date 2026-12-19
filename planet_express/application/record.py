@@ -98,6 +98,33 @@ def _add_spend(row: dict, spend: dict[str, dict], ids: Iterable[str]) -> None:
     row["unpriced"] = calls - priced                            # calls without a price: the cost shown is only part of it
 
 
+def removed_stacks_text(names: list[str]) -> str:
+    """5.4.2: what Undo did to the stacks a run created, in words for the Record row."""
+    joined = ", ".join(names)
+    if len(names) == 1:
+        return f"Undo removed the new stack {joined} (its folder is kept beside the stacks, in .pe-undone)"
+    return f"Undo removed the new stacks {joined} (their folders are kept beside the stacks, in .pe-undone)"
+
+
+def _removed_stacks(conn: sqlite3.Connection) -> dict[str, str]:
+    """5.4.2: mission id -> "Undo removed the new stack …", from the newest restore Core recorded that took a created stack away."""
+    out: dict[str, str] = {}
+    try:
+        rows = conn.execute("SELECT mission_id, body_json FROM mission_events WHERE kind='note' "
+                            "AND json_extract(body_json, '$.event')='checkpoint.restore_done' "
+                            "AND json_extract(body_json, '$.removed_stacks') IS NOT NULL ORDER BY seq").fetchall()
+    except sqlite3.Error:
+        return out
+    for row in rows:
+        try:
+            names = [str(i["stack"])[:80] for i in json.loads(row["body_json"])["removed_stacks"][:4] if i.get("stack")]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if names:
+            out[row["mission_id"]] = _text(removed_stacks_text(names))
+    return out
+
+
 def _mission_rows(conn: sqlite3.Connection) -> list[dict]:
     conn.row_factory = sqlite3.Row                             # a caller's own connection may not set it
     missions = {r["id"]: r for r in conn.execute(
@@ -107,6 +134,7 @@ def _mission_rows(conn: sqlite3.Connection) -> list[dict]:
     for r in conn.execute("SELECT conversation_id, mission_id, status, created_at FROM console_executions ORDER BY id"):
         runs.setdefault(r["conversation_id"], []).append(r)
     spend = _spend(conn, missions)
+    removed = _removed_stacks(conn)
     owned: set[str] = set()
     rows: list[dict] = []
     for c in convs:
@@ -123,7 +151,9 @@ def _mission_rows(conn: sqlite3.Connection) -> list[dict]:
             if e["status"] not in ("authorised", "ended"):
                 continue                                       # proposed or withdrawn: nothing was run
             nested.append({"id": m["id"], "title": _text(m["title"]), "outcome": mission_outcome(m["status"]),
-                           "status": m["status"], "at": m["updated_at"], "href": f"/missions/{m['id']}"})
+                           "status": m["status"], "at": m["updated_at"], "href": f"/missions/{m['id']}",
+                           # 5.4.2: what an Undo took away ("Undo removed the new stack …"), from Core's own restore record
+                           "detail": removed.get(m["id"], "") if m["status"] == "rolled_back" else ""})
         at = max([own["updated_at"] or 0, c["last_activity_at"] or 0] + [n["at"] or 0 for n in nested])
         # A later turn that did not finish (the conversation's own mission held) names it, as the Console rail does; otherwise
         # the latest run's outcome is the conversation's, and without runs its own (answered and still open, or closed).

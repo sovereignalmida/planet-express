@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import secrets
+import stat
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +51,7 @@ from .provider import (
     ProviderError,
     StackConfig,
     comparable_facts,
+    default_project_name,
 )
 from .store import CheckpointStore, StoreError
 
@@ -125,13 +127,15 @@ class CheckpointScope:
     units: tuple[str, ...] = ()
 
     plan_files: tuple[str, ...] = ()         # rc14.5: the files the confirmed plan says it changes, anywhere on the host
+    new_stacks: tuple[str, ...] = ()         # 5.4.2: stacks the run creates: recorded as `created`, taken away again by Undo
 
     @classmethod
     def from_grant_scope(cls, scope: Any, *, units: Sequence[str] = ()) -> "CheckpointScope":
         """A Repair's checkpoint: its stacks' and services' compose files and what they reference, the container facts, and every
         file the confirmed plan lists (`files`, rc14.5), wherever it is. Data volumes are not captured (that is a backup's job, and
-        trust mode does not require one)."""
-        return cls(tuple(scope.stacks), tuple(scope.services), (), tuple(units), tuple(getattr(scope, "files", ()) or ()))
+        trust mode does not require one). A new stack (5.4.2) is recorded as created: where its folder goes and its project."""
+        return cls(tuple(scope.stacks), tuple(scope.services), (), tuple(units), tuple(getattr(scope, "files", ()) or ()),
+                   tuple(getattr(scope, "new_stacks", ()) or ()))
 
 
 @dataclass
@@ -149,6 +153,7 @@ class RestoreReport:
     observational: dict[str, Any] = field(default_factory=dict)          # reported, never asserted
     reason: str | None = None
     written_stacks: set[str] = field(default_factory=set)
+    removed_stacks: list[dict[str, str]] = field(default_factory=list)   # 5.4.2: new stacks Undo took down: {"stack", "kept_at"}
     actions: dict[str, list[str]] = field(default_factory=dict)          # what the restore did to services: {"up": [...], "restart": [...]}
     configs_before: dict[str, StackConfig | None] = field(default_factory=dict)   # per written stack, resolved before the files went back
 
@@ -262,6 +267,7 @@ class CheckpointService:
         if mission.status not in NON_TERMINAL:
             raise CheckpointError(f"{mission_id} is {mission.status}; a checkpoint is for a live mission")
         planned, not_covered = self._validate(scope)
+        created = self._created_stacks(scope)
         total = sum(p.meta.size for p in planned)
         if total > self.settings.max_total_bytes:
             raise DiskGuardError(f"scope is {total} bytes; the per-checkpoint limit is {self.settings.max_total_bytes}")
@@ -278,6 +284,8 @@ class CheckpointService:
                 # capture saw (a ScopeChanged retry takes a fresh one).
                 baseline_text, baseline_sha, baseline_count = self._take_baseline()
                 manifest = self._capture(checkpoint_id, mission_id, scope, planned, list(not_covered))
+                if created:
+                    manifest["created"] = created
                 manifest["baseline"] = None
                 if baseline_text is not None:
                     self.store.write_baseline(checkpoint_id, baseline_text.encode("utf-8"))
@@ -308,6 +316,7 @@ class CheckpointService:
                               "bytes": sum(f["size"] for f in manifest["files"]),
                               "facts_unavailable": manifest["facts_unavailable"],
                               "hashes": {f["path"]: f["sha256"] for f in manifest["files"]},
+                              **({"created": [c["stack"] for c in created]} if created else {}),
                               **({"not_covered": manifest["not_covered"]} if manifest.get("not_covered") else {})}, now)
         if not reserved:
             self.store.remove(checkpoint_id)
@@ -351,6 +360,23 @@ class CheckpointService:
             insert_event(conn, mission_id, "note", "core", {"event": "checkpoint.retired", "checkpoint": old,
                                                              "why": "no session ever ran under it; a fresh one is taken at the next start"}, now)
         return old
+
+    def _created_stacks(self, scope: CheckpointScope) -> list[dict[str, str]]:
+        """5.4.2: each new stack as the checkpoint records it, after checking again (the run is starting) that its folder is absent or
+        an empty folder: a stack set up since the confirm refuses the run. Raises ScopeRefused."""
+        if not scope.new_stacks:
+            return []
+        from ..grants import new_stack_problems
+        problems = new_stack_problems(scope.new_stacks, self.stacks_root)
+        if problems:
+            raise ScopeRefused("; ".join(problems)[:300])
+        out = []
+        for name in scope.new_stacks:
+            path = os.path.join(self.stacks_root, name)
+            before = _folder_identity(path)                       # an empty folder the operator made beforehand stays theirs
+            out.append({"stack": name, "path": path, "project": default_project_name(name),
+                        **({"pre_existing": before} if before is not None else {})})
+        return out
 
     def _take_baseline(self) -> tuple[str | None, str | None, int]:
         if self.baseline_provider is None:
@@ -565,7 +591,8 @@ class CheckpointService:
                 "facts_unavailable": sorted(unavailable),
                 **({"not_covered": [{"path": i["path"], "why": i["why"]} for i in not_covered[:64]]} if not_covered else {}),
                 "scope": {"stacks": list(scope.stacks), "services": list(scope.services),
-                          "units": list(scope.units), **({"files": list(scope.plan_files)} if scope.plan_files else {})}}
+                          "units": list(scope.units), **({"files": list(scope.plan_files)} if scope.plan_files else {}),
+                          **({"new_stacks": list(scope.new_stacks)} if scope.new_stacks else {})}}
 
     def _check_references(self, planned: list[_Planned], parsed: list[tuple[_Planned, bytes]],
                           left_out: set[str] = frozenset()) -> None:          # type: ignore[assignment]
@@ -715,9 +742,23 @@ class CheckpointService:
                 continue
             if not same_service(service_signature(before), services[name]["sig"]):
                 services_changed.append(name)
-        self.store.write_post(checkpoint_id, {"v": MANIFEST_V, "post_at": self._now(), "files": files, "services": services})
+        created = {c["stack"]: self._created_state(c) for c in manifest.get("created") or []}
+        try:
+            earlier = self.store.read_post(checkpoint_id)
+        except (OSError, ValueError, StoreError):
+            earlier = None
+        if created and isinstance(earlier, dict) and isinstance(earlier.get("created"), dict):
+            # 5.4.2: what the run created is fixed when its session ended. A later re-capture (a non-undo rollback) must not
+            # adopt a folder someone put there since as the run's own, or Undo would take the operator's stack away.
+            created = {name: earlier["created"].get(name) for name in created}
+        self.store.write_post(checkpoint_id, {"v": MANIFEST_V, "post_at": self._now(), "files": files, "services": services,
+                                              **({"created": created} if created else {})})
         self._event(manifest["mission_id"], "checkpoint.post_captured", "core",
                     {"checkpoint": checkpoint_id, "files": len(files), "changed": changed,
+                     # 5.4.2: a new stack the run set up is a change, whatever the files say (`Supervisor._nothing_changed`)
+                     **({"created": made} if (made := sorted(c["stack"] for c in manifest.get("created") or []
+                                                            if _created_by_run(created.get(c["stack"]), c.get("pre_existing"))
+                                                            or (created.get(c["stack"]) and _has_entries(c["path"])))) else {}),
                      "services_changed": sorted(services_changed),
                      "hashes": {p: v["sha256"] for p, v in files.items()}})
 
@@ -771,6 +812,7 @@ class CheckpointService:
         untouched_files, untouched_services = untouched_by_run(manifest, post)
         try:
             self._service_drift(manifest, post, untouched_services, report)
+            self._created_drift(manifest, post, report)
             self._restore_files(checkpoint_id, manifest, payloads, post, ack_drift, actor, report, untouched_files)
         except Exception as exc:                    # noqa: BLE001 - nothing may escape a half-done restore
             report.status = "failed"
@@ -787,13 +829,107 @@ class CheckpointService:
             report.reason = f"bringing the services back or comparing them failed: {_safe_reason(exc)}"
             self._stop(mission_id, checkpoint_id, actor, report)
             return report
+        try:
+            self._undo_created(checkpoint_id, manifest, post, report)
+        except Exception as exc:                    # noqa: BLE001
+            report.status = "failed"
+            report.reason = f"taking down a stack this run created failed: {_safe_reason(exc)}"
+            self._stop(mission_id, checkpoint_id, actor, report)
+            return report
         self._event(mission_id, "checkpoint.restore_done", actor,
                     {"checkpoint": checkpoint_id, "written": report.written, "unchanged": report.unchanged,
                      "drift_saved": report.drift_saved, "actions": report.actions,
                      "unrestored": [_unrestored_event(u) for u in report.unrestored],
                      "meta_skipped": report.meta_skipped, "observational": report.observational,
-                     "left_alone": report.left_alone})
+                     "left_alone": report.left_alone,
+                     **({"removed_stacks": report.removed_stacks} if report.removed_stacks else {})})
         return report
+
+    def _created_state(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        """A created stack's folder as it is now: its identity and the hash of each compose file in it (`discover_compose`), or None
+        when there is no folder. Taken into the end-of-run snapshot, and compared again before Undo touches anything."""
+        ident = _folder_identity(str(item.get("path", "")))
+        if ident is None:
+            return None
+        files: dict[str, str | None] = {}
+        try:
+            for found in self.provider.discover_compose(str(item.get("stack", ""))):
+                try:
+                    with open(found.path, "rb") as handle:
+                        files[os.path.basename(found.path)] = safefs.sha256_bytes(handle.read(self.settings.max_file_bytes + 1))
+                except OSError:
+                    files[os.path.basename(found.path)] = None
+        except ProviderError:
+            pass
+        return {"id": ident, "files": files}
+
+    def _created_drift(self, manifest: dict[str, Any], post: dict[str, Any], report: RestoreReport) -> None:
+        """5.4.2: a new stack's compose files changed since the run ended (another mission, the operator) is drift, like any file:
+        Undo refuses before touching anything unless the operator acknowledges it."""
+        recorded = post.get("created") if isinstance(post.get("created"), dict) else {}
+        for item in manifest.get("created") or []:
+            then = recorded.get(str(item.get("stack", "")))
+            if not _created_by_run(then) or not isinstance(then, dict):
+                continue
+            now = self._created_state(item)
+            if now is not None and now["id"] == then.get("id") and now["files"] != then.get("files"):
+                report.drifted.append({"path": str(item.get("path")), "expected": "as this run left it", "current": "changed since"})
+
+    def _undo_created(self, checkpoint_id: str, manifest: dict[str, Any], post: dict[str, Any], report: RestoreReport) -> None:
+        """5.4.2: take away each stack this run created. Only a folder that is still the one the run left (same device and inode as
+        the end-of-run snapshot) is touched: `compose -p <recorded project> down --remove-orphans` (never `-v`), then its content is
+        MOVED, never deleted, aside inside the stacks root (`<stacks root>/.pe-undone/<checkpoint>-<name>`, same filesystem, and a rename
+        in place needs no write permission on the folder itself). A folder the operator made empty beforehand stays where it is and only
+        what is in it moves. A folder moved, replaced or removed since is left alone and said; one the run never created needs nothing.
+        A failed `down` leaves everything where it is."""
+        recorded = post.get("created") if isinstance(post.get("created"), dict) else {}
+        for item in manifest.get("created") or []:
+            name, path = str(item.get("stack", "")), str(item.get("path", ""))
+            if not name or os.path.dirname(path) != self.stacks_root or os.path.basename(path) != name:
+                report.left_alone.append({"path": path or name, "note": "not a stack folder PE recorded; left as it is"})
+                continue
+            then = recorded.get(name)
+            now = self._created_state(item)
+            pre = item.get("pre_existing")
+            then_id = then.get("id") if isinstance(then, dict) else None
+            if then_id is None and now is None:
+                continue                                         # the run never created it: nothing to take away
+            if then_id is None or now is None or now["id"] != then_id:
+                report.left_alone.append({"path": path, "note": "the new stack's folder is not the one this run left; left as it is"})
+                continue
+            if pre is not None and now["id"] == pre and not _has_entries(path):
+                continue                                         # the operator's empty folder, still empty: nothing to undo
+            down = getattr(self.provider, "down_project", None)
+            if down is None:
+                report.unrestored.append({"service": f"stack:{name}", "fields": [], "reason": "this host cannot take a stack down"})
+                continue
+            result = down(name, str(item.get("project") or default_project_name(name)))
+            if not result.ok:
+                report.unrestored.append({"service": f"stack:{name}", "fields": [],
+                                          "reason": f"compose down did not run, so its folder was left in place: {result.error}"[:300]})
+                continue
+            report.actions.setdefault("down", []).append(name)
+            kept = os.path.join(self.stacks_root, UNDONE_STACKS, f"{checkpoint_id}-{name}")
+            try:
+                os.makedirs(os.path.dirname(kept), mode=0o700, exist_ok=True)
+                if os.path.lexists(kept):
+                    raise FileExistsError(kept)
+                if _folder_identity(path) != then_id:
+                    raise ScopeChanged("the folder changed while its stack was taken down")
+                if pre is not None and now["id"] == pre:
+                    os.mkdir(kept, 0o700)                        # the folder stays the operator's; what the run put in it moves
+                    for entry in sorted(os.listdir(path)):
+                        os.rename(os.path.join(path, entry), os.path.join(kept, entry))
+                else:
+                    os.rename(path, kept)                        # a rename in the same root: data is never copied or deleted
+            except ScopeChanged as exc:
+                report.left_alone.append({"path": path, "note": str(exc)})
+                continue
+            except OSError as exc:
+                report.unrestored.append({"service": f"stack:{name}", "fields": [],
+                                          "reason": f"its containers are down, but its folder was not moved aside: {_safe_reason(exc)}"[:300]})
+                continue
+            report.removed_stacks.append({"stack": name, "kept_at": kept})
 
     def _stop(self, mission_id: str, checkpoint_id: str, actor: str, report: RestoreReport) -> None:
         """Record a restore that did not finish, and hand the mission to the operator."""
@@ -801,7 +937,8 @@ class CheckpointService:
             self._event(mission_id, "checkpoint.restore_refused", actor,
                         {"checkpoint": checkpoint_id, "status": report.status, "reason": report.reason,
                          "partial": report.partial, "written": report.written, "drifted": report.drifted,
-                         "left_alone": report.left_alone})
+                         "left_alone": report.left_alone,
+                         **({"removed_stacks": report.removed_stacks} if report.removed_stacks else {})})
         except Exception:                           # noqa: BLE001
             log.warning("checkpoint %s: could not record the restore outcome", checkpoint_id)
         try:
@@ -1092,6 +1229,31 @@ MAX_INCLUDE_DEPTH = 5
 
 
 LEFT_ALONE_NOTE = "changed since this run, left as it is"
+UNDONE_STACKS = ".pe-undone"             # 5.4.2: under the stacks root: where Undo moves what a created stack held; never purged
+
+
+def _created_by_run(state: Any, pre_existing: Any = None) -> bool:
+    """A created stack's end-of-run state shows the run made something there: a folder that was not there before, or one the
+    operator made beforehand that now holds files."""
+    if not isinstance(state, dict) or state.get("id") is None:
+        return False
+    return pre_existing is None or state["id"] != pre_existing or bool(state.get("files"))
+
+
+def _has_entries(path: str) -> bool:
+    try:
+        return bool(os.listdir(path))
+    except OSError:
+        return True
+
+
+def _folder_identity(path: str) -> list[int] | None:
+    """[device, inode] of a real folder (not a symlink) at `path`, or None when there is none."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return [st.st_dev, st.st_ino] if stat.S_ISDIR(st.st_mode) else None
 _RUNNING = frozenset({"running", "restarting"})
 _STOPPED = frozenset({"exited", "created", "dead"})
 
